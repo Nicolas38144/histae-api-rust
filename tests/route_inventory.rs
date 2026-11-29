@@ -8,11 +8,13 @@ struct Route {
     path: String,
 }
 
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
 #[test]
-fn documented_http_inventory_matches_rust_route_registrations() {
+fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let documented = documented_routes(&root.join("docs/api/http-contract.md"));
-    let registered = registered_routes(&root.join("src"));
+    let documented = documented_routes(&root.join("docs/api/http-contract.md"))?;
+    let registered = registered_routes(&root.join("src"))?;
 
     let missing = documented
         .difference(&registered)
@@ -31,12 +33,13 @@ fn documented_http_inventory_matches_rust_route_registrations() {
         157,
         "review the expected route count when the contract changes"
     );
+    Ok(())
 }
 
 #[test]
-fn postman_collections_cover_the_same_routes_and_keep_admin_cookie_authentication() {
+fn postman_collections_cover_the_same_routes_and_keep_admin_cookie_authentication() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let documented = documented_routes(&root.join("docs/api/http-contract.md"));
+    let documented = documented_routes(&root.join("docs/api/http-contract.md"))?;
     let expected: BTreeSet<_> = documented
         .into_iter()
         .map(|route| Route {
@@ -46,12 +49,10 @@ fn postman_collections_cover_the_same_routes_and_keep_admin_cookie_authenticatio
         .collect();
     for language in ["fr", "en"] {
         let source =
-            fs::read_to_string(root.join(format!("postman/postman_collection_{language}.json")))
-                .expect("Postman collection must be readable");
-        let collection: serde_json::Value =
-            serde_json::from_str(&source).expect("valid Postman JSON");
+            fs::read_to_string(root.join(format!("postman/postman_collection_{language}.json")))?;
+        let collection: serde_json::Value = serde_json::from_str(&source)?;
         let mut routes = Vec::new();
-        collect_postman_routes(&collection["item"], &mut routes);
+        collect_postman_routes(&collection["item"], &mut routes)?;
         assert_eq!(
             routes.len(),
             expected.len(),
@@ -63,25 +64,29 @@ fn postman_collections_cover_the_same_routes_and_keep_admin_cookie_authenticatio
             "Postman routes: {language}"
         );
     }
+    Ok(())
 }
 
-fn collect_postman_routes(items: &serde_json::Value, routes: &mut Vec<Route>) {
-    for item in items.as_array().expect("Postman items array") {
+fn collect_postman_routes(
+    items: &serde_json::Value,
+    routes: &mut Vec<Route>,
+) -> Result<(), &'static str> {
+    for item in items.as_array().ok_or("expected a Postman items array")? {
         if let Some(children) = item.get("item") {
-            collect_postman_routes(children, routes);
+            collect_postman_routes(children, routes)?;
             continue;
         }
         let request = &item["request"];
         let url = request["url"]
             .as_str()
             .or_else(|| request["url"]["raw"].as_str())
-            .expect("Postman URL");
-        let path = url
+            .ok_or("missing Postman URL")?;
+        let relative_url = url
             .strip_prefix("{{baseUrl}}")
-            .expect("configurable API origin")
-            .split('?')
-            .next()
-            .expect("request path");
+            .ok_or("Postman URL must use the configurable API origin")?;
+        let path = relative_url
+            .split_once('?')
+            .map_or(relative_url, |(path, _)| path);
         if path.starts_with("/api/admin/")
             && !path.contains("/auth/login/")
             && !path.contains("/auth/bootstrap/")
@@ -93,7 +98,7 @@ fn collect_postman_routes(items: &serde_json::Value, routes: &mut Vec<Route>) {
             assert!(
                 request["header"]
                     .as_array()
-                    .expect("headers")
+                    .ok_or("missing Postman administrator headers")?
                     .iter()
                     .any(|header| {
                         header["key"]
@@ -110,7 +115,9 @@ fn collect_postman_routes(items: &serde_json::Value, routes: &mut Vec<Route>) {
                 request["auth"]["type"], "noauth",
                 "website requests must not inherit a mobile JWT: {path}"
             );
-            let headers = request["header"].as_array().expect("website headers");
+            let headers = request["header"]
+                .as_array()
+                .ok_or("missing Postman website headers")?;
             let has_header = |name: &str, value: &str| {
                 headers.iter().any(|header| {
                     header["key"]
@@ -136,11 +143,12 @@ fn collect_postman_routes(items: &serde_json::Value, routes: &mut Vec<Route>) {
         routes.push(Route {
             method: request["method"]
                 .as_str()
-                .expect("request method")
+                .ok_or("missing Postman request method")?
                 .to_owned(),
             path: normalized_parameters(path),
         });
     }
+    Ok(())
 }
 
 fn normalized_parameters(path: &str) -> String {
@@ -156,9 +164,9 @@ fn normalized_parameters(path: &str) -> String {
         .join("/")
 }
 
-fn documented_routes(path: &Path) -> BTreeSet<Route> {
-    let source = fs::read_to_string(path).expect("HTTP contract must be readable");
-    source
+fn documented_routes(path: &Path) -> std::io::Result<BTreeSet<Route>> {
+    let source = fs::read_to_string(path)?;
+    Ok(source
         .lines()
         .filter_map(|line| {
             let mut cells = line.split('|').map(str::trim);
@@ -170,16 +178,16 @@ fn documented_routes(path: &Path) -> BTreeSet<Route> {
                 path: path.to_owned(),
             })
         })
-        .collect()
+        .collect())
 }
 
-fn registered_routes(root: &Path) -> BTreeSet<Route> {
+fn registered_routes(root: &Path) -> std::io::Result<BTreeSet<Route>> {
     let mut files = Vec::new();
-    collect_rust_files(root, &mut files);
+    collect_rust_files(root, &mut files)?;
     let sources: Vec<_> = files
         .into_iter()
-        .map(|file| fs::read_to_string(file).expect("Rust source must be readable"))
-        .collect();
+        .map(fs::read_to_string)
+        .collect::<std::io::Result<_>>()?;
     let constants: BTreeMap<_, _> = sources
         .iter()
         .flat_map(|source| source.lines())
@@ -212,7 +220,7 @@ fn registered_routes(root: &Path) -> BTreeSet<Route> {
             }
         }
     }
-    routes
+    Ok(routes)
 }
 
 fn route_path_constant(line: &str) -> Option<(&str, &str)> {
@@ -237,15 +245,16 @@ fn string_literal(value: &str) -> Option<&str> {
     value.strip_prefix('"')?.strip_suffix('"')
 }
 
-fn collect_rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(directory).expect("source directory") {
-        let path = entry.expect("directory entry").path();
+fn collect_rust_files(directory: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        let path = entry?.path();
         if path.is_dir() {
-            collect_rust_files(&path, files);
+            collect_rust_files(&path, files)?;
         } else if path.extension().is_some_and(|extension| extension == "rs") {
             files.push(path);
         }
     }
+    Ok(())
 }
 
 fn route_calls(source: &str) -> Vec<(&str, &str)> {

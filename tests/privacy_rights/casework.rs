@@ -422,7 +422,7 @@ async fn casework_routes_scope_reports_threads_exports_and_receipts() -> TestRes
         let support_id = support["id"].as_str().ok_or(FixtureError("support ID"))?;
         let admin_queue = client.request("GET", "/api/admin/support-cases",
             Some(&client.admin), None, StatusCode::OK).await?;
-        let summary = admin_queue["cases"].as_array().unwrap().iter()
+        let summary = admin_queue["cases"].as_array().ok_or(FixtureError("support case list"))?.iter()
             .find(|case| case["id"] == support_id).ok_or(FixtureError("support summary"))?;
         assert!(summary.get("body").is_none());
         assert!(summary.get("response").is_none());

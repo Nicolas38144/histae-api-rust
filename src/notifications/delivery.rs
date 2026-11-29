@@ -295,6 +295,8 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
     struct Store {
         pending: Option<PendingPush>,
         removed: Mutex<Vec<Uuid>>,
@@ -346,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn casework_pushes_forward_only_routing_fields() {
+    fn casework_pushes_forward_only_routing_fields() -> TestResult {
         use serde_json::json;
 
         let notification_id = Uuid::new_v4();
@@ -381,7 +383,9 @@ mod tests {
                 vec![("support_case_id", case_id.to_string())],
             ),
         ] {
-            let mut payload = payload.as_object().expect("object payload").clone();
+            let Value::Object(mut payload) = payload else {
+                return Err("notification fixture must have an object payload".into());
+            };
             payload.insert("body".into(), json!("Synthetic user message"));
             payload.insert("response".into(), json!("Synthetic team reply"));
             let pending = PendingPush {
@@ -399,12 +403,13 @@ mod tests {
                 .chain([("notification_id", notification_id.to_string())])
                 .map(|(key, value)| (key.to_owned(), value))
                 .collect::<BTreeMap<_, _>>();
-            assert_eq!(allowlisted_data(&pending).expect("routing data"), expected);
+            assert_eq!(allowlisted_data(&pending)?, expected);
         }
+        Ok(())
     }
 
     #[tokio::test]
-    async fn forwards_public_metadata_and_removes_the_unregistered_device() {
+    async fn forwards_public_metadata_and_removes_the_unregistered_device() -> TestResult {
         let notification_id = Uuid::new_v4();
         let device_id = Uuid::new_v4();
         let mut payload = serde_json::Map::new();
@@ -436,25 +441,29 @@ mod tests {
             removed: Mutex::default(),
         });
         let handler = NotificationPushHandler::new(store.clone(), sender.clone());
-        handler
-            .deliver(Uuid::new_v4())
-            .await
-            .unwrap_or_else(|_| unreachable!());
-        let calls = sender.calls.lock().unwrap_or_else(|_| unreachable!());
-        assert_eq!(calls.len(), 1);
+        handler.deliver(Uuid::new_v4()).await?;
+        let calls = sender
+            .calls
+            .lock()
+            .map_err(|_| "push calls lock poisoned")?;
+        let [data] = calls.as_slice() else {
+            return Err("expected exactly one push".into());
+        };
         assert_eq!(
-            calls[0].get("notification_id"),
+            data.get("notification_id"),
             Some(&notification_id.to_string())
         );
-        assert!(!calls[0].contains_key("content"));
-        assert_eq!(
-            *store.removed.lock().expect("removed registrations"),
-            [device_id]
-        );
+        assert!(!data.contains_key("content"));
+        let removed = store
+            .removed
+            .lock()
+            .map_err(|_| "registrations lock poisoned")?;
+        assert_eq!(*removed, [device_id]);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn acknowledges_missing_or_ineligible_deliveries_without_network() {
+    async fn acknowledges_missing_or_ineligible_deliveries_without_network() -> TestResult {
         let sender = Arc::new(Sender::default());
         let handler = NotificationPushHandler::new(
             Arc::new(Store {
@@ -463,16 +472,12 @@ mod tests {
             }),
             sender.clone(),
         );
-        handler
-            .deliver(Uuid::new_v4())
-            .await
-            .unwrap_or_else(|_| unreachable!());
-        assert!(
-            sender
-                .calls
-                .lock()
-                .unwrap_or_else(|_| unreachable!())
-                .is_empty()
-        );
+        handler.deliver(Uuid::new_v4()).await?;
+        let calls = sender
+            .calls
+            .lock()
+            .map_err(|_| "push calls lock poisoned")?;
+        assert!(calls.is_empty());
+        Ok(())
     }
 }

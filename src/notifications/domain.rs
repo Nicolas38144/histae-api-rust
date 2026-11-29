@@ -229,7 +229,11 @@ impl NotificationIntent {
                 ..
             } => {
                 let retention = TimeDelta::seconds(self.kind().retention_seconds());
-                Some((*updated_at + retention).min(*case_expires_at))
+                Some(
+                    updated_at
+                        .checked_add_signed(retention)
+                        .map_or(*case_expires_at, |deadline| deadline.min(*case_expires_at)),
+                )
             }
             _ => None,
         }
@@ -321,6 +325,17 @@ impl NotificationType {
 #[cfg(test)]
 mod notification_tests {
     use super::*;
+
+    #[test]
+    fn support_notification_deadline_handles_timestamp_overflow() {
+        let boundary = DateTime::<Utc>::MAX_UTC;
+        let intent = NotificationIntent::SupportCaseUpdated {
+            case_id: Uuid::new_v4(),
+            updated_at: boundary,
+            case_expires_at: boundary,
+        };
+        assert_eq!(intent.expires_at(), Some(boundary));
+    }
 
     #[test]
     fn new_types_round_trip_without_storing_display_copy_or_a_video_reward_type() {
