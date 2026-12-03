@@ -419,7 +419,8 @@ impl ApiResources {
                     limiter.clone(),
                     config.rate_limit.feed.clone(),
                     config.rate_limit.swipe.clone(),
-                ),
+                )
+                .with_native_ads(Arc::clone(&billing), config.advertising.native_feed.clone()),
                 mobile_auth.clone(),
             ))
             .merge(notification_routes(

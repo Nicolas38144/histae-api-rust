@@ -3,12 +3,14 @@ use axum::extract::Extension;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 use uuid::Uuid;
 
 use super::domain::{DiscoverySettings, DiscoveryStatus, SwipeDecision};
 use super::service::{DiscoveryError, DiscoveryService, FeedPage, SwipeResponse};
-use crate::config::LimitPolicy;
+use crate::billing::service::BillingService;
+use crate::config::{LimitPolicy, NativeFeedAdsConfig};
 use crate::http::error::ApiError;
 use crate::http::extract::{ApiDto, ValidatedJson, ValidatedQuery};
 use crate::http::rate_limit::RateLimiter;
@@ -23,6 +25,7 @@ pub struct DiscoveryHttpState {
     limiter: RateLimiter,
     feed_policy: LimitPolicy,
     swipe_policy: LimitPolicy,
+    native_ads: Option<(Arc<BillingService>, NativeFeedAdsConfig)>,
 }
 
 impl DiscoveryHttpState {
@@ -37,7 +40,17 @@ impl DiscoveryHttpState {
             limiter,
             feed_policy,
             swipe_policy,
+            native_ads: None,
         }
+    }
+
+    pub fn with_native_ads(
+        mut self,
+        billing: Arc<BillingService>,
+        config: Option<NativeFeedAdsConfig>,
+    ) -> Self {
+        self.native_ads = config.map(|units| (billing, units));
+        self
     }
 }
 
@@ -156,12 +169,29 @@ impl ApiDto for FeedQuery {
     }
 }
 
+const NATIVE_AD_PROFILE_INTERVAL: u8 = 15;
+
+#[derive(Serialize)]
+struct NativeAdPlacement {
+    every_profiles: u8,
+    #[serde(flatten)]
+    units: NativeFeedAdsConfig,
+}
+
+#[derive(Serialize)]
+struct FeedResponse {
+    #[serde(flatten)]
+    page: FeedPage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    native_ad: Option<NativeAdPlacement>,
+}
+
 async fn feed(
     OnboardedMobile(identity): OnboardedMobile,
     Extension(state): Extension<DiscoveryHttpState>,
     locale: Locale,
     ValidatedQuery(query): ValidatedQuery<FeedQuery>,
-) -> Result<Json<FeedPage>, ApiError> {
+) -> Result<Json<FeedResponse>, ApiError> {
     state
         .limiter
         .enforce(
@@ -188,7 +218,22 @@ async fn feed(
             catalog.question(answer.question_id, &mut answer.question, locale.language);
         }
     }
-    Ok(Json(page))
+    // A failed entitlement lookup suppresses ads without preventing discovery.
+    let native_ad = match &state.native_ads {
+        Some((billing, units))
+            if billing
+                .subscription(identity.account.user_id)
+                .await
+                .is_ok_and(|subscription| subscription.plan == "free") =>
+        {
+            Some(NativeAdPlacement {
+                every_profiles: NATIVE_AD_PROFILE_INTERVAL,
+                units: units.clone(),
+            })
+        }
+        _ => None,
+    };
+    Ok(Json(FeedResponse { page, native_ad }))
 }
 
 #[derive(Deserialize)]

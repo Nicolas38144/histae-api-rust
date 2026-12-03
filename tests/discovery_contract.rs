@@ -5,9 +5,12 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
+use histae_api_rust::billing::domain::{BillingError, SubscriptionView};
+use histae_api_rust::billing::service::BillingService;
+use histae_api_rust::billing::store::{BillingStore, BillingStoreFuture};
 use histae_api_rust::config::{
-    Environment, JwtConfig, LegalConfig, LimitPolicy, SecretString, TrustProxy,
+    Environment, JwtConfig, LegalConfig, LimitPolicy, NativeFeedAdsConfig, SecretString, TrustProxy,
 };
 use histae_api_rust::discovery::cursor::FeedCursorCodec;
 use histae_api_rust::discovery::domain::{
@@ -396,6 +399,16 @@ fn app_with_pause(
     swipes: FakeSwipes,
     paused: Arc<AtomicBool>,
 ) -> (axum::Router, String) {
+    app_with_feed_ads(ready, candidates, swipes, paused, None)
+}
+
+fn app_with_feed_ads(
+    ready: bool,
+    candidates: Vec<DiscoveryCandidateRow>,
+    swipes: FakeSwipes,
+    paused: Arc<AtomicBool>,
+    billing: Option<Result<Option<SubscriptionView>, BillingError>>,
+) -> (axum::Router, String) {
     let tokens = TokenService::new(jwt_config());
     let auth = MobileAuthService::new(
         tokens.clone(),
@@ -422,8 +435,20 @@ fn app_with_pause(
         legal(),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
     );
-    let discovery_state =
+    let mut discovery_state =
         DiscoveryHttpState::new(service, limiter.clone(), policy.clone(), policy.clone());
+    if let Some(billing) = billing {
+        discovery_state = discovery_state.with_native_ads(
+            Arc::new(BillingService::new(
+                Arc::new(FakeBilling(billing)),
+                Arc::new(SystemClock),
+            )),
+            Some(NativeFeedAdsConfig {
+                android_ad_unit: Some("ca-app-pub-3940256099942544/2247696110".to_owned()),
+                ios_ad_unit: None,
+            }),
+        );
+    }
     let readiness = Readiness::new(Arc::new(Probe), Arc::new(Probe), Arc::new(Probe));
     let http_state = HttpState::new(
         readiness,
@@ -441,6 +466,18 @@ fn app_with_pause(
         build_router(routes(discovery_state, auth_state), http_state),
         token,
     )
+}
+
+struct FakeBilling(Result<Option<SubscriptionView>, BillingError>);
+
+impl BillingStore for FakeBilling {
+    fn effective_subscription_for_user(
+        &self,
+        _: Uuid,
+        _: DateTime<Utc>,
+    ) -> BillingStoreFuture<'_, Option<SubscriptionView>> {
+        Box::pin(async { self.0.clone() })
+    }
 }
 
 async fn json_response(response: axum::response::Response) -> Value {
@@ -499,6 +536,7 @@ async fn exposes_status_feed_and_created_swipe_contracts() {
     let feed = json_response(feed_response).await;
     assert_eq!(feed["profiles"][0]["user_id"], target.to_string());
     assert_eq!(feed["profiles"][0]["distance_km"], 5.0);
+    assert!(feed.get("native_ad").is_none());
 
     let swipe_response = app
         .oneshot(authenticated(
@@ -514,6 +552,46 @@ async fn exposes_status_feed_and_created_swipe_contracts() {
         json_response(swipe_response).await,
         json!({"decision":"like","matched":false})
     );
+}
+
+#[tokio::test]
+async fn native_ad_metadata_requires_a_confirmed_free_subscription() {
+    let premium = SubscriptionView {
+        plan: "premium",
+        access_granted: true,
+        ..SubscriptionView::free()
+    };
+    for (subscription, eligible) in [
+        (Ok(None), true),
+        (Ok(Some(premium)), false),
+        (Err(BillingError::InvalidStoredData), false),
+    ] {
+        let (app, token) = app_with_feed_ads(
+            true,
+            vec![candidate(Uuid::new_v4(), 1.23456)],
+            FakeSwipes::default(),
+            Arc::new(AtomicBool::new(false)),
+            Some(subscription),
+        );
+        let response = app
+            .oneshot(authenticated("/api/feed", "GET", &token, None))
+            .await
+            .expect("feed response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let feed = json_response(response).await;
+        if eligible {
+            assert_eq!(
+                feed["native_ad"],
+                json!({
+                    "every_profiles": 15,
+                    "android_ad_unit": "ca-app-pub-3940256099942544/2247696110"
+                })
+            );
+        } else {
+            assert!(feed.get("native_ad").is_none());
+        }
+        assert_eq!(feed["profiles"].as_array().expect("profiles").len(), 1);
+    }
 }
 
 #[tokio::test]

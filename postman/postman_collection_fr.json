@@ -1255,7 +1255,7 @@
                     }
                   ]
                 },
-                "description": "limit, cursor → 200 { profiles, next_cursor }. distance_km est approximative, par paliers de 5 km (minimum 5), calculée entre centres de zones. Le curseur opaque conserve le tri interne et doit être rejoué sans modification."
+                "description": "limit, cursor → 200 { profiles, next_cursor, native_ad? }. Si activé pour le compte Free, native_ad contient every_profiles (15) et android_ad_unit et/ou ios_ad_unit. distance_km est approximative, par paliers de 5 km (minimum 5), calculée entre centres de zones. Le curseur opaque conserve le tri interne et doit être rejoué sans modification."
               },
               "response": []
             },

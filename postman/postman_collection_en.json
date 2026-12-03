@@ -1255,7 +1255,7 @@
                     }
                   ]
                 },
-                "description": "limit, cursor → 200 { profiles, next_cursor }. distance_km is approximate, in 5 km steps (minimum 5), calculated between cell centres. The opaque cursor preserves the internal ordering and must be replayed unchanged."
+                "description": "limit, cursor → 200 { profiles, next_cursor, native_ad? }. When enabled for a Free account, native_ad contains every_profiles (15) and android_ad_unit and/or ios_ad_unit. distance_km is approximate, in 5 km steps (minimum 5), calculated between cell centres. The opaque cursor preserves the internal ordering and must be replayed unchanged."
               },
               "response": []
             },

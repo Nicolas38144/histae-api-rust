@@ -355,6 +355,30 @@ fn advertising_defaults_to_disabled_and_requires_well_formed_ad_units() {
 }
 
 #[test]
+fn native_feed_ads_accept_one_platform_independently_of_rewarded_ads() {
+    let android_unit = "ca-app-pub-3940256099942544/2247696110";
+    let config = AppConfig::from_source(&base(&[
+        ("ADMOB_NATIVE_FEED_ENABLED", "true"),
+        ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
+    ]))
+    .expect("valid Android native unit");
+    let native_feed = config.advertising.native_feed.expect("enabled placement");
+
+    assert!(!config.advertising.enabled);
+    assert_eq!(native_feed.android_ad_unit.as_deref(), Some(android_unit));
+    assert_eq!(native_feed.ios_ad_unit, None);
+    assert!(AppConfig::from_source(&base(&[("ADMOB_NATIVE_FEED_ENABLED", "true")])).is_err());
+    assert!(
+        AppConfig::from_source(&base(&[
+            ("ADMOB_NATIVE_FEED_ENABLED", "true"),
+            ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
+            ("ADMOB_ANDROID_REWARDED_AD_UNIT", android_unit),
+        ]))
+        .is_err()
+    );
+}
+
+#[test]
 fn translated_legal_urls_are_validated_and_report_the_actual_document_language() {
     use crate::{localization::Language, profiles::domain::ConsentType};
     let config = AppConfig::from_source(&base(&[(

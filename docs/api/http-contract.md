@@ -351,7 +351,7 @@ L’attribution d’un trait existant est idempotente. Une question expose `id, 
 | GET | `/api/users/me/discovery-status` | `200 { ready, required_actions, presence_expires_at }`. |
 | GET | `/api/users/me/discovery-settings` | `200 { paused: boolean }`, visibilité persistée du compte. |
 | PATCH | `/api/users/me/discovery-settings` | `{ paused: boolean }` strict → même état confirmé ; `false` reprend la découverte. |
-| GET | `/api/feed` | `limit, cursor` → `200 { profiles, next_cursor }`. |
+| GET | `/api/feed` | `limit, cursor` → `200 { profiles, next_cursor, native_ad? }`. |
 | POST | `/api/swipes` | `{ target_user_id, decision: like ou pass }` → `201 { decision, matched, match? }`. |
 | GET | `/api/matches/me` | `limit, cursor` (offset déprécié) → `200 { matches, next_cursor }`. |
 | GET | `/api/users/me/continuation-quota` | `200` : plan effectif, `used, weekly_credits, free_remaining, advertising_balance, advertising_remaining, reserved, advertising_stock_limit`, `weekly_limit, remaining` pour Free. |
@@ -365,6 +365,15 @@ L’attribution d’un trait existant est idempotente. Une question expose `id, 
 | PATCH | `/api/matches/:id/messages/:msgId/read` | Aucun corps → `200 { message: "message marked as read" }`. |
 
 **Découverte.** Demandeur et candidats doivent être actifs, avec sexe, préférences, consentements sensible/localisation courants et position de moins d’une heure. Les actions de préparation possibles sont `profile, sex, preferences, sensitive_data_consent, location_consent, fresh_presence, resume_discovery`. Les critères âge/sexe/distance s’appliquent dans les deux sens. Blocages, matchs existants et profils déjà swipés sont exclus. Le feed expose `user_id`, prénom, âge, sexe, distance approximative par paliers de 5 km (minimum 5), traits, bio et réponses approuvées. Limites : feed 60/min/utilisateur ; swipe 120/min/utilisateur.
+
+**Publicités natives.** Quand le placement est activé pour un compte Free, `native_ad` contient
+`every_profiles: 15` et les identifiants publics `android_ad_unit` et/ou `ios_ad_unit`.
+Le mobile compte les profils traités après confirmation de l’action, indépendamment des pages.
+Une annonce disponible occupe sa propre carte. Passer cette carte révèle le profil suivant
+sans envoyer de décision de swipe.
+Si le champ ou l’unité de l’appareil manque, le mobile affiche le feed seul. Le champ est omis pour
+Premium et quand l’abonnement ne peut pas être vérifié. Les annonces et leurs interactions sont
+gérées par le SDK AdMob côté mobile.
 
 Les coordonnées reçues sont réduites à un centre de zone d’environ 5 km avant stockage. Filtres et tri utilisent ces centres ; `max_distance_km` est donc approximatif aux frontières des zones. Les coordonnées exactes de l’appareil ne sont pas conservées. Le curseur reste chiffré, lié au lecteur, et utilise la distance interne entre centres : deux profils dans le même palier public restent paginés correctement. Le changement de zone est limité à un toutes les cinq minutes, sous verrou transactionnel ; une actualisation dans la même zone reste possible et ne repousse pas cette échéance. Un changement trop rapide renvoie `429 presence_update_limited`, `Retry-After: 300`, sans modifier la présence. Le serveur ne peut pas attester qu’une position déclarée correspond au GPS réel. Voir [Confidentialité et capacité photo](../features/privacy-and-photo-security.md).
 
