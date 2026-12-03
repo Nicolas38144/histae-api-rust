@@ -174,8 +174,10 @@ const NATIVE_AD_PROFILE_INTERVAL: u8 = 15;
 #[derive(Serialize)]
 struct NativeAdPlacement {
     every_profiles: u8,
-    #[serde(flatten)]
-    units: NativeFeedAdsConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    android_ad_unit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ios_ad_unit: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -219,7 +221,7 @@ async fn feed(
         }
     }
     // A failed entitlement lookup suppresses ads without preventing discovery.
-    let native_ad = match &state.native_ads {
+    let native_ad = match state.native_ads {
         Some((billing, units))
             if billing
                 .subscription(identity.account.user_id)
@@ -228,7 +230,8 @@ async fn feed(
         {
             Some(NativeAdPlacement {
                 every_profiles: NATIVE_AD_PROFILE_INTERVAL,
-                units: units.clone(),
+                android_ad_unit: units.android_ad_unit,
+                ios_ad_unit: units.ios_ad_unit,
             })
         }
         _ => None,

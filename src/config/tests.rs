@@ -367,15 +367,28 @@ fn native_feed_ads_accept_one_platform_independently_of_rewarded_ads() {
     assert!(!config.advertising.enabled);
     assert_eq!(native_feed.android_ad_unit.as_deref(), Some(android_unit));
     assert_eq!(native_feed.ios_ad_unit, None);
-    assert!(AppConfig::from_source(&base(&[("ADMOB_NATIVE_FEED_ENABLED", "true")])).is_err());
-    assert!(
-        AppConfig::from_source(&base(&[
+    let missing_unit = AppConfig::from_source(&base(&[("ADMOB_NATIVE_FEED_ENABLED", "true")]))
+        .expect_err("at least one platform is required");
+    assert_eq!(missing_unit.variable, "ADMOB_NATIVE_FEED_ENABLED");
+    let same_unit = AppConfig::from_source(&base(&[
+        ("ADMOB_NATIVE_FEED_ENABLED", "true"),
+        ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
+        ("ADMOB_ANDROID_REWARDED_AD_UNIT", android_unit),
+    ]))
+    .expect_err("native and rewarded placements require distinct units");
+    assert_eq!(same_unit.variable, "ADMOB_ANDROID_NATIVE_FEED_AD_UNIT");
+    assert_eq!(same_unit.kind, ConfigErrorKind::Conflict);
+
+    let production_error = super::advertising::load(
+        &base(&[
             ("ADMOB_NATIVE_FEED_ENABLED", "true"),
-            ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
-            ("ADMOB_ANDROID_REWARDED_AD_UNIT", android_unit),
-        ]))
-        .is_err()
-    );
+            ("ADMOB_IOS_NATIVE_FEED_AD_UNIT", android_unit),
+        ]),
+        Environment::Production,
+    )
+    .expect_err("production refuses Google test units");
+    assert_eq!(production_error.variable, "ADMOB_IOS_NATIVE_FEED_AD_UNIT");
+    assert_eq!(production_error.kind, ConfigErrorKind::Invalid);
 }
 
 #[test]

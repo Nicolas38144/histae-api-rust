@@ -1,4 +1,5 @@
 //! Typed configuration with stable defaults and redacted secrets.
+mod advertising;
 mod database;
 mod phone_blocklist;
 pub use phone_blocklist::PhoneBlocklistSyncConfig;

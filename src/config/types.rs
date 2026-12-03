@@ -291,11 +291,9 @@ pub struct AdvertisingConfig {
     pub native_feed: Option<NativeFeedAdsConfig>,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug)]
 pub struct NativeFeedAdsConfig {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub android_ad_unit: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub ios_ad_unit: Option<String>,
 }
 

@@ -266,70 +266,7 @@ impl AppConfig {
             super::runtime::push(&EnvironmentSource::default())?
         };
 
-        let advertising_provider = source.or("ADVERTISING_PROVIDER", "disabled")?;
-        let advertising_enabled = match advertising_provider.as_str() {
-            "disabled" => false,
-            "admob" => true,
-            _ => return Err(ConfigError::invalid("ADVERTISING_PROVIDER")),
-        };
-        let android_ad_unit = source.or("ADMOB_ANDROID_REWARDED_AD_UNIT", "")?;
-        let ios_ad_unit = source.or("ADMOB_IOS_REWARDED_AD_UNIT", "")?;
-        let reward_item = source.or("ADMOB_REWARD_ITEM", "continuation_credit")?;
-        let native_feed_enabled = boolean(
-            source.value("ADMOB_NATIVE_FEED_ENABLED")?.as_deref(),
-            false,
-            "ADMOB_NATIVE_FEED_ENABLED",
-        )?;
-        let ad_unit_format = Regex::new(r"^ca-app-pub-[0-9]{16}/[0-9]{10}$")
-            .map_err(|_| ConfigError::invalid("ADMOB_AD_UNITS"))?;
-        let valid_ad_unit = |unit: &str| {
-            ad_unit_format.is_match(unit)
-                && (environment != Environment::Production
-                    || !unit.starts_with("ca-app-pub-3940256099942544/"))
-        };
-        if advertising_enabled {
-            if !valid_ad_unit(&android_ad_unit) || !valid_ad_unit(&ios_ad_unit) {
-                return Err(ConfigError::invalid("ADMOB_AD_UNITS"));
-            }
-            if reward_item.is_empty()
-                || reward_item.len() > 64
-                || !reward_item
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            {
-                return Err(ConfigError::invalid("ADMOB_REWARD_ITEM"));
-            }
-        }
-        let native_feed = if native_feed_enabled {
-            let native_unit = |name| -> Result<Option<String>, ConfigError> {
-                let unit = source.or(name, "")?;
-                if unit.is_empty() {
-                    return Ok(None);
-                }
-                if !valid_ad_unit(&unit) || unit == android_ad_unit || unit == ios_ad_unit {
-                    return Err(ConfigError::invalid(name));
-                }
-                Ok(Some(unit))
-            };
-            let android_ad_unit = native_unit("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT")?;
-            let ios_ad_unit = native_unit("ADMOB_IOS_NATIVE_FEED_AD_UNIT")?;
-            if android_ad_unit == ios_ad_unit {
-                return Err(ConfigError::invalid("ADMOB_NATIVE_FEED_AD_UNITS"));
-            }
-            Some(NativeFeedAdsConfig {
-                android_ad_unit,
-                ios_ad_unit,
-            })
-        } else {
-            None
-        };
-        let advertising = AdvertisingConfig {
-            enabled: advertising_enabled,
-            android_ad_unit,
-            ios_ad_unit,
-            reward_item,
-            native_feed,
-        };
+        let advertising = super::advertising::load(source, environment)?;
         let rate_limit = RateLimitConfig {
             store: rate_store,
             global: limit(source, "RATE_LIMIT_GLOBAL", 100, "1m")?,
