@@ -352,28 +352,39 @@ fn advertising_defaults_to_disabled_and_requires_well_formed_ad_units() {
     .unwrap();
     assert!(config.advertising.enabled);
     assert_eq!(config.advertising.reward_item, "continuation_credit");
+    assert!(config.advertising.native_feed.is_none());
 }
 
 #[test]
-fn native_feed_ads_accept_one_platform_independently_of_rewarded_ads() {
-    let android_unit = "ca-app-pub-3940256099942544/2247696110";
+fn native_feed_ads_use_the_same_provider_as_rewarded_ads() {
+    let android_unit = "ca-app-pub-1234567890123456/2247696110";
+    let rewarded_android = "ca-app-pub-1234567890123456/5224354917";
+    let rewarded_ios = "ca-app-pub-1234567890123456/1712485313";
+    let disabled = AppConfig::from_source(&base(&[
+        ("ADVERTISING_PROVIDER", "disabled"),
+        ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
+    ]))
+    .expect("disabled provider with a native unit");
+    assert!(!disabled.advertising.enabled);
+    assert!(disabled.advertising.native_feed.is_none());
+
     let config = AppConfig::from_source(&base(&[
-        ("ADMOB_NATIVE_FEED_ENABLED", "true"),
+        ("ADVERTISING_PROVIDER", "admob"),
+        ("ADMOB_ANDROID_REWARDED_AD_UNIT", rewarded_android),
+        ("ADMOB_IOS_REWARDED_AD_UNIT", rewarded_ios),
         ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
     ]))
     .expect("valid Android native unit");
     let native_feed = config.advertising.native_feed.expect("enabled placement");
 
-    assert!(!config.advertising.enabled);
+    assert!(config.advertising.enabled);
     assert_eq!(native_feed.android_ad_unit.as_deref(), Some(android_unit));
     assert_eq!(native_feed.ios_ad_unit, None);
-    let missing_unit = AppConfig::from_source(&base(&[("ADMOB_NATIVE_FEED_ENABLED", "true")]))
-        .expect_err("at least one platform is required");
-    assert_eq!(missing_unit.variable, "ADMOB_NATIVE_FEED_ENABLED");
     let same_unit = AppConfig::from_source(&base(&[
-        ("ADMOB_NATIVE_FEED_ENABLED", "true"),
-        ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", android_unit),
-        ("ADMOB_ANDROID_REWARDED_AD_UNIT", android_unit),
+        ("ADVERTISING_PROVIDER", "admob"),
+        ("ADMOB_ANDROID_REWARDED_AD_UNIT", rewarded_android),
+        ("ADMOB_IOS_REWARDED_AD_UNIT", rewarded_ios),
+        ("ADMOB_ANDROID_NATIVE_FEED_AD_UNIT", rewarded_android),
     ]))
     .expect_err("native and rewarded placements require distinct units");
     assert_eq!(same_unit.variable, "ADMOB_ANDROID_NATIVE_FEED_AD_UNIT");
@@ -381,8 +392,13 @@ fn native_feed_ads_accept_one_platform_independently_of_rewarded_ads() {
 
     let production_error = super::advertising::load(
         &base(&[
-            ("ADMOB_NATIVE_FEED_ENABLED", "true"),
-            ("ADMOB_IOS_NATIVE_FEED_AD_UNIT", android_unit),
+            ("ADVERTISING_PROVIDER", "admob"),
+            ("ADMOB_ANDROID_REWARDED_AD_UNIT", rewarded_android),
+            ("ADMOB_IOS_REWARDED_AD_UNIT", rewarded_ios),
+            (
+                "ADMOB_IOS_NATIVE_FEED_AD_UNIT",
+                "ca-app-pub-3940256099942544/2247696110",
+            ),
         ]),
         Environment::Production,
     )

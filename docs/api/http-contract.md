@@ -366,8 +366,9 @@ L’attribution d’un trait existant est idempotente. Une question expose `id, 
 
 **Découverte.** Demandeur et candidats doivent être actifs, avec sexe, préférences, consentements sensible/localisation courants et position de moins d’une heure. Les actions de préparation possibles sont `profile, sex, preferences, sensitive_data_consent, location_consent, fresh_presence, resume_discovery`. Les critères âge/sexe/distance s’appliquent dans les deux sens. Blocages, matchs existants et profils déjà swipés sont exclus. Le feed expose `user_id`, prénom, âge, sexe, distance approximative par paliers de 5 km (minimum 5), traits, bio et réponses approuvées. Limites : feed 60/min/utilisateur ; swipe 120/min/utilisateur.
 
-**Publicités natives.** Quand le placement est activé pour un compte Free, `native_ad` contient
-`every_profiles: 15` et les identifiants publics `android_ad_unit` et/ou `ios_ad_unit`.
+**Publicités natives.** Avec `ADVERTISING_PROVIDER=admob` et au moins une unité native configurée,
+le feed d’un compte Free contient `native_ad` avec `every_profiles: 15` et les identifiants
+publics `android_ad_unit` et/ou `ios_ad_unit`.
 Le mobile compte les profils traités après confirmation de l’action, indépendamment des pages.
 Une annonce disponible occupe sa propre carte. Passer cette carte révèle le profil suivant
 sans envoyer de décision de swipe.
