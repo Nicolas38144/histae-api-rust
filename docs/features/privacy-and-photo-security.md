@@ -44,8 +44,19 @@ surcharge est pris en charge dans [SeaweedFS](https://github.com/seaweedfs/seawe
 Les nouveaux objets portent également cette politique dans leurs métadonnées.
 
 Après blocage, fin d’accès ou retrait d’une photo, une URL déjà obtenue peut encore fonctionner jusqu’à
-son expiration, ou jusqu’à suppression de l’objet si elle intervient avant. Il n’y a pas de réautorisation
-en base à chaque GET S3, donc aucune promesse de révocation instantanée. Les liens émis par une version
-antérieure peuvent rester valables cinq minutes pendant le déploiement. Une image déjà téléchargée ou
-enregistrée ne peut pas être reprise. Cloudflare doit conserver le bypass de cache du stockage privé.
-Les clients doivent relire la ressource autorisée si une URL a expiré.
+son expiration, ou jusqu’à suppression de l’objet si elle intervient avant. La signature est vérifiée par S3. Une copie déjà téléchargée reste
+chez son destinataire. Une URL expirée exige une nouvelle lecture autorisée. Le proxy
+de stockage doit respecter la politique `private, no-store`.
+
+## Exports
+
+Compose utilise le volume disque `data-export-spool` pour `DATA_EXPORT_SPOOL_DIR`. Les fichiers ouverts
+sont retirés du répertoire avant écriture sur Linux. Le noyau rend l’espace à la fermeture du fichier,
+y compris à l’arrêt forcé du processus.
+
+Réserver au moins `DATA_EXPORT_SPOOL_BYTES` (2 Gio par instance par défaut) sur le disque du volume.
+Le paramètre borne la configuration de l’API. Il doit couvrir la concurrence multipliée par la taille
+maximale d’un export assisté (1 Gio par défaut). Pour des réplicas partageant le même disque, prévoir le
+budget de chaque instance. Un disque plein rend momentanément les exports indisponibles.
+`DATA_EXPORT_DOWNLOAD_TIMEOUT` vaut cinq minutes par défaut et libère le créneau même si le client ne lit
+plus la réponse. Une échéance dépassée interrompt le téléchargement. Le client peut le relancer.

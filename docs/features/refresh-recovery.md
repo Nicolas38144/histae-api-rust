@@ -40,32 +40,12 @@ prolonge pas sa famille ni son descendant. La révocation efface immédiatement 
 Le hash d'une ancienne tentative reste jusqu'à la purge du parent pour reconnaître une reprise
 légitime devenue trop ancienne. Les effacements de compte suppriment ces données en cascade.
 
-## Ordre de livraison
-
-1. Vérifier que la base utilise le schéma actuel, qui contient `refresh_tokens.rotation_request_hash`
-   et `rotation_result`.
-2. Déployer l'API et les workers utilisant ce schéma, dont la maintenance.
-3. Distribuer l'application compatible.
-
-Les anciens clients fonctionnent encore sur la nouvelle API ; ils ne disposent pas de la reprise.
-Les anciens binaires de maintenance doivent être remplacés : ils ne connaissent pas la rétention
-supplémentaire des parents expirés. Les jetons déjà effacés par une ancienne app sont irrécupérables.
-Cette livraison ne change pas `JWT_REFRESH_TTL` ni les échéances des jetons précédemment émis.
-
 ## Organisation et validation
 
 `identity/mobile/pg/rotation.rs` porte les transactions de rotation et de reprise. Le service
 interprète un enum distinguant les résultats ordinaires d'une reprise contenant un secret protégé ;
 il ne peut pas substituer un candidat inutilisé au token effectivement récupéré. Le module
 `refresh_recovery.rs` encapsule le chiffrement et expose ses métadonnées en lecture seule.
-
-Depuis la racine de l'API, avec les prérequis habituels :
-
-```bash
-cargo fmt --all -- --check
-cargo test --locked --all-targets
-cargo clippy --locked --all-targets --all-features -- -D warnings
-```
 
 Les scénarios couvrent la première rotation concurrente, les reprises, les ciphertexts altérés,
 un descendant ne correspondant pas au résultat déchiffré, le nettoyage avec une rotation verrouillée,
@@ -88,7 +68,5 @@ développement déjà préparée et migrée, l'équivalent direct est :
 cargo test --locked --features postgres-integration --test mobile_identity --test maintenance_outbox_postgres
 ```
 
-Sur une installation de test, vérifier aussi une coupure après commit, la reprise avec la même
-clé, un arrêt du processus mobile avant stockage, un refus `429`, le retrait de la session et
-le redémarrage sur une ancienne API. Un refus définitif doit revenir à la connexion ; une panne
-temporaire doit proposer Réessayer sans supprimer la tentative.
+Le [contrat des sessions](../api/http-contract.md#session-et-deconnexion) indique
+quand réessayer la même intention ou redemander une authentification.

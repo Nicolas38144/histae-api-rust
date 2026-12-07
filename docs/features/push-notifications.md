@@ -1,7 +1,7 @@
 # Push notifications
 
-FCM display text is localized in French, English, Spanish and Italian. Match alerts use the
-partner's current first name, resolved from the authorized match at delivery. Names are bounded
+FCM display text is localized in French, English, Spanish and Italian. Outside discreet mode,
+match alerts use the partner's current first name, resolved from the authorized match at delivery. Names are bounded
 and control/bidirectional characters removed. Message contents, photos, request replies and
 administrator notes never appear in push data or copy. Devices retain the existing opt-out rules.
 
@@ -26,8 +26,7 @@ started before account erasure from recreating deleted preferences after erasure
 
 `GET/PUT /api/matches/{id}/notification-preferences` reads or replaces a private participant mute.
 PUT accepts `muted` and `muted_until`: false/null unmutes, true/null mutes indefinitely, and true
-with a future timestamp mutes until that instant (at most 31 days). The app offers one hour,
-tomorrow at local midnight, and indefinite mute. Only the requesting participant can read or change
+with a future timestamp mutes until that instant (at most 31 days). Only the requesting participant can read or change
 their choice on a currently authorized match; the partner is never notified. Expired mutes read as
 inactive. A conversation mute suppresses all its match alerts on all devices, regardless of category.
 
@@ -39,13 +38,7 @@ copy; routing data never gains display names or message text. Already accepted p
 cannot be recalled. There is no scheduled quiet-hours feature.
 
 Both tables cascade on erasure; account anonymization also clears account preferences. Data exports
-include stored account choices and paginated conversation mutes. Android channel IDs are stable and
-created with translated names by the app; system sound/importance choices are never reset. iOS uses
-the normal app notification settings. System permission and device settings always take precedence.
-
-The app reads these small settings when opening their editor and on foreground recovery, writes
-only explicit changes, and rereads uncertain writes. Main-tab navigation adds no notification
-preference requests. All choices persist in the API, not in an account-independent local store.
+include stored account choices and paginated conversation mutes. Android channel IDs are wire values. The OS and device preferences control display.
 
 | Type | Trigger | Mobile destination |
 | --- | --- | --- |
@@ -81,63 +74,16 @@ Alerts already accepted by the provider cannot be recalled by these database che
 
 New-session alerts exclude the new family, both when scheduling and sending. Refresh rotation does
 not create them. Session/account revocation and device removal invalidate pending deliveries.
-Names stay outside routing metadata. The client accepts only known kinds and UUID identifiers,
-resynchronizes authentication, then rereads the authorized destination. Foreground stays silent.
+Names stay outside routing metadata. Consumers should reread the resource under the current session when using a routing ID.
 
-## Rollout
+## Deploy and verify
 
-The schema defines notification types, photo-grant generations and preference tables. Run the API,
-outbox and maintenance from the same release. A fresh database gets the casework notification type
-and its delivery checks from [the initial PostgreSQL schema](../../db/001_schema_postgres.sql).
+Configure FCM with the [API settings](../development/configuration.md#groupes-de-variables).
+Deploy the API, outbox and maintenance on a compatible PostgreSQL schema. The sender
+must have access to the configured Firebase project.
 
-```bash
-cargo run --locked --bin db-migrate
-```
-
-## Organization and verification
-
-`notifications/domain.rs` owns notification kinds and retention durations. `enqueue.rs` persists
-notifications and delivery jobs in the business transaction. `delivery/pg.rs` resolves current
-eligibility, names and the earliest delivery deadline; only its SQL text is cached, never access
-decisions. `delivery.rs` coordinates delivery and `push.rs` owns the FCM transport.
-`preferences/mod.rs` defines the public models, `preferences/http.rs` owns request validation and
-mobile guards, and `preferences/pg.rs` persists private choices using `preferences/queries.rs`.
-Only SQL text is cached; settings and authorization decisions are read afresh.
-
-From the API root:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-targets
-```
-
-For integration checks, prefer the disposable PostgreSQL launcher. It uses local PostgreSQL/PostGIS,
-generated credentials and loopback, then removes its container and
-fixtures. It requires Docker access and the local PostgreSQL image described in [Tests](../../tests/README.md).
-
-```bash
-cargo build --locked --bin db-migrate
-python3 scripts/verify-continuation-postgres.py \
-  --native-migrator target/debug/db-migrate \
-  --test notifications_postgres --test matches_postgres --test matches_inactivity_postgres \
-  --test privacy_rights_postgres --test mobile_identity --test maintenance_outbox_postgres \
-  --test account_erasure_postgres --test localization_postgres
-```
-
-The tests cover delivery deadlines, reply retention, changing names, old photo grants, continuation
-replays and recipients, reminder deduplication, request replies without private text and new-session
-exclusion. Run these fixture tests on a disposable database.
-
-On devices, verify background/cold-start delivery, four languages, the actual current first name,
-mutual choices, withdrawn grants, resolved alerts, first-period timing, new-session exclusion and
-both privacy destinations. A successful FCM request does not prove OS presentation.
-
-Preference regressions cover filtering at enqueue and delivery, private mutes, expiry, discreet names,
-muted-period job suppression, blocked/banned participants and ended matches. Concurrent partial edits
-preserve unrelated choices; a write waiting behind account erasure cannot recreate deleted settings.
-Exports paginate the requesting participant's choices without exposing the partner's mute. The HTTP
-inventory and both Postman collections include all four preference routes, for **148 routes** total.
-
-On real devices, also verify cross-device edits, no catch-up after mute expiry, category
-sound settings, foreground silence, explicit opt-out preservation and discreet locked-screen copy.
+Use the [disposable PostgreSQL launcher](../../tests/README.md#postgresql-isolé) with
+`notifications_postgres`, `matches_inactivity_postgres` and `account_erasure_postgres`.
+These suites cover expiry, new-session exclusion, notice deduplication, preferences,
+grant invalidation and casework access. A real device test verifies provider and
+operating-system delivery separately.

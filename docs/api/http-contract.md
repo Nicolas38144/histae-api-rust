@@ -2,10 +2,9 @@
 
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
-Ce guide est la référence manuelle du contrat destiné au mobile, au dashboard et aux intégrations. Il ne décrit
-pas les mécanismes SQL ou les workers internes. Aucun document OpenAPI ni Swagger n’est exposé. L’inventaire
-méthode/chemin est comparé automatiquement aux enregistrements Axum ; les corps et autorisations restent couverts
-par leurs tests de contrat dédiés. L’inventaire courant contient **157 couples méthode/chemin**.
+Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **157 couples méthode–chemin**.
+L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
 
@@ -22,7 +21,7 @@ par leurs tests de contrat dédiés. L’inventaire courant contient **157 coupl
   - [WebAuthn](#entree-webauthn), [sessions et passkeys](#sessions-et-passkeys)
   - [Comptes et droits](#comptes-signalements-et-droits), [catalogue et modération](#catalogue-et-moderation)
   - [Exploitation et reprises](#exploitation-et-reprises)
-- [Entretien du contrat](#entretien-du-contrat)
+- [Validation du contrat](#entretien-du-contrat)
 
 <a id="conventions-communes"></a>
 
@@ -51,7 +50,7 @@ Les corps sont JSON, sauf l’upload photo multipart. Les champs inconnus sont r
 Il prime pour la requête sur la langue du compte ; sans en-tête, le catalogue public utilise le français.
 Les réponses localisées exposent `Content-Language` et `Vary: Accept-Language`.
 Les traductions manquantes se replient sur le français, sans changer UUID, codes, ordre ou curseurs.
-Voir [internationalisation](internationalization.md) pour les règles complètes, les champs et les migrations.
+Voir [internationalisation](internationalization.md) pour les règles de négociation et les champs localisés.
 
 ### Authentification et autorisations
 
@@ -65,7 +64,7 @@ Les routes mobiles marquées **onboarding incomplet accepté** restent accessibl
 
 Toute mutation authentifiée par session admin exige l’en-tête `Origin` égal à `ADMIN_WEBAUTHN_ORIGIN`. Pour les routes publiques de connexion/enrôlement, l’origine est vérifiée dans la preuve WebAuthn lors de sa validation, pas par ce guard de session. Les actions marquées **récentes** exigent une authentification WebAuthn récente (moins de dix minutes par défaut). Les consultations sensibles sont auditées ; le motif est obligatoire pour un admin et facultatif pour le superadmin. Sans motif fourni, l’API inscrit un libellé automatique dans l’audit.
 
-Lorsque `ADMIN_WEBAUTHN_ORIGIN` est en HTTPS, le cookie s'appelle `__Host-histae_admin_session` et contient `Secure; HttpOnly; SameSite=Strict; Path=/`, sans `Domain`, dans tous les environnements. Seul le développement HTTP sur `localhost` conserve le cookie non sécurisé. Le durcissement invalide les sessions HTTPS antérieures : se reconnecter avec la passkey existante, sans nouvel enrôlement.
+Lorsque `ADMIN_WEBAUTHN_ORIGIN` est en HTTPS, le cookie s'appelle `__Host-histae_admin_session` et contient `Secure; HttpOnly; SameSite=Strict; Path=/`, sans `Domain`, dans tous les environnements. Seul le développement HTTP sur `localhost` conserve le cookie non sécurisé.
 
 <a id="erreurs-et-limites-de-debit"></a>
 
@@ -98,7 +97,7 @@ Une limite globale par IP s’ajoute aux limites dédiées indiquées ci-dessous
 
 ### Pagination
 
-Sauf indication contraire, `limit` vaut 20, entre 1 et 100. Les collections paginées exposent `next_cursor` : le réutiliser avec les mêmes filtres, jusqu’à `null`. Ne pas le décoder ni le reconstruire avec les dates ou distances arrondies affichées. Le curseur du feed est chiffré, lié à l'utilisateur et expire après 15 minutes ; en cas de `invalid_cursor`, recommencer sans curseur. Les anciens curseurs du feed sont invalidés par le déploiement du format chiffré et par la rotation de la clé JWT active.
+Sauf indication contraire, `limit` vaut 20, entre 1 et 100. Les collections paginées exposent `next_cursor` : le réutiliser avec les mêmes filtres, jusqu’à `null`. Ne pas le décoder ni le reconstruire avec les dates ou distances arrondies affichées. Le curseur du feed est chiffré, lié à l'utilisateur et expire après 15 minutes ; en cas de `invalid_cursor`, recommencer sans curseur. La rotation de la clé JWT active invalide ces curseurs.
 
 `offset` est déprécié ; seules les routes qui le mentionnent l’acceptent. Avec un curseur, il doit être nul. Les curseurs évitent les décalages d’offset, mais **ne figent pas un instantané** : un nouveau message, un changement de statut ou de position peut modifier l’ordre ou l’éligibilité pendant le parcours. Dédupliquer les identifiants côté client et rafraîchir la liste si nécessaire.
 
@@ -198,7 +197,6 @@ Pour le mobile, les refus de budget, la suspension et les états Sweego restent 
 La reprise conserve les compteurs. `SMS_SENDING_SUSPENDED=true` impose l’arrêt même si la suspension
 manuelle est levée. Les autorisations déjà accordées peuvent encore aboutir. Après une réponse de
 mutation perdue, relire le GET avant toute nouvelle décision ; ne pas rejouer automatiquement la mutation.
-Les métriques et le dashboard ne sont pas nécessaires à l’application des protections.
 Voir [configuration et exploitation](../features/sms-safety.md) et [numéros publics et exceptions](../features/phone-blocklist.md).
 
 ### Webhook Sweego
@@ -324,7 +322,7 @@ Exemple de réponse (URL illustrative) :
 
 Autres erreurs : `400 invalid_idempotency_key`, `400 invalid_photo`, `413 photo_too_large`, `404 profile_not_found`, `409 photo_update_conflict`, `429 photo_rate_limit_exceeded`, `503 photo_processing_unavailable`, `503 photo_storage_unavailable`.
 
-**Modération commune.** Les motifs automatiques des textes sont `spam`, `insult`, `personal_contact` et `sexual_content`. Après un upload valide, les photos sont disponibles avec `moderation_status: approved` et des motifs vides. La modération manuelle se fait dans le dashboard. Un rejet retire la photo et programme sa suppression. Les statuts `pending | approved | rejected` sont communs aux contenus.
+**Modération commune.** Les motifs automatiques des textes sont `spam`, `insult`, `personal_contact` et `sexual_content`. Après un upload valide, les photos sont disponibles avec `moderation_status: approved` et des motifs vides. La revue manuelle utilise les routes administratives de modération. Un rejet retire la photo et programme sa suppression. Les statuts `pending | approved | rejected` sont communs aux contenus.
 
 ### Traits et questions de profil
 
@@ -364,23 +362,22 @@ L’attribution d’un trait existant est idempotente. Une question expose `id, 
 | PATCH | `/api/matches/:id/messages/read` | `{ read_through_message_id }` → `200 { updated_count, read_through_message_id }`. |
 | PATCH | `/api/matches/:id/messages/:msgId/read` | Aucun corps → `200 { message: "message marked as read" }`. |
 
-**Découverte.** Demandeur et candidats doivent être actifs, avec sexe, préférences, consentements sensible/localisation courants et position de moins d’une heure. Les actions de préparation possibles sont `profile, sex, preferences, sensitive_data_consent, location_consent, fresh_presence, resume_discovery`. Les critères âge/sexe/distance s’appliquent dans les deux sens. Blocages, matchs existants et profils déjà swipés sont exclus. Le feed expose `user_id`, prénom, âge, sexe, distance approximative par paliers de 5 km (minimum 5), traits, bio et réponses approuvées. Limites : feed 60/min/utilisateur ; swipe 120/min/utilisateur.
+**Découverte.** Demandeur et candidats doivent être actifs, avec sexe, préférences, consentements sensible/localisation courants et position de moins d’une heure. Les actions de préparation possibles sont `profile, sex, preferences, sensitive_data_consent, location_consent, fresh_presence, resume_discovery, photo`. Le demandeur et les candidats doivent également disposer d’une photo actuelle prête et approuvée. Le feed ne renvoie ni photo ni URL. Les critères âge/sexe/distance s’appliquent dans les deux sens. Blocages, matchs existants et profils déjà swipés sont exclus. Le feed expose `user_id`, prénom, âge, sexe, distance approximative par paliers de 5 km (minimum 5), traits, bio et réponses approuvées. Limites : feed 60/min/utilisateur ; swipe 120/min/utilisateur.
 
 **Publicités natives.** Avec `ADVERTISING_PROVIDER=admob` et au moins une unité native configurée,
 le feed d’un compte Free contient `native_ad` avec `every_profiles: 15` et les identifiants
 publics `android_ad_unit` et/ou `ios_ad_unit`.
-Le mobile compte les profils traités après confirmation de l’action, indépendamment des pages.
-Une annonce disponible occupe sa propre carte. Passer cette carte révèle le profil suivant
-sans envoyer de décision de swipe.
-Si le champ ou l’unité de l’appareil manque, le mobile affiche le feed seul. Le champ est omis pour
-Premium et quand l’abonnement ne peut pas être vérifié. Les annonces et leurs interactions sont
-gérées par le SDK AdMob côté mobile.
+`every_profiles` indique l’intervalle entre deux cartes publicitaires, indépendamment de la pagination.
+Le client affiche l’annonce sur une carte distincte et avance au profil suivant lorsqu’elle est passée.
+Seuls les profils identifiés par `user_id` sont transmis à `POST /api/swipes`. La réponse omet
+`native_ad` pour Premium ou si les droits ne peuvent pas être vérifiés. Sans unité pour sa plateforme
+ou sans annonce disponible, le client poursuit le feed.
 
 Les coordonnées reçues sont réduites à un centre de zone d’environ 5 km avant stockage. Filtres et tri utilisent ces centres ; `max_distance_km` est donc approximatif aux frontières des zones. Les coordonnées exactes de l’appareil ne sont pas conservées. Le curseur reste chiffré, lié au lecteur, et utilise la distance interne entre centres : deux profils dans le même palier public restent paginés correctement. Le changement de zone est limité à un toutes les cinq minutes, sous verrou transactionnel ; une actualisation dans la même zone reste possible et ne repousse pas cette échéance. Un changement trop rapide renvoie `429 presence_update_limited`, `Retry-After: 300`, sans modifier la présence. Le serveur ne peut pas attester qu’une position déclarée correspond au GPS réel. Voir [Confidentialité et capacité photo](../features/privacy-and-photo-security.md).
 
 **Mode pause.** `paused` vaut `false` à la création du compte et persiste entre sessions/appareils. Avec `true`, le profil est exclu des nouvelles lectures du feed et ne peut plus envoyer ni recevoir de nouveaux swipes ou créer de nouveaux matchs. Les écritures de swipe et de création du match recontrôlent la pause sous verrou de ligne ; une carte chargée avant la pause ne suffit pas à autoriser un nouveau like. Une lecture déjà reçue ne peut pas être effacée à distance. Le diagnostic ajoute `resume_discovery` aux actions requises ; `ready` devient faux. La reprise réévalue les autres prérequis, notamment la fraîcheur de la position. Matchs, conversations, consentements, photo et abonnement existants sont conservés. Le réglage apparaît dans l’export propriétaire sous `account.discovery_paused`.
 
-Les deux routes de réglage exigent le compte mobile avec onboarding terminé, utilisent le même budget dédié de 60 requêtes/min/utilisateur et n’acceptent aucun identifiant de compte en entrée. Le PATCH est une affectation idempotente, sans rejeu réseau automatique. Erreurs : `400 invalid_discovery_settings`, `429 discovery_settings_rate_limit_exceeded`, erreurs communes de session/base. Le schéma et le migrateur doivent être mis à jour avant de déployer cette API. Les collections Postman FR/EN couvrent ces routes. Les vérifications de compilation, de concurrence et de migration sont décrites dans le [guide de tests](../../tests/README.md#mode-pause).
+Les deux routes de réglage exigent le compte mobile avec onboarding terminé, utilisent le même budget dédié de 60 requêtes/min/utilisateur et n’acceptent aucun identifiant de compte en entrée. Le PATCH est une affectation idempotente, sans rejeu réseau automatique. Erreurs : `400 invalid_discovery_settings`, `429 discovery_settings_rate_limit_exceeded`, erreurs communes de session/base.
 
 Les likes et les profils passés restent valides **30 jours à partir du choix initial**. Une décision de swipe est immuable pendant cette période ; un rejeu ne renouvelle pas son échéance. Après expiration, elle n’exclut plus le profil du feed et un ancien like ne peut plus créer de match. Les autres critères restent appliqués, notamment l’exclusion des matchs déjà enregistrés. Deux likes réciproques valides créent un seul match ; aucun endpoint ne permet de fabriquer directement un match. Erreurs : `409 discovery_not_ready`, `404 discovery_candidate_not_found`, `409 swipe_already_recorded`, `400 invalid_cursor`, `429 swipe_rate_limit_exceeded`, `429 feed_rate_limit_exceeded`, `503 discovery_unavailable`.
 
@@ -396,8 +393,8 @@ reste exclu. Cette exception de rejeu ne réintroduit jamais le profil dans le f
 Le match est `active` pendant 24 h, puis `awaiting_continuation` pendant les 24 heures suivantes. **L’envoi est suspendu pendant la décision ; l’historique et les accusés de lecture restent accessibles.** Deux accords valides le rendent `confirmed`, sinon il expire. Les délais partent de l’échéance d’origine, même lorsque la maintenance est tardive. La liste expose l’état calculé selon l’horloge.
 
 Après confirmation, `archived` passe à `true` après 10 jours sans nouveau message. La conversation
-reste lisible et utilisable. À J23, les deux participants reçoivent un push `match_expiring` ; à J30,
-le match et ses messages sont supprimés par la maintenance sans délai additionnel. `inactivity_expires_at`
+reste lisible et utilisable. À J23, la maintenance met en file `match_expiring` pour les
+deux participants. À J30, elle supprime le match et ses messages. `inactivity_expires_at`
 indique cette échéance, également portée par `expires_at` pour un match confirmé. Un nouveau message
 relance le délai et désarchive, sans crédit supplémentaire ; une lecture, une connexion ou un rejeu
 ne le relance pas. Le match reste `confirmed` pendant l’archivage. À J30 il disparaît des listes mobiles
@@ -405,7 +402,30 @@ et les accès sont refusés même avant le passage du job. Même règle Free/Pre
 
 Chaque personne Free réserve son propre crédit après acceptation explicite du coût `credit_cost: 1`. Les débits sont atomiques après deux accords ; Premium annonce `credit_cost: 0` et ne consomme aucun crédit. Deux crédits gratuits sont renouvelés chaque lundi à 00:00 UTC, sans cumul. Le stock publicitaire est limité à trois et revient à zéro au même instant ; les crédits doivent être regagnés par vidéo. Free est limité à cinq continuations confirmées par semaine. `remaining` tient compte du stock, des réservations et du plafond ; `weekly_limit` et `remaining` sont omis pour Premium.
 
-Le premier accord reste privé et ne publie aucun événement au partenaire. Seul `my_continued` expose le choix du demandeur. Refus, expiration ou clôture libèrent les réservations ; l’événement terminal ne nomme pas l’auteur. Un rejeu d’un match déjà confirmé renvoie `match_confirmed: true` sans nouveau débit ni événement. Erreurs : `400 invalid_continuation_request`, `404 match_not_found`, `409 continuation_not_available_yet`, `409 continuation_plan_changed`, `409 invalid_match_state`, `409 messaging_not_available`, `410 match_expired`, `403 continuation_quota_reached`. Le client doit relire le quota avant de représenter le coût après un changement de plan. Voir [Parcours et crédits](../features/continuation-and-rewards.md) pour les changements de semaine et la migration.
+Le premier accord renvoie `match_confirmed: false` et met en file une notification
+`continuation_requested` pendant que l’autre participant n’a pas encore donné son accord.
+`my_continued` expose le choix du demandeur. L’expiration ou la clôture libère les
+réservations. Le rejeu d’un match déjà confirmé renvoie `match_confirmed: true` sans
+nouveau débit ni événement. Après un changement de plan, relire le quota avant de
+présenter à nouveau le coût.
+
+Erreurs de continuation
+
+- `400 invalid_continuation_request`, `403 continuation_quota_reached`, `404 match_not_found`.
+- `409 continuation_not_available_yet`, `409 continuation_plan_changed`, `409 invalid_match_state`, `409 messaging_not_available`.
+- `410 match_expired`.
+
+Voir [Parcours et crédits](../features/continuation-and-rewards.md) pour les réservations et changements de semaine.
+
+**Partager les photos dans un match.** `PATCH /api/matches/:id/reveal` enregistre l’accord du demandeur.
+Les deux participants doivent disposer d’une photo actuelle prête et approuvée, sinon l’API
+renvoie `409 photo_required`. `DELETE` retire l’accord du demandeur même si une photo a déjà
+disparu. Les deux commandes publient `match.updated` avec l’état `photos_revealed`.
+Le retrait masque les deux photos dans les lectures suivantes et conserve l’accord de l’autre
+participant, les messages et la continuation. Un remplacement de photo conserve les accords.
+Les lectures signent la photo actuelle seulement si les accords et les deux photos sont valides.
+Les URL déjà émises expirent au plus tard après 60 secondes. Après une invalidation, retirer
+les images affichées et relire le match.
 
 **Mettre fin à un match.** Chaque participant peut clôturer son match, y compris un match expiré, sans accord de l’autre et sans créer de blocage. Le compte doit être authentifié, actif et avoir terminé son onboarding. Un UUID inconnu, un match d’autrui ou un participant supprimé renvoie `404 match_not_found`. Un second appel renvoie le même `200` sans repousser la purge ni répéter l’événement temps réel.
 
@@ -439,7 +459,7 @@ Pour **valider l’URL dans la console AdMob**, renseigner `custom_data=histae-s
 
 Erreurs : `400 invalid_reward_request`, `400 invalid_reward_id`, `400 invalid_admob_signature`, `400 invalid_admob_reward`, `404 reward_not_found`, `409 advertising_stock_full`, `409 advertising_not_eligible`, `429 advertising_rate_limit_exceeded`, `429 admob_webhook_rate_limit_exceeded`, `503 advertising_disabled`, `503 admob_verification_unavailable`. Les créations reprennent `RATE_LIMIT_BILLING`, les callbacks `RATE_LIMIT_BILLING_WEBHOOK` ; espaces de clés distincts. Comme les autres webhooks de fournisseur, AdMob est exclu de la limite globale IP et dispose de sa limite dédiée. Tant que le fournisseur est désactivé, le webhook renvoie `503 advertising_disabled` avant toute récupération de clés.
 
-[Configuration et vérification AdMob](../features/continuation-and-rewards.md#4-configuration-admob-et-tunnel-cloudflare).
+[Vérification AdMob](../features/continuation-and-rewards.md#vérification-admob).
 
 <a id="appareils-et-temps-reel"></a>
 
@@ -476,15 +496,20 @@ SSE envoie `connected`, un heartbeat toutes les 25 secondes, puis `match.created
 L’API accepte jusqu’à trois flux ouverts par compte et 512 par instance. Une saturation renvoie
 `429 event_stream_limit_reached` ou `503 event_stream_capacity_reached`, avec `Retry-After`.
 
-**Après reconnexion, relire les ressources : SSE n’a pas de replay hors ligne.** Le push optionnel n’embarque jamais le texte privé d’un message. Dédupliquer son `notification_id` stable : une réponse fournisseur perdue peut provoquer un doublon externe. Les types push pris en charge sont `new_match`, `new_message`, `match_expiring`, `continuation_requested`, `conversation_continued`, `photos_revealed`, `first_period_ending`, `data_request_replied`, `support_case_updated` et `new_session`. Les alertes liées à un match affichent le prénom actuel de l’autre personne dans le texte visible ; ce prénom ne figure pas dans les données de routage. Les réponses aux démarches routent vers leur historique, les connexions vers les sessions. Voir les [notifications push](../features/push-notifications.md) pour les déclencheurs, le rappel unique deux heures avant l’échéance, les filtres d’obsolescence et la migration. Les données de routage du push d’inactivité ne contiennent que les identifiants techniques ; il est abandonné si un nouveau message a repoussé l’échéance ou si le match est devenu inaccessible. Avec le push désactivé, les tâches consommées ne seront pas rattrapées après activation.
+Après reconnexion SSE, relire les ressources. Le serveur ne rejoue pas les événements manqués.
+Pour le push, dédupliquer par `notification_id`, car une réponse fournisseur perdue peut
+provoquer un doublon. Le contenu privé des messages reste dans les routes authentifiées.
+Hors mode discret, une alerte de match peut afficher le prénom actuel du partenaire.
+Les données de routage utilisent les identifiants techniques.
+Voir [les types, données de routage et conditions de livraison](../features/push-notifications.md).
 
 ### Abonnement
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
 | GET | `/api/users/me/subscription` | `200` état effectif Apple / Google, cadeaux Histae et compte de revue. |
-| GET | `/api/billing/store-products` | Query `provider=app_store|google_play` → `200 { provider, offers: [{ billing_period, product_id, base_plan_id }] }` ; public, aucun prix natif. |
-| POST | `/api/users/me/subscription/purchase-intents` | `{ provider: app_store|google_play }` → `200 { provider, account_binding, offers }`, compte onboardé. |
+| GET | `/api/billing/store-products` | Query `provider=app_store\|google_play` → `200 { provider, offers: [{ billing_period, product_id, base_plan_id }] }` ; public, aucun prix natif. |
+| POST | `/api/users/me/subscription/purchase-intents` | `{ provider: app_store\|google_play }` → `200 { provider, account_binding, offers }`, compte onboardé. |
 | POST | `/api/users/me/subscription/apple/verify` | `{ reference: transactionId }` → `204` après preuve serveur ; relire l’abonnement. |
 | POST | `/api/users/me/subscription/google-play/verify` | `{ reference: purchaseToken }` → `204` après preuve serveur ; relire l’abonnement. |
 | POST | `/api/billing/apple/webhook` | `{ signedPayload }` JWS Notifications V2 Apple → `200 { received: true }`. |
@@ -503,21 +528,23 @@ Un achat possède un compte immuable ; un reçu d’un autre compte renvoie `409
 Autres erreurs : `503 store_unavailable`, `422 invalid_store_purchase`, `409 subscription_already_active`.
 Voir [achats stores](../features/store-billing.md) pour les états, acquittements, restauration et notifications.
 
-### Gestion des données depuis le site
+<a id="gestion-des-donnees-depuis-le-site"></a>
 
-La page publique `/{fr,en,es,it}/account/data/`, liée au footer, présente les conséquences de chaque
-suppression et une adresse d’assistance pour les personnes sans accès à l’app. Les actions automatiques
-réutilisent le cookie web de trente minutes ; aucun JWT mobile n’est émis. La session peut être partagée
-avec les démarches du compte. Origin exact `WEB_ACCOUNT_ORIGIN` obligatoire sur toutes les mutations,
-Toutes les réponses sont `no-store` et `no-referrer`.
+### Gestion des données par session web
+
+La vérification OTP ouvre une session web de trente minutes utilisable pour la gestion des données
+et le suivi des demandes. Le cookie HTTPS `__Host-histae_account` porte `Secure`, `HttpOnly`,
+`SameSite=Strict` et `Path=/`, sans attribut `Domain`. En HTTP de développement, le cookie
+s’appelle `histae_account` et omet `Secure`. Les mutations exigent un en-tête `Origin` égal à
+`WEB_ACCOUNT_ORIGIN`. Les réponses portent `Cache-Control: no-store` et `Referrer-Policy: no-referrer`.
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
 | POST | `/api/web/account/otp/send` | `{ user_id: UUIDv4, phone_number }` + clé d’idempotence UUIDv4 → `202 { challenge_id, expires_at, message }` générique ; Mise en file à la réponse. Le worker envoie le SMS uniquement pour un compte actif correspondant. |
 | POST | `/api/web/account/otp/verify` | `{ challenge_id, phone_number, otp }` → `204` et cookie HttpOnly. |
-| GET | `/api/web/account/session` | Cookie valide → `{ user_id, onboarding_complete }`, sans charger la facturation. |
+| GET | `/api/web/account/session` | Cookie valide → `200 { user_id, onboarding_complete }`. |
 | DELETE | `/api/web/account/session` | Déconnexion du navigateur et expiration du cookie → `204`. |
-| DELETE | `/api/web/privacy/data` | `{ category: photo|location|sensitive_profile }` → `204` ; le compte et les autres catégories sont conservés. |
+| DELETE | `/api/web/privacy/data` | `{ category: photo\|location\|sensitive_profile }` → `204` ; le compte et les autres catégories sont conservés. |
 | POST | `/api/web/privacy/deletion-token` | Émet un jeton à usage unique lié au compte connecté → `201 { confirmation_token, expires_at }`. |
 | DELETE | `/api/web/privacy/account` | `{ confirmation_token }` → `202 { request_id, status: in_progress }` et cookie expiré. |
 
@@ -541,10 +568,9 @@ conformément au parseur HTTP commun.
 `photo` réutilise le retrait de photo et son nettoyage S3 différé. `location` retire le consentement de
 localisation et efface la présence ; `sensitive_profile` retire le consentement sensible et efface le sexe
 et les préférences. Les historiques de choix sont conservés selon les règles de rétention existantes.
-La fermeture du compte utilise exactement le même service d’effacement que l’app : désactivation
-transactionnelle, invalidation des sessions puis traitement outbox reprenable. `202` n’atteste pas la
-fin du nettoyage. Une réponse réseau perdue n’est pas présentée comme une réussite ni rejouée
-automatiquement par le site. Aucune table, migration ou remise à zéro n’est ajoutée.
+La fermeture du compte désactive le compte, invalide les sessions et programme l’effacement.
+Le statut `202` confirme la prise en charge. Consulter le suivi de la demande pour connaître la fin
+du nettoyage.
 
 ### Administration des achats natifs
 
@@ -600,7 +626,7 @@ Le `202` désactive immédiatement le compte ; fermer la session mobile. **Ne pa
 Les réponses de signalement sont visibles uniquement pour leur auteur. Le suivi expose `pending | closed`
 et le texte de clôture. Les décisions internes et l’identifiant du compte signalé sont omis. Les échanges
 RGPD sont conservés dans le fil de la demande. Un usager peut ajouter une précision tant que la demande
-est ouverte. Les notes des administrateurs restent réservées au dashboard.
+est ouverte. Les notes internes sont réservées aux routes administratives.
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
@@ -658,7 +684,9 @@ Ces quatre routes d’entrée ne demandent pas de session existante. La preuve W
 | POST | `/api/admin/auth/bootstrap/options` | `{ bootstrap_token }` → `200 { challenge_id, options }`. |
 | POST | `/api/admin/auth/bootstrap/verify` | `{ bootstrap_token, challenge_id, credential, name }` → `201` avec session et cookie. |
 
-En développement, ouvrir **`http://localhost:5173`**, RP ID `localhost`, via le proxy même-origine `/api` du dashboard ; pas `127.0.0.1`. En production : origine HTTPS exacte, cookie `Secure` préfixé `__Host-`. Le RP ID doit correspondre au domaine configuré.
+Avec les valeurs locales par défaut, servir le client WebAuthn à `http://localhost:5173`
+et relayer `/api` vers l’API. Le RP ID est `localhost`. En production, utiliser l’origine HTTPS
+exacte et un RP ID valide pour son domaine. Voir [Administration](../features/administration.md).
 
 Transmettre les options à l’API WebAuthn du navigateur et renvoyer le credential sérialisé. Passkey découvrable et vérification utilisateur obligatoires. Challenge valable cinq minutes, à usage unique. La session publique expose `user_id, role, authenticated_at, expires_at`, jamais son secret. Bootstrap, créé hors bande, expire après quinze minutes par défaut. Procédure d’enrôlement : [Administration](../features/administration.md#enregistrer-la-premiere-passkey).
 
@@ -695,7 +723,7 @@ Erreurs : `invalid_or_expired_admin_bootstrap`, `invalid_or_expired_webauthn_cha
 | GET | `/api/admin/users/:id` | UUID + query `reason?` → détail administratif audité. |
 | PATCH | `/api/admin/users/:id/status` | `{ is_banned, reason? }` → bannissement/débannissement. Motif requis pour bannir par un admin. |
 | PATCH | `/api/admin/users/:id/profile-identity` | **Récente** ; `{ firstname, birthdate: "YYYY-MM-DD", sex: "male" \| "female" \| "other" \| null, reason }` → `200 { message: "profile identity corrected" }`. Les quatre champs sont obligatoires, même `sex: null`. Correction atomique et auditée ; majorité et consentement sensible courant contrôlés. |
-| PATCH | `/api/admin/users/:id/role` | Superadmin uniquement : `{ role: "admin" | "user", reason? }` → promotion ou retrait des droits admin. |
+| PATCH | `/api/admin/users/:id/role` | Superadmin uniquement : `{ role: "admin" \| "user", reason? }` → promotion ou retrait des droits admin. |
 | PATCH | `/api/admin/users/:id/complimentary-premium` | Superadmin uniquement : `{ enabled: boolean, reason? }` → `200 { message }` ; active ou retire un Premium offert sans expiration. Idempotent et audité. |
 | GET | `/api/matches/:userId` | UUID utilisateur + `reason?, limit, cursor` (offset déprécié) → `200 { matches, next_cursor }`. **Route admin malgré son chemin.** |
 | GET | `/api/admin/matches/:id/messages` | UUID match + `reason?, limit, cursor` (offset déprécié) → conversation auditée uniquement si un signalement conservé référence ce match et ses deux participants (tous statuts de signalement). Sans signalement dans cette conversation, `404`, pour admin comme superadmin ; aucun message ni journal de consultation n’est produit. |
@@ -705,9 +733,9 @@ Erreurs : `invalid_or_expired_admin_bootstrap`, `invalid_or_expired_webauthn_cha
 | PATCH | `/api/admin/data-subject-requests/:id` | **Récente** ; `{ status, notes?, response? }` → transition contrôlée et auditée. Pour clôturer/refuser une rectification, `response` est obligatoire ; les catégories retirées sont en lecture seule. |
 | GET | `/api/admin/data-access-logs` | `user_id, limit, cursor` (offset déprécié) → `200 { logs, next_cursor }`. |
 
-La liste administrative `/api/matches/:userId` ajoute `can_view_messages` à chaque match. Ce booléen est réservé au dashboard ; il ne figure pas dans les réponses mobiles. Il est indicatif : le contrôle est répété côté serveur sur chaque page de messages. Un signalement de profil (`match_id` absent) ou lié à une autre conversation ne donne aucun droit de lecture.
+La liste administrative `/api/matches/:userId` ajoute `can_view_messages` à chaque match. Ce champ administratif est indicatif. Chaque lecture de messages revérifie l’autorisation. Un signalement de profil (`match_id` absent) ou lié à une autre conversation ne donne aucun droit de lecture.
 
-Recherche utilisateurs : prénom ou UUID exact ; `status = active | banned`, `role = user | admin | superadmin`. La liste ne signe aucune photo (`photo: null`). Le détail expose compte, profil, préférences, traits, consentements et fraîcheur de présence ; jamais téléphone, empreinte ou coordonnées précises. Il expose aussi `complimentary_premium` (offre Histae enregistrée) et `is_review_account` (compte de revue automatique), deux booléens en lecture seule sur le détail. Les motifs fournis mesurent 3–1 000 caractères ; une conversation est auditée pour les deux participants.
+Recherche utilisateurs : prénom ou UUID exact ; `status = active | banned`, `role = user | admin | superadmin`. La liste ne signe aucune photo (`photo: null`). Le détail expose compte, profil, préférences, traits, consentements et fraîcheur de présence ; jamais téléphone, empreinte ou coordonnées précises. Il expose aussi `complimentary_premium` (offre Histae enregistrée) et `is_review_account` (compte de revue automatique), deux booléens en lecture seule sur le détail. `continuation_quota` expose les compteurs et réservations du compte ciblé. Les motifs fournis mesurent 3–1 000 caractères ; une conversation est auditée pour les deux participants.
 
 L’offre Histae est indépendante du rôle et du marqueur de revue. Une attribution ne crée ni achat,
 facture ni revenu, n’annule aucun abonnement fournisseur et utilise la projection commune des droits.
@@ -732,7 +760,7 @@ Pour une demande RGPD, la mutation accepte `in_progress | completed | rejected`.
 
 Les traits et questions admin ajoutent une carte `translations` (`fr`, `en`, `es`, `it`).
 POST/PATCH acceptent ses traductions facultatives ; clé absente = conservation, `null` = suppression,
-français non supprimable. `name` / `prompt` reste la source française. Voir [les règles de traduction](internationalization.md#catalogues-et-dashboard).
+français non supprimable. `name` / `prompt` reste la source française. Voir [les règles de traduction](internationalization.md#traductions-du-catalogue).
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
@@ -783,7 +811,7 @@ la devise du catalogue. Les autres devises ne sont pas additionnées ; leur nomb
 `excluded_currency_rows`. `premium_subscriptions` compte les abonnements natifs actifs à la fin de
 la période. Sans rapport importé, le montant est nul : aucun prix catalogue ni nombre d’abonnés ne
 sert à inventer un revenu. Ce montant brut ne constitue pas un bénéfice ou un versement bancaire.
-Voir [Abonnements et revenus](../features/billing.md).
+Voir [Abonnements et revenus](../features/store-billing.md#rapports-financiers).
 
 `operations` expose latences/compteurs HTTP et `401/403/429/5xx`, mémoire/uptime du processus Rust, résultats des dépendances, pool, outbox et maintenances. Les mesures du processus repartent à zéro au redémarrage ; les états outbox/maintenance sont persistants. Chaque maintenance fournit notamment `processed_count, batch_count, duration_ms, work_remaining` ; ce dernier signale qu’une passe a consommé son budget borné et doit être reprise. `operations.outbox.notification_push` détaille `pending, processing, completed, dead_letter, discarded, oldest_pending_at` ; `completed` signifie tâche acquittée encore conservée, pas réception par un terminal ni validation d’un paiement. Voir [Exploitation](../operations/operations.md) et [bornes de configuration](../development/configuration.md#groupes-de-variables).
 
@@ -811,41 +839,16 @@ photo absente : `404 photo_not_found`.
 
 Les diagnostics sont `stale_processing`, `deletion_queued`, `deletion_processing`, `deletion_retry_scheduled`,
 `deletion_dead_letter`, `deletion_event_missing`, `deletion_event_completed` et `deletion_event_discarded`.
-La maintenance automatique peut nettoyer directement les objets sans tâche Outbox active : ce dernier
-cas ne constitue pas à lui seul un échec. Le dashboard distingue les envois récents des envois abandonnés,
-présente les reprises comme des suppressions et demande une confirmation avant de les programmer.
+La maintenance peut supprimer un objet même en l’absence de tâche outbox active. Vérifier l’état
+de la photo et le diagnostic avant de programmer une reprise.
 
 Les dead letters exposent type, tentatives et code normalisé, jamais payload/agrégat/clé objet. Une décision devenue obsolète renvoie `409 outbox_event_not_dead_letter`. L’abandon de `account.erase` et des événements `billing.*` est toujours interdit ; celui de `photo.delete` est interdit tant que sa trace existe : `409 outbox_discard_not_allowed`. `notification.push` peut être abandonné sans effacer la notification. Un `202` de reprise ne garantit pas que la dépendance sera disponible lors du prochain essai.
 
 <a id="entretien-du-contrat"></a>
 
-## Entretien du contrat
+## Validation du contrat
 
-Modifier ce guide avec toute évolution de route, DTO, réponse, autorisation ou règle de rejeu. Garder les chemins complets dans les tableaux, une seule ligne par couple méthode/chemin.
-
-Le test `tests/route_inventory.rs` compare ces lignes aux déclarations de routes présentes dans les sources Axum. Il détecte les couples méthode/chemin absents ou non documentés ; il ne vérifie pas le montage du routeur final ni les doublons éliminés par son ensemble de comparaison. Les alias HEAD automatiques et le preflight CORS généré ne font pas partie de cet inventaire applicatif.
-
-Ce contrôle ne prouve ni les schémas JSON, ni les droits, ni les garanties métier : les autres tests de contrat et intégrations restent nécessaires. Voir [guide de validation](../../tests/README.md), [responsabilités internes](../development/architecture.md) et [validations de livraison](../deployment/production-readiness.md).
-
-### Données de crédits dans la fiche administrateur
-
-`GET /api/admin/users/:userId` conserve ses guards, motif/audit et données existants, avec `continuation_quota` supplémentaire. Cet objet présente les compteurs du compte ciblé et aucune décision individuelle de son partenaire. Le dashboard affiche ses soldes et réservations depuis cette projection. `GET /api/plans` indique si les récompenses publicitaires sont activées ; il décrit les règles sans démarrer de publicité.
-
-### Photo requirements and per-match withdrawal
-
-Discovery requires a current `ready` photo not rejected by manual moderation for the viewer and every candidate. New uploads are immediately available without content analysis.
-`GET /api/users/me/discovery-status` includes `photo` in `required_actions` when that requirement is
-missing. Feed and targeted swipe eligibility enforce it on the server; no photo or URL is added to feed DTOs.
-Removing or replacing a photo with one awaiting approval suspends discovery until approval.
-
-`PATCH /api/matches/:id/reveal` records the caller's agreement only when both participants have
-approved photos (`409 photo_required` otherwise). `DELETE` on the same route withdraws the caller's
-agreement under the same match lock and leaves messages, continuation and the other person's agreement
-intact. The two photos disappear from subsequent authorized projections; either person's missing or
-unapproved photo also prevents the asymmetric issue of a partner photo URL. Withdrawal never requires
-retaining a photo. Both commands publish the current `photos_revealed` state through `match.updated`.
-
-Agreement belongs to the match, not to a photo version. Replacing a photo does not reset agreements:
-the newly approved current photo is used on subsequent reads of every mutually authorized match.
-Previously issued signed storage URLs retain their existing maximum 60-second validity; a withdrawal
-cannot recall downloaded bytes. Clients evict displayed images on privacy changes and realtime invalidation.
+`cargo test --locked --test route_inventory` compare les couples méthode–chemin déclarés dans
+Axum à ceux des tableaux et des collections Postman. Les réponses automatiques à HEAD et aux
+preflights CORS sont hors inventaire. Les suites HTTP et PostgreSQL testent les corps, statuts,
+autorisations et règles de rejeu. Voir [Tests](../../tests/README.md).

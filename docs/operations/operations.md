@@ -1,160 +1,104 @@
-# Exploitation
+# Exploiter l’API
 
-[Index](../README.md) · [Déploiement](../deployment/container-deployment.md) · [Supervision](observability.md)
+| Processus | Exécution |
+| --- | --- |
+| `api` | HTTP métier et SSE, listener métriques privé si configuré. Service permanent. |
+| `outbox` / `outbox-worker` | Exécute les intentions durables et leurs reprises. Service permanent. |
+| `maintenance` | Applique les échéances et rétentions et programme des réconciliations. Une passe bornée. |
+| `db-migrate` / `migrate` | Installe ou vérifie le schéma et répare les index. Une exécution. |
+| `storage-init` | Vérifie le bucket. Voir [le bootstrap S3](../deployment/production-secrets.md#initialiser-le-bucket-privé). |
+| `phone-blocklist-sync` | Rafraîchit les observations de numéros publics. Une exécution. |
+| `admin-bootstrap` | Émet un jeton d’enrôlement. Voir [Administration](../features/administration.md). |
 
-## Processus et commandes
-
-| Binaire / service | Fonction | Cycle de vie |
-| --- | --- | --- |
-| `api` | HTTP métier, SSE et listener métriques privé | Permanent ; maintenance désactivée dans Compose |
-| `outbox` / `outbox-worker` | Effets durables : envois OTP mobiles, suppression photo, push, effacement de compte et réconciliation Apple/Google | Permanent, claims et retries bornés |
-| `maintenance` | Matchs et inactivité 10/23/30, photos, rétention RGPD, programmation des relectures Apple/Google | Une passe puis sortie |
-| `db-migrate` / `migrate` | Installation et mise à niveau PostgreSQL | Une exécution puis sortie |
-| `storage-init` | Vérifie le bucket privé. `--create` crée le bucket avec l’identité temporaire | Une exécution puis sortie |
-| `admin-bootstrap` | Émission d’un jeton d’enrôlement administratif | Une exécution avec UUID puis sortie |
-| `contract-compare` | Comparaison explicite de deux API isolées | Outil de validation ; voir [Tests](../../tests/README.md#comparaison-de-deux-api) |
-
-`MAINTENANCE_MODE=worker` est exigé par les binaires outbox et maintenance. La valeur historique `api`
-reste acceptée par la configuration, mais ne lance pas de scheduler dans l’API Rust actuelle. Lancer les
-processus séparés ; utiliser `disabled` pour l’API comme dans Compose.
-Les processus partagent PostgreSQL mais gardent leurs propres pools et métriques mémoire.
+Compose utilise `MAINTENANCE_MODE=disabled` pour l’API et `worker` pour outbox et
+maintenance. L’ancienne valeur `api` est acceptée par le parseur. La planification relève
+du déploiement. Chaque processus a ses propres connexions et mesures locales.
 
 <a id="maintenance-reguliere"></a>
 
-## Maintenance régulière
+## Planifier la maintenance
 
-Le déploiement ciblé de l’API se fait avec `bash ../histae-scripts/reset-api.sh --production`.
-Il conserve les dépendances et la supervision de cette pile, sans redémarrer le site, le dashboard
-ou le reverse proxy. Les scripts de déploiement, maintenance et superadmin de `histae-scripts` exigent un mode explicite ; voir
-[les commandes par projet](../../../histae-scripts/README.md#reconstruire-et-démarrer-un-projet).
-
-Sélectionner la pile ; exemple dev derrière le proxy :
+Choisir les manifests du déploiement, avec les dépendances déjà démarrées.
 
 ```bash
-COMPOSE=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml -f compose.proxy.yaml)
-"${COMPOSE[@]}" --profile jobs run --rm --no-deps maintenance
+PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
+"${PROD[@]}" --profile jobs run --rm --no-deps -T maintenance
 ```
 
-`--profile jobs` sélectionne le service ponctuel, `run` crée un conteneur pour une passe, `--rm` le retire
-après sortie et `--no-deps` suppose les dépendances déjà prêtes. Cette commande ne relance pas la pile.
-En production, sélectionner `.env`, `compose.yaml`, `compose.production.yaml` et
-`compose.production-observability.yaml` pour reconnaître aussi les conteneurs de supervision.
+Cette passe traite les échéances des matchs, les rappels, les photos et la rétention. Elle
+programme aussi les relectures d’achats dues dans l’outbox. `work_remaining=true`
+signale un budget consommé et du travail à reprendre. Régler la fréquence d’après la
+progression et le retard observé. Lancer également [l’import des listes SMS](../features/phone-blocklist.md#exploitation)
+sur sa propre fréquence.
 
-| Traitement | Effet |
-| --- | --- |
-| Matchs | Appliquer les échéances et transitions devenues dues, par lots bornés |
-| Photos | Nettoyer les traitements/objets éligibles et les anciennes demandes idempotentes |
-| Rétention RGPD | Purger les données dont les durées de rétention sont dépassées |
-| Stores | Programmer les relectures natives dues dans l’outbox ; le worker utilise le vérificateur privé |
+Sur Debian avec systemd, exemple de service local
 
-Les échéances et nouvelles données arrivent après chaque passe. Une exécution au démarrage ne traite
-donc pas le travail futur. Le budget de lots peut aussi laisser `work_remaining=true` : la passe suivante
-poursuit le travail. Un intervalle initial de cinq minutes doit être ajusté selon retard, volume et alertes.
-Ne pas augmenter les budgets sans regarder la charge SQL.
+```ini
+[Unit]
+Description=Maintenance Histae API
+Requires=docker.service
+After=docker.service
 
-Dans le dashboard, « Jamais exécuté » signifie qu’aucun état n’a été enregistré pour ce traitement.
-Outbox peut avoir réussi alors que maintenance n’a jamais été lancée. La passe de maintenance planifie
-les vérifications d’abonnement auprès des stores.
-Vérifier `status`, `last_error_code`, progression et travail restant après une passe, pas seulement son existence.
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/histae-api-rust
+ExecStart=/usr/bin/docker compose --env-file .env -f compose.yaml -f compose.production.yaml --profile jobs run --rm --no-deps -T maintenance
+```
 
-### Timer systemd sur Debian
-
-Les unités et leur installateur sont fournis dans le
-[dépôt des scripts](../../../histae-scripts/README.md#maintenance-planifiee).
-Depuis `histae-scripts` :
+Adapter le répertoire au déploiement. Enregistrer sous `histae-maintenance.service` et
+créer `histae-maintenance.timer` avec `OnCalendar=*-*-* *:00/5:00` et `Persistent=true`
+dans `[Timer]`, puis `WantedBy=timers.target` dans `[Install]`. Cinq minutes est un point de
+départ. Activer après vérification d’une passe.
 
 ```bash
-sudo bash systemd/install-timers.sh
-sudoedit /etc/histae/maintenance.env
+sudo systemctl daemon-reload
 sudo systemctl start histae-maintenance.service
 sudo journalctl -u histae-maintenance.service -n 50 --no-pager
 sudo systemctl enable --now histae-maintenance.timer
-sudo systemctl list-timers --all histae-maintenance.timer
 ```
 
-À la première installation, le chemin réel des dépôts est enregistré et le fichier est initialisé
-en production. Le mode de la maintenance est choisi dans `/etc/histae/maintenance.env`.
-Un fichier d’environnement existant conserve `HISTAE_ROOT`, le mode
-`HISTAE_DEPLOYMENT_MODE=production` et, si nécessaire, `HISTAE_ENV_FILE`.
-Choisir explicitement `dev` pour les manifests dev/proxy. Les dépendances doivent déjà être prêtes.
-L’installateur conserve le fichier d’environnement existant et n’active pas le timer automatiquement.
-
-Le service appelle `run-maintenance.sh`, qui sélectionne les mêmes manifests API que le reset,
-utilise `-T` pour le lancement sans terminal et prend un verrou par pile. Avant son `up` API,
-le reset attend ce même verrou pendant 300 secondes maximum, puis le garde jusqu'à la fin du
-démarrage Compose. Une passe active termine normalement ; les nouvelles passes ne démarrent pas
-pendant cette phase. Le verrou du démarrage est libéré avant la passe de maintenance du reset.
-
-Le `up` API utilise `--remove-orphans=false` pour éviter une double suppression avec les conteneurs
-temporaires créés par `compose run --rm`. Un échec `No such container` pendant la suppression d'un
-`maintenance-run-*` correspond à cette course possible. Reporter les scripts corrigés puis relancer
-`sudo bash reset-api.sh --production` ; la recréation des volumes n'est pas nécessaire.
-
-Une même unité active ne démarre pas une seconde instance à chaque tick. `Persistent=true` permet de
-rattraper une activation manquée après arrêt ; ce n’est pas un rejeu de toutes les passes manquées.
-Désactiver le timer avant une opération destructive sur la base, puis le reprendre après restauration.
+Arrêter le timer et attendre la fin d’une passe active avant une restauration. Programmer les
+reprises d’après le statut et les compteurs métier, disponibles dans `GET /api/admin/metrics`.
 
 <a id="outbox-et-reprises-operateur"></a>
 
-## Outbox et reprises opérateur
+## Reprendre l’outbox
 
-Le worker réclame les événements avec `SKIP LOCKED`, conserve l’ownership et renouvelle ses leases avant
-les effets. Une erreur peut déclencher un retry puis une dead letter. La suppression d’un conteneur ne
-supprime pas l’intention PostgreSQL ; une reprise ne doit pas contourner cette intention durable.
+Le worker réclame les événements avec `SKIP LOCKED` et renouvelle les leases avant les effets
+externes. Les événements réessayables sont replanifiés avec backoff borné. Les échecs terminaux
+vont en dead letter. Le stockage durable et les checkpoints en PostgreSQL survivent au redémarrage.
 
-Corriger la dépendance puis utiliser les routes protégées du dashboard pour reprendre une dead letter.
-Ces actions exigent une authentification récente et un audit ; le motif est facultatif pour le superadmin.
-L’abandon des événements d’effacement de compte est interdit ; une suppression photo encore
-nécessaire ne peut pas non plus être abandonnée. Le [contrat](../api/http-contract.md#exploitation-et-reprises)
-décrit les réponses et conflits. Un acquittement push ne prouve pas la réception sur le terminal.
-
-## Santé et supervision
-
-- `/health/live` : processus HTTP vivant.
-- `/health/ready` : vérifications des dépendances de readiness ; ne prouve pas tous les fournisseurs externes.
-- Dashboard : métriques métier, outbox, maintenance et diagnostics agrégés.
-- Prometheus : listener privé avec bearer token ; [configuration et alertes](observability.md).
-
-Les logs utilisent des événements et codes sûrs. Conserver heure, requête normalisée, code et contexte
-de livraison. Ne pas enregistrer corps, téléphone, JWT, bootstrap, cookie ou réponses fournisseurs brutes.
+Corriger la dépendance, diagnostiquer l’événement avec les codes normalisés et utiliser les
+[routes administratives de reprise](../api/http-contract.md#exploitation-et-reprises).
+L’authentification récente et l’audit s’appliquent aux reprises. Les événements d’effacement
+et de facturation, ainsi que les suppressions photo encore requises, ont des garde-fous d’abandon.
+Une tâche d’envoi push acquittée représente le résultat du fournisseur. Le client relit les
+notifications ou ressources autorisées selon son parcours.
 
 <a id="diagnostic-de-demarrage"></a>
 
-## Diagnostic de démarrage
-
-Depuis la racine, avec la sélection Compose correspondant au déploiement :
+## Diagnostiquer une indisponibilité
 
 ```bash
-COMPOSE=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml -f compose.proxy.yaml)
-"${COMPOSE[@]}" ps --all
-"${COMPOSE[@]}" logs --since=10m --tail=100 migrate api outbox-worker
+"${PROD[@]}" ps --all
+"${PROD[@]}" logs --since=10m --tail=100 migrate storage-init api outbox-worker
 ```
 
-| Symptôme | Vérifications et action |
+`/health/live` teste le serveur HTTP. `/health/ready` interroge PostgreSQL, Redis et le
+stockage requis par l’instance, avec un cache de trois secondes et un budget de quatre secondes.
+Les échecs renvoient `503 dependency_unavailable`. En développement natif, les dépendances
+facultatives suivent la configuration de l’API.
+
+| Symptôme | Vérification |
 | --- | --- |
-| `migrate` échoue / `postgres_pool_timeout` | PostgreSQL TCP prêt, host/port internes, mot de passe réel du rôle, CA si TLS, logs PostgreSQL ; relancer le migrateur après correction |
-| `redis_connection_failed` | Adresse interne, réseau, TLS et authentification ; dev impose Redis sans mot de passe, production exige TLS et mot de passe |
-| API unhealthy | Logs de démarrage puis résultat du healthcheck ; healthy/live ne suffit pas pour readiness |
-| `histae-api-production` introuvable | Upstream du proxy sélectionné pour la bonne pile, alias API et réseau edge partagés |
-| Réseau edge absent | Démarrer la pile reverse proxy qui crée son IPAM ; ne pas improviser une plage différente |
-| SMS `provider_network_error` / `EAI_AGAIN` | DNS et accès HTTPS depuis le conteneur API ; `HISTAE_API_DNS_SERVER` règle son DNS en dev |
-| Nouveau `.env` sans effet | Recréer le service, vérifier les valeurs imposées par `environment:` et le fichier `HISTAE_ENV_FILE` |
-| Auth admin refusée malgré rôle superadmin | Session WebAuthn, origine exacte et cookie du bon hôte ; un JWT mobile ne suffit pas |
-| Liste RGPD en HTTP 500 dès qu'un effacement existe | Vérifier la livraison API : la lecture de progression doit conserver `smallint` dans `COALESCE(event.attempts, 0::smallint)` pour correspondre au décodeur Rust. Déployer le correctif puis relire la liste ; aucune migration ni modification des demandes n'est nécessaire. |
+| `migrate` échoue | Rôle, accès TCP, certificat, schéma compatible et index. Voir [PostgreSQL](../database/database.md). |
+| `redis_connection_failed` ou quotas indisponibles | DNS privé, TLS, authentification, mémoire et délais. Redis sert aux quotas et au relais SSE. |
+| `storage-init` échoue | Nom TLS, identité, bucket existant et accès par `storage-internal`. |
+| API saine côté conteneur, requête proxy en échec | Alias edge, routage, origine et proxy approuvé. Vérifier readiness depuis les deux chemins. |
+| Changement de `.env` sans effet | Fichier réellement interpolé, overrides et recréation du service. |
+| OTP accepté, SMS absent | Worker, `identity.otp.send` ou `identity.web_otp.send`, budgets, listes publiques et état fournisseur. |
 
-Pour le détail du healthcheck, récupérer d’abord l’identifiant du conteneur puis l’inspecter :
-
-```bash
-api_container=$("${COMPOSE[@]}" ps -q api)
-sudo docker inspect "$api_container" --format '{{range .State.Health.Log}}{{println .End .ExitCode .Output}}{{end}}'
-```
-
-Tester le chemin proxy seulement après readiness de l’API :
-
-```bash
-sudo docker exec reverse-proxy-container sh -c 'wget -qO- "$HISTAE_API_UPSTREAM/health/ready"'
-```
-
-Une réponse OTP `202` confirme la mise en file durable. Le worker outbox traite l’envoi mobile (`identity.otp.send`) et web (`identity.web_otp.send`). Il doit disposer des mêmes clés téléphone, paramètres Sweego et plafonds SMS que l’API. En cas d’absence de SMS, vérifier son état, les événements en attente, les budgets et la suspension SMS. Garder les téléphones et codes hors des journaux.
-
-Déployer l’API et le worker avec la même version. Le téléphone en attente est chiffré puis effacé après traitement. Les demandes expirées sont supprimées. Voir le [parcours OTP](../api/http-contract.md#connexion-mobile-et-catalogue) pour le rejeu après une réponse perdue.
+Les logs structurés contiennent l’événement, les codes normalisés et le contexte technique.
+Corréler côté intégrateur avec `X-Request-ID`. Préserver la confidentialité des corps,
+cookies, jetons et numéros de téléphone. Voir [Supervision](observability.md) pour les métriques et
+procédures d’alerte.

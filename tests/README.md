@@ -1,11 +1,11 @@
 # Tester l’API
 
-[Documentation](../docs/README.md) · [Développement](../docs/development/development.md) · [Livraison](../docs/deployment/production-readiness.md)
+[Documentation](../docs/README.md) · [Développement](../docs/development/development.md) · [Livraison](../docs/deployment/container-deployment.md#validation-de-la-livraison)
 
 Exécuter les commandes depuis la racine du dépôt. Utiliser des données fictives et une cible de
 développement isolée. Les suites d’intégration modifient des données ; ne pas les diriger vers la production.
 
-## Choisir les contrôles
+## Suites
 
 | Niveau | Emplacement | Vérifie |
 | --- | --- | --- |
@@ -107,7 +107,7 @@ cargo test --locked --all-targets --all-features
 Le service privé Apple/Google possède ses propres tests et dépendances :
 
 ```bash
-npm --prefix services/store-verifier ci
+npm --prefix services/store-verifier ci --ignore-scripts
 npm --prefix services/store-verifier test
 ```
 
@@ -126,7 +126,7 @@ Prometheus, leur validation avec `promtool` et les essais contrôlés d’Alertm
 | Feed, pause et exclusions | `discovery_contract`, `discovery_postgres` | [Contrat HTTP](../docs/api/http-contract.md#decouverte-matchs-et-messages) |
 | Matchs, messages et crédits | `matches_contract`, `matches_postgres`, `matches_inactivity_postgres` | [Continuations](../docs/features/continuation-and-rewards.md) |
 | Notifications et préférences | `notifications_postgres`, `sse_contract` | [Notifications push](../docs/features/push-notifications.md) |
-| Achats et revenus | `store_billing_postgres`, `admin_metrics_postgres`, `complimentary_premium_postgres` | [Abonnements](../docs/features/billing.md) |
+| Achats et revenus | `store_billing_postgres`, `admin_metrics_postgres`, `complimentary_premium_postgres` | [Abonnements](../docs/features/store-billing.md) |
 | Revue Google Play | `play_review_postgres` | [Compte de revue](../docs/features/google-play-review.md) |
 | Droits et effacement | `privacy_rights_postgres`, `account_erasure_postgres`, `web_privacy_postgres` | [Contrat HTTP](../docs/api/http-contract.md#droits-effacement-et-surete) |
 | SQL et outbox | `query_performance_postgres`, `outbox_postgres`, `maintenance_outbox_postgres` | [Base de données](../docs/database/database.md) |
@@ -142,7 +142,7 @@ de confidentialité et les exclusions après reprise. Exécuter cette suite avec
 Les fournisseurs sont simulés dans ces scénarios. Les tests de récompenses publicitaires gardent
 la vérification des signatures avec une clé de test ; ils ne désactivent pas les contrôles de production.
 Les refus d’autorisation sous charge et variantes du feed sont décrits dans
-[Validation approfondie](../docs/testing/load-testing-validation.md).
+[Tests de charge](../docs/testing/load-testing.md#sécurité-pendant-une-charge-indépendante).
 
 <a id="comparaison-de-deux-api"></a>
 
@@ -169,6 +169,5 @@ bash scripts/smoke-api.sh
 Le smoke accepte seulement une URL loopback. Pour le LAN et les parcours authentifiés, utiliser
 [Postman](../postman/README.md). Pour les proxys, suivre [Vérifier Caddy et le tunnel](../docs/deployment/container-deployment.md#verifier-caddy-et-le-tunnel).
 
-Les tests locaux ne couvrent pas à eux seuls WebAuthn dans le navigateur, les stores sur appareil,
-la livraison FCM/Sweego réelle, la capacité en charge ou la restauration complète hors machine.
-Suivre [Mise en production](../docs/deployment/production-readiness.md) pour ces validations.
+Tester WebAuthn dans le navigateur, les achats sur appareil, les livraisons FCM/Sweego et
+la restauration après déploiement. Voir [Validation de la livraison](../docs/deployment/container-deployment.md#validation-de-la-livraison).

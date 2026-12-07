@@ -45,23 +45,11 @@ Content-Type: application/json
 
 Les notifications push sont localisées à la livraison ; le flux SSE reste un protocole technique sans traduction.
 
-## Application Flutter
+## Traductions du catalogue
 
-`histae-app` partage la langue du sélecteur avec ses clients HTTP publics et authentifiés. Les requêtes portent `Accept-Language`, y compris multipart et ouvertures SSE/export. Le choix « appareil » utilise la langue principale du système, avec repli français. Les contenus personnels et les identifiants restent inchangés.
-
-Sans préférence locale enregistrée, le mobile peut reprendre la langue du compte après vérification de son identité. Un choix explicite connecté appelle `PATCH /api/users/me/language` ; la restauration ne réécrit pas silencieusement cette préférence. Les notifications déjà autorisées utilisent une exception de langue par appareil, actualisée par réenregistrement du même jeton.
-
-Les reprises techniques OTP gardent le numéro, la clé et la langue de l’intention d’origine. Le mobile compare version, URL et langue du document présenté avant un PUT de consentements et conserve la distinction entre langue disponible et langue historique d’acceptation.
-
-Les révisions de traduction sont distinctes des révisions de confidentialité : elles rechargent les lectures sans supprimer les brouillons ni les intentions. Les gardes de session et de consentement continuent à s’appliquer. Voir le [guide mobile des langues API](../../../histae-app/docs/api-languages.md), notamment les commandes de validation sur une machine avec Flutter. Cette adaptation mobile a été préparée sans SDK Flutter/Dart local ; ses tests et sa compilation restent à exécuter.
-
-## Catalogues et dashboard
-
-Le français reste la source canonique de `name` / `prompt`. Les réponses administratives ajoutent `translations`, une carte des traductions disponibles, français inclus. Le dashboard propose le français, l’anglais, l’espagnol et l’italien dès la connexion et dans l’en-tête. Il conserve ce choix localement et envoie la langue courante dans `Accept-Language` à chaque appel.
-
-Les listes affichent la projection localisée. Les champs d’édition français continuent de modifier la source canonique, indépendamment de la langue d’interface ; les trois autres champs éditent les traductions et les indicateurs EN/ES/IT montrent leur couverture. Changer de langue recharge les lectures et reprend la pagination à sa première page sans effacer les saisies en cours. Les motifs d’audit, noms et messages des utilisateurs conservent leur contenu original.
-
-Les libellés, erreurs et textes accessibles du dashboard sont centralisés dans ses quatre fichiers `src/i18n/messages/*.json`. Les dates, nombres, devises et pluriels suivent la langue choisie. Le [guide du dashboard](../../../histae-dashboard/README.md#langue-de-linterface) décrit l’ajout d’un texte et les contrôles contre les libellés écrits directement dans le code.
+Le libellé français `name` ou `prompt` est canonique. Les réponses d’administration
+incluent `translations`, dont `fr`. Changer de langue modifie les libellés sans
+changer les identifiants, les catégories et l’ordre des résultats.
 
 ```json
 {
@@ -96,35 +84,19 @@ SENSITIVE_DATA_CONSENT_URL_EN=https://example.org/en/sensitive-data
 LOCATION_CONSENT_URL_EN=https://example.org/en/location
 ```
 
-Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). Le document effectivement présenté est enregistré à chaque nouvelle décision. Répéter une même décision/version conserve la preuve initiale, y compris sa langue. Les anciennes décisions sont migrées en français. Les traductions juridiques doivent rester cohérentes avec la version validée ; la préférence linguistique ne vaut pas consentement.
+Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). Le document effectivement présenté est enregistré à chaque nouvelle décision. Répéter une même décision/version conserve la preuve initiale, y compris sa langue. Les traductions juridiques doivent rester cohérentes avec la version validée ; la préférence linguistique ne vaut pas consentement.
 
 ## OTP et push
 
 - La langue OTP fait partie de la tentative persistée. Réutiliser une clé d’idempotence avec une autre langue produit un conflit, sans nouvel appel au fournisseur. Utiliser une nouvelle clé pour une nouvelle tentative volontaire.
-- L’enregistrement d’appareil accepte `language: "es"`. Une valeur absente ou `null` suit la préférence du compte au moment de la livraison. Réenregistrer un appareil peut donc définir ou enlever son exception. Les textes push restent génériques et n’incluent ni message privé ni prénom.
+- L’enregistrement d’appareil accepte `language: "es"`. Une valeur absente ou `null` suit la préférence du compte au moment de la livraison. Réenregistrer un appareil peut donc définir ou enlever son exception. Les annonces de match peuvent inclure le prénom autorisé au moment de la livraison. Le mode discret l’omet. Voir [Push notifications](../features/push-notifications.md).
 
-## Modération et responsabilités
+## Modération
 
-La politique `text_rules_v2_multilingual` vérifie conjointement les lexiques français, anglais, espagnols et italiens, quelle que soit la langue déclarée. Elle conserve la normalisation Unicode, la détection des contacts et la mise en attente pour examen humain. Elle s’applique aux nouvelles bios/réponses et modifications ; les anciens contenus ne sont pas automatiquement reclassés. Ces règles déterministes ne constituent pas une compréhension exhaustive des langues ou de leurs ambiguïtés. La conversation privée ne reçoit aucun nouveau traitement.
+`text_rules_v2_multilingual` applique les lexiques des quatre langues aux nouvelles bios
+et réponses, quelle que soit la préférence du compte. Le traitement normalise les textes,
+détecte les coordonnées de contact et peut mettre le contenu en attente d’une revue.
+Le [contrat des profils](http-contract.md#profil-et-preferences) décrit les projections visibles.
 
-- `localization/language.rs` : codes et négociation, sans I/O.
-- `localization/catalog.rs`, `copy.rs`, `legal.rs` : projections typées, textes et résolution des URL.
-- `localization/store.rs` / `pg.rs` : contrat de stockage et implémentation SQL.
-- `localization/mod.rs` : orchestration et cache du catalogue.
-- `localization/http.rs` : extraction HTTP, préférence du compte et en-têtes.
-- Les services de consentement, OTP, facturation et notification possèdent leurs invariants métier ; leurs dépôts gardent les transactions et les accès SQL.
-
-## Livraison et validation
-
-Le migrateur sait créer une base neuve et mettre à niveau une base existante sans effacer ses données. Il ajoute quatre colonnes et quatre tables de traduction avec contraintes, clés étrangères en cascade et privilèges du rôle applicatif existant. Migrer avant de démarrer la nouvelle API, puis déployer le dashboard compatible ; aucun changement des images PostgreSQL ou de PostGIS n’est nécessaire.
-
-Commandes de vérification :
-
-```bash
-cargo fmt --all --check
-cargo test --locked
-cargo clippy --locked --all-targets --all-features -- -D warnings
-python3 scripts/verify-continuation-postgres.py --api-image histae-api-rust:local
-```
-
-Les tests utilisent des fournisseurs simulés et une base jetable ; ils ne déclenchent aucun envoi SMS ni paiement réel. Importer l’une des deux collections Postman puis définir `language` (`fr` par défaut). Désactiver l’en-tête pour vérifier le repli sur la préférence du compte. Tester aussi une traduction supprimée (`null`), un compte sans onboarding, une session révoquée, le changement de langue après consentement.
+La suite `localization_postgres` couvre les traductions, le repli et les écritures
+transactionnelles sur une base isolée. Voir [Tests](../../tests/README.md#postgresql-isolé).

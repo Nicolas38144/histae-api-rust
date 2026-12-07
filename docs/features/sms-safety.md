@@ -47,7 +47,7 @@ par les envois mobiles, web et outbox ; les exceptions temporaires se gèrent da
 - Un OTP accepté antérieurement reste soumis à sa durée de validité et au blocage courant des numéros publics.
 - Une tentative déjà autorisée avant la suspension peut encore aboutir.
 
-Le superadmin peut suspendre ou reprendre depuis l’onglet **SMS Sweego** (`/sms-safety`) du dashboard.
+Le superadmin peut modifier l’état d’envoi via la route [SMS](../api/http-contract.md#protection-des-envois-sms).
 La mutation exige une session WebAuthn récente, l’origine administrateur et la version lue. Elle est
 auditée dans son journal d’accès avec `admin_suspend_sms` ou `admin_resume_sms` ; aucun motif manuel
 n’est exigé. Les autres administrateurs ont uniquement la lecture. Les compteurs restent inchangés
@@ -60,7 +60,7 @@ la reprise. Un redémarrage ne nécessite aucun effacement ni remise à zéro de
 
 ## Alertes et dépendances
 
-Le dashboard relit le statut toutes les 30 secondes. Un pic est signalé lorsque les réservations
+Un pic est signalé lorsque les réservations
 globales atteignent `SMS_ALERT_SPIKE_5M` sur cinq minutes (20 par défaut), ou lorsque leur cadence est
 au moins quatre fois celle de l’heure précédente : au moins cinq tentatives récentes et douze dans
 la fenêtre de référence de 65 à 5 minutes avant la collecte. Le seuil absolu couvre un démarrage sans
@@ -79,15 +79,13 @@ sont facultatifs pour les plafonds et la suspension ; l’API, le worker outbox 
 
 ## Livraison et vérification
 
-Appliquer le migrateur, puis déployer l’API et le worker outbox compatibles avec la même configuration SMS et les mêmes clés téléphone. Le mobile utilise désormais une file `identity.otp.send` : sans worker, un `202` n’entraîne aucun envoi. Aucun déploiement n’est effectué automatiquement lors des modifications de code.
+Appliquer le migrateur, puis déployer l’API et le worker outbox compatibles avec la même configuration SMS et les mêmes clés téléphone. Les intentions mobiles `identity.otp.send` et web `identity.web_otp.send` nécessitent le worker pour être livrées.
 
 Le délai de renvoi mobile est partagé entre inscription, connexion et instances pour un téléphone. Le rejeu garde le même UUID, téléphone, langue et type de parcours et laisse le délai initial en place. La vérification reste possible pendant cette attente. Le téléphone en attente est chiffré avec un contexte lié à l’UUID. Le worker efface le téléphone après traitement et acquitte les demandes expirées ou les demandes historiques remplacées. La maintenance RGPD nettoie les métadonnées à expiration.
 
 Les tests utilisent des fournisseurs simulés et une instance PostgreSQL jetable : limites par numéro, concurrence sur le budget global entre numéros et instances, fenêtres glissantes, idempotence et cooldown durables, téléphone chiffré, suspension et purge. Ils ne consomment aucun crédit Sweego. Pour les rejouer :
 
 ```bash
-cargo fmt --all
-cargo test --locked --lib
 cargo test --locked --test otp_sweego_contract --test sweego_client
 cargo build --locked --bin db-migrate
 python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate \

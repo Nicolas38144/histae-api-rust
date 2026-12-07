@@ -5,10 +5,6 @@
 Les **68 tables applicatives** de `db/001_schema_postgres.sql` sont regroupées ci-dessous
 avec leur rôle et un point d’accès SQL dans le code.
 
-Ce guide décrit les chemins du code ; il ne mesure pas leur fréquence en production.
-Une table peut rester vide tant que la fonctionnalité correspondante n’est pas utilisée.
-Les jobs de rétention, les projections SQL et les triggers apportent des usages supplémentaires.
-
 | Table | Utilisation | Point d’entrée SQL représentatif |
 | --- | --- | --- |
 | `user_account` | Identité, rôles, bannissement, pause et cycle de vie du compte. | [identity/mobile/account.rs](../../src/identity/mobile/account.rs) |
@@ -88,5 +84,3 @@ par une route actuelle ne suffit donc pas à considérer cette table comme inuti
 PostGIS ajoute sa table d’extension `spatial_ref_sys`, utilisée pour les référentiels spatiaux.
 Elle porte le total à **69 tables dans `public`** sur une installation standard ; elle ne fait pas
 partie des 68 tables applicatives et doit rester gérée par PostGIS.
-
-Les index et colonnes demandent leur propre analyse d’usage ; cet inventaire concerne les tables.

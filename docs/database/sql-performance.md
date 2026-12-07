@@ -66,7 +66,7 @@ la fenêtre entière ; vérifier ce cas et le plan sur les données réellement 
 Utiliser les régressions de `discovery_postgres` pour vérifier les résultats fonctionnels.
 La régression polaire vérifie aussi l’exclusion immédiate après bannissement, ancienne version du
 consentement sensible ou retrait du consentement de localisation, pour le feed et le swipe ciblé.
-La [validation approfondie](../testing/load-testing-validation.md) décrit les contrôles d’autorisation sous
+La [campagne de charge](../testing/load-testing.md) décrit les contrôles d’autorisation sous
 charge et les variantes géographiques/pagination. Mesurer les percentiles sur la topologie utilisée.
 
 ## Index et mise à niveau
@@ -75,7 +75,7 @@ Les 19 index ciblés sont définis dans [query_indexes.rs](../../src/infra/query
 équivalents dans le [schéma neuf](../../db/001_schema_postgres.sql). Ils couvrent notamment claim outbox,
 tri/filtre des comptes et références utilisées pour les jointures, audits ou suppressions.
 
-Sur une base existante, lancer le migrateur de l’image à jour. Il construit les index manquants avec
+Sur une base compatible, lancer le migrateur de l’image à jour. Il construit les index manquants avec
 `CONCURRENTLY`, répare ceux qui sont invalides et conserve ceux qui sont valides. Le `lock_timeout` de
 cette connexion est de cinq secondes ; son `statement_timeout` est désactivé pour permettre une construction
 longue. Prévoir le coût CPU, I/O et disque d’un build, même concurrent. Voir [Déploiement](../deployment/container-deployment.md#mise-a-jour).

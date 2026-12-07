@@ -1,679 +1,269 @@
-# Test de charge de l’API avec k6 et Cloudflare
+# Tests de charge avec k6
 
-[Index](../README.md) · [Développement](../development/development.md) · [Supervision](../operations/observability.md) · [SQL](../database/sql-performance.md)
+Préparer la [pile de développement](../development/development.md#démarrer-avec-compose)
+et [5 000 profils fictifs](../development/development.md#charger-des-donnees-fictives).
+Exécuter les commandes Bash depuis la racine du dépôt. Installer k6 sur le générateur
+suivant [son guide d’installation](https://grafana.com/docs/k6/latest/set-up/install-k6/).
+Le générateur lit des routes mobiles authentifiées avec des sessions synthétiques temporaires.
+Les scripts exigent une base dev dédiée. Les chiffres caractérisent la topologie mesurée.
 
-Ce tutoriel prépare une pile de test, 5 000 comptes fictifs et des sessions temporaires sans OTP.
-Il mesure d’abord l’API par une connexion privée, puis le parcours Cloudflare → tunnel → Caddy → API.
-Les commandes sont à exécuter manuellement ; aucune charge n’est lancée en lisant ce guide.
+## API temporaire locale
 
-La [validation approfondie](load-testing-validation.md) décrit les répétitions à débit constant,
-les paliers conditionnels, les contrôles de sécurité sous charge et les variantes du feed.
-
-## 1. Choisir les machines et le périmètre
-
-- **A : serveur de test**, avec Docker Compose et le projet à jour.
-- **B : générateur**, ton poste Debian par exemple, avec Docker et un accès SSH à A.
-- **Production :** conserver ses données, ses secrets et son tunnel existant.
-
-Une VM ou un serveur distinct est préférable pour A. Sur le même serveur physique que la production,
-la pile de test partage CPU, RAM et disque : réserver une période sans utilisateurs avant une charge importante.
-Un nouveau réseau et une nouvelle base n’isolent pas ces ressources physiques.
-
-Le scénario fourni teste uniquement les lectures mobiles : feed, liste des matchs et conversations.
-Il ne représente pas encore les uploads de photos, les connexions SSE persistantes, les écritures ni les
-appels aux fournisseurs. La préparation des données utilise les routes de swipe, message et signalement,
-mais cette préparation n’est pas une mesure de capacité.
-
-Les limites CPU/RAM de `compose.dev.yaml`, PostgreSQL sans TLS et les fournisseurs désactivés diffèrent de
-la production. Les résultats décrivent cette pile. Pour annoncer une capacité de production, reproduire
-ses ressources, ses données et ses paramètres PostgreSQL/Redis, puis valider la livraison réelle.
-
-## 2. Vérifier qu’aucune autre pile de développement n’occupe le projet — A
-
-```bash
-sudo docker ps -a \
-  --filter label=com.docker.compose.project=histae-rust-dev \
-  --format 'table {{.Names}}\t{{.Status}}'
-sudo docker volume ls \
-  --filter label=com.docker.compose.project=histae-rust-dev
-```
-
-Le tutoriel utilise le projet `histae-rust-dev`, attendu par les outils de données fictives.
-**Si ces commandes listent une pile ou des volumes contenant des données réelles, utiliser une autre machine ou VM.**
-Changer uniquement le dossier ne crée pas un nouveau projet Compose et ne protège pas ses volumes.
-Pour reprendre une pile de test déjà préparée, conserver son `.env`, ses secrets et ses volumes ;
-reprendre à l’étape 5 au lieu de recréer des secrets qui ne correspondraient plus au PostgreSQL existant.
-
-## 3. Préparer un dossier dédié — A
-
-Installer les outils manquants :
-
-```bash
-sudo apt-get update
-sudo apt-get install python3 rsync curl jq openssl
-```
-
-Si le projet à jour se trouve dans `~/Projects/Histae/histae-api-rust`, le recopier en excluant les secrets,
-les résultats et les artefacts de compilation :
-
-```bash
-install -d -m 700 "$HOME/Projects/Histae/histae-load-test"
-rsync -a \
-  --exclude='.git/' --exclude='.env' --exclude='.env.*' \
-  --exclude='.secrets/' --exclude='.load-test/' \
-  --exclude='target/' --exclude='node_modules/' \
-  "$HOME/Projects/Histae/histae-api-rust/" \
-  "$HOME/Projects/Histae/histae-load-test/"
-cd "$HOME/Projects/Histae/histae-load-test"
-```
-
-Si le dépôt est sur une autre machine, transférer les mêmes fichiers avec ces exclusions.
-La copie doit inclure `scripts/load-test.js` et `scripts/prepare-dev-load-test.py`.
-
-## 4. Créer un environnement de test avec de nouveaux secrets — A
-
-Dans le dossier de test, **sans `.env` existant**, exécuter :
-
-```bash
-(
-set -e
-set -o noclobber
-test ! -e .env
-umask 077
-cat > .env <<EOF
-ENV=development
-PORT=8080
-HISTAE_ENV_FILE=.env
-HISTAE_API_IMAGE=histae-api:load-test
-HISTAE_BACKEND_NETWORK=histae-load-backend
-HISTAE_API_BIND_IP=127.0.0.1
-HISTAE_API_HOST_PORT=18080
-
-JWT_SECRET=$(openssl rand -hex 32)
-JWT_ACTIVE_KID=load-test
-JWT_ACCESS_TTL=60m
-PHONE_ENCRYPTION_KEY=$(openssl rand -hex 32)
-PHONE_HASH_KEY=$(openssl rand -hex 32)
-POSTGRES_HOST=127.0.0.1
-POSTGRES_PORT=15433
-POSTGRES_DB=histae-dev
-POSTGRES_USER=histae
-POSTGRES_PASSWORD=$(openssl rand -hex 32)
-POSTGRES_SSLMODE=disable
-POSTGRES_POOL_MAX=20
-HISTAE_API_POSTGRES_POOL_MAX=20
-
-RATE_LIMIT_STORE=redis
-RATE_LIMIT_GLOBAL=20000
-RATE_LIMIT_GLOBAL_WINDOW=1m
-REDIS_ADDR=127.0.0.1:6379
-REDIS_PASSWORD=
-REDIS_TLS=false
-SMS_PROVIDER=disabled
-APP_STORE_ENABLED=false
-GOOGLE_PLAY_ENABLED=false
-PUSH_PROVIDER=disabled
-OBJECT_STORAGE_ENDPOINT=http://storage.histae.localhost:8333
-OBJECT_STORAGE_ACCESS_KEY=histae-load
-OBJECT_STORAGE_SECRET_KEY=$(openssl rand -hex 32)
-OBJECT_STORAGE_BUCKET=histae-load-photos
-
-ADMIN_WEBAUTHN_ORIGIN=http://localhost:5173
-ADMIN_WEBAUTHN_RP_ID=localhost
-CORS_ORIGINS=http://localhost:5173
-TRUST_PROXY=false
-MAINTENANCE_MODE=disabled
-METRICS_ENABLED=true
-METRICS_TOKEN=$(openssl rand -hex 32)
-EOF
-chmod 600 .env
-)
-```
-
-Le sous-shell Bash s’arrête si `.env` existe et interdit son écrasement.
-Le listener Prometheus reste dans le réseau Docker ; aucun port 9091 n’est publié ici.
-
-Le quota global normal est 100/minute/IP. Plusieurs comptes sur une machine génératrice partagent cette IP.
-20 000/minute permettent ici les paliers jusqu’à 100 RPS, avec une marge pour la préparation.
-Les quotas individuels restent actifs : le scénario répartit les requêtes entre 5 000 comptes.
-Ne pas appliquer ces valeurs à l’environnement de production.
-
-## 5. Construire et démarrer la pile — A
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml config --quiet
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  up -d --build --wait --wait-timeout 240
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml ps
-curl --fail --max-time 5 http://127.0.0.1:18080/health/ready
-```
-
-Résultat attendu : `{"status":"ready"}`. En cas d’échec, consulter les logs avant de poursuivre :
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  logs --tail=100 migrate api outbox-worker
-```
-
-Ne pas supprimer de volumes pour résoudre un incident. Le [guide de déploiement](../deployment/container-deployment.md)
-explique les dépendances, les ports et les diagnostics de démarrage.
-
-## 6. Créer les comptes, matchs et messages — A
-
-```bash
-sudo bash scripts/seed-dev-load.sh 5000
-```
-
-Cette étape peut durer plusieurs minutes. Elle crée les comptes fictifs dans PostgreSQL puis utilise
-les routes existantes pour les swipes, conversations, continuations et signalements. Elle ne demande pas
-d’OTP et ne livre aucun SMS. Les fournisseurs SMS, achats natifs et push sont désactivés dans cette pile.
-
-Le succès doit se terminer par `API load seed complete: 5000 users, 5000 matches.`
-Une relance reprend les données existantes. Le script réessaie certaines erreurs pendant le peuplement :
-sa durée ne permet donc pas de calculer la capacité de l’API.
-
-## 7. Préparer les sessions du benchmark — A
+Depuis la racine, avec une pile dev saine et les données fictives déjà créées :
 
 ```bash
 install -d -m 700 .load-test
-sudo python3 scripts/prepare-dev-load-test.py 5000
-sudo chown -R "$(id -u):$(id -g)" .load-test
-chmod 600 .load-test/accounts.json
 ```
 
-L’outil vérifie le projet Docker, `ENV=development`, la base `histae-dev` et les fournisseurs désactivés.
-Il crée des familles de sessions temporaires pour les UUID fictifs, choisit une conversation confirmée
-contenant des messages par compte et rafraîchit les présences fictives.
-Les comptes supprimés, bannis ou devenus administrateurs sont exclus, avec au moins 1 000 comptes actifs requis.
-Les arguments `--api-service load-api --compose-file CHEMIN` permettent de cibler une API temporaire
-du même projet de développement ; ses clés JWT peuvent ainsi être distinctes de celles de l’API habituelle.
+[compose.load-test.yaml](../../compose.load-test.yaml) ajoute `load-api` et `load-redis` au projet dev.
+L’API est publiée uniquement sur `127.0.0.1:18081`, ses métriques authentifiées sur
+`127.0.0.1:19091`. Elle hérite du durcissement, des limites CPU/RAM et de `nofile` de l’API principale,
+avec un pool de 30. Le Redis, la clé JWT et le jeton de métriques sont distincts.
+La base et le stockage dev sont partagés : les outils limitent leurs modifications aux UUID fictifs.
 
-`.load-test/accounts.json` contient des **jetons d’accès sensibles**, jamais la clé de signature JWT.
-La durée est celle de `JWT_ACCESS_TTL`, ici 60 minutes. Le dossier est ignoré par Git.
-Ne pas afficher le JSON dans un terminal partagé ni l’envoyer dans une collection Postman publique.
-
-## 8. Préparer le générateur et k6 — B
-
-Remplacer l’adresse SSH avant d’exécuter les commandes. Les chemins distants ci-dessous sont relatifs
-au dossier personnel du compte SSH :
+Préparer le fichier privé depuis l’environnement du conteneur dev existant. Ce code refuse une
+autre cible et un fichier existant ; les versions légales sont lues uniquement sur les comptes fictifs
+actifs, sans modifier leurs consentements. Il refuse des versions ambiguës.
 
 ```bash
-LOAD_SERVER='walagaine@IP_PRIVEE_DU_SERVEUR_TEST'
-install -d -m 700 "$HOME/histae-load-client"
-cd "$HOME/histae-load-client"
-install -d -m 700 scripts .load-test
-scp "$LOAD_SERVER:Projects/Histae/histae-load-test/scripts/load-test.js" scripts/load-test.js
-scp "$LOAD_SERVER:Projects/Histae/histae-load-test/.load-test/accounts.json" .load-test/accounts.json
-chmod 600 .load-test/accounts.json
+sudo python3 - <<'PY'
+import json, os, secrets, subprocess
+from pathlib import Path
 
-sudo docker pull grafana/k6
-K6_IMAGE=$(sudo docker image inspect grafana/k6 --format '{{index .RepoDigests 0}}')
-sudo docker run --rm "$K6_IMAGE" version
-```
-
-L’image est sélectionnée par son digest pour utiliser la même version pendant toutes les comparaisons.
-La [documentation officielle k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) décrit aussi
-l’installation native si tu préfères éviter Docker sur B.
-
-Créer cette fonction dans **le même terminal Bash** :
-
-```bash
-k6_test() {
-  sudo docker run --rm --network host \
-    --user "$(id -u):$(id -g)" \
-    --mount "type=bind,src=$PWD,dst=/work" --workdir /work \
-    "$K6_IMAGE" run "$@" scripts/load-test.js
+api, pg = json.loads(subprocess.check_output([
+    'docker', 'inspect', 'histae-rust-dev-api-1', 'histae-rust-dev-postgres-1'
+], text=True))
+env = dict(x.split('=', 1) for x in api['Config']['Env'])
+database = dict(x.split('=', 1) for x in pg['Config']['Env'])
+assert env['ENV'] == 'development' and database['POSTGRES_DB'] == 'histae-dev'
+assert all(c['Config']['Labels']['com.docker.compose.project'] == 'histae-rust-dev'
+           for c in [api, pg])
+sql = """SELECT consent_type, document_version
+FROM user_consent c JOIN user_account a ON a.user_id=c.user_id
+WHERE c.granted AND c.withdrawn_at IS NULL AND a.role='user'
+  AND a.deleted_at IS NULL AND NOT a.is_banned
+  AND a.user_id IN (
+    SELECT uuid_generate_v5('2fc9a04d-bca3-4fa7-b6a1-a27736103699'::uuid,
+                           'histae-load-user-' || i)
+    FROM generate_series(1,10000) i
+  )
+GROUP BY 1,2"""
+rows = subprocess.check_output([
+    'docker', 'exec', pg['Id'], 'psql', '-X', '-qAt', '-F', '\t',
+    '-v', 'ON_ERROR_STOP=1', '-U', database['POSTGRES_USER'],
+    '-d', database['POSTGRES_DB'], '-c', sql
+], text=True)
+versions = {}
+for row in rows.splitlines():
+    kind, version = row.split('\t')
+    assert kind not in versions, 'Ambiguous synthetic consent versions'
+    versions[kind] = version
+mapping = {
+    'terms_of_service_acceptance': 'TERMS_OF_SERVICE_VERSION',
+    'privacy_notice_acknowledgement': 'PRIVACY_POLICY_VERSION',
+    'sensitive_data_consent': 'SENSITIVE_DATA_CONSENT_VERSION',
+    'location_consent': 'LOCATION_CONSENT_VERSION',
 }
-```
+assert set(versions) == set(mapping)
+for key in list(env):
+    if key.startswith(('JWT_', 'SWEEGO_', 'APP_STORE_', 'GOOGLE_PLAY_', 'STORE_VERIFIER_', 'FIREBASE_')):
+        del env[key]
+env.update(JWT_SECRET=secrets.token_hex(32), JWT_ACTIVE_KID='load-validation',
+           JWT_ACCESS_TTL='60m', JWT_REFRESH_TTL='168h',
+           SMS_PROVIDER='disabled', PUSH_PROVIDER='disabled', ADVERTISING_PROVIDER='disabled',
+           APP_STORE_ENABLED='false', GOOGLE_PLAY_ENABLED='false',
+           METRICS_ENABLED='true', METRICS_HOST='0.0.0.0',
+           METRICS_TOKEN=secrets.token_hex(32), RATE_LIMIT_GLOBAL='120000',
+           RATE_LIMIT_GLOBAL_WINDOW='1m', MAINTENANCE_MODE='disabled')
+env.update({mapping[k]: v for k, v in versions.items()})
+assert all('\n' not in v and '\r' not in v for v in env.values())
+path = Path('.load-test/runtime.env')
+with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as target:
+    target.write(''.join(f'{k}={v}\n' for k, v in sorted(env.items())))
+print('Private development load environment created.')
+PY
 
-Le mode `--network host` de Docker Linux permet au conteneur k6 d’utiliser le tunnel SSH local.
-Le montage donne accès au scénario, aux jetons et au dossier où enregistrer les résumés.
-Recréer la fonction et `K6_IMAGE` après l’ouverture d’un nouveau terminal.
-
-## 9. Ouvrir l’accès privé à l’API — B
-
-Dans **un second terminal sur B**, remplacer la même adresse puis laisser cette commande tourner :
-
-```bash
-LOAD_SERVER='walagaine@IP_PRIVEE_DU_SERVEUR_TEST'
-ssh -N -o ExitOnForwardFailure=yes \
-  -L 127.0.0.1:18080:127.0.0.1:18080 "$LOAD_SERVER"
-```
-
-Dans le terminal du générateur :
-
-```bash
-curl --fail --max-time 5 http://127.0.0.1:18080/health/ready
-```
-
-Le port sur B redirige vers le port loopback de A. Aucun accès public direct à l’API n’est nécessaire.
-Le trajet SSH ajoute du chiffrement et de la latence ; surveiller aussi son CPU et le réseau.
-Si ce trajet sature, refaire la mesure sur un LAN/VPN privé suffisamment rapide avant de conclure à une
-limite du serveur. Pour une vérification locale sur A, k6 peut utiliser directement le même URL, mais
-le générateur consomme alors les ressources du serveur.
-
-## 10. Vérifier le scénario à très faible charge — B
-
-```bash
-k6_test \
-  --env BASE_URL=http://127.0.0.1:18080 \
-  --env PROFILE=smoke \
-  --summary-export=.load-test/direct-smoke.json
-```
-
-Le scénario commence par vérifier l’identité du premier compte, un feed non vide, ses matchs et sa
-conversation. Il envoie ensuite **1 requête/seconde pendant 20 secondes**.
-Une redirection, une erreur d’authentification ou une page HTML Cloudflare ne compte pas comme une réussite.
-Les réponses JSON doivent contenir la collection attendue et au moins un élément.
-
-Le JSON de résumé contient des métriques, sans jetons ni corps de réponse.
-
-## 11. Ouvrir la supervision avant la montée en charge — A
-
-Dans un autre terminal sur A :
-
-```bash
-sudo docker stats
-```
-
-Regarder les conteneurs `histae-rust-dev-*`, le générateur sur B et les autres services du serveur si
-la machine est partagée. CPU, mémoire et entrées/sorties doivent être suivis pendant chaque palier.
-
-Prendre aussi un instantané des métriques privées avant et après chaque test :
-
-```bash
 sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  exec -T api node -e '
-fetch("http://127.0.0.1:9091/metrics", {
-  headers: { Authorization: "Bearer " + process.env.METRICS_TOKEN }
-}).then(async r => {
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  console.log(await r.text());
-}).catch(e => { console.error(e.message); process.exitCode = 1; });
-' > .load-test/metrics-before.prom
-```
-
-Rejouer avec `metrics-after.prom` comme nom après le test. Le secret reste dans le conteneur.
-Pour des courbes continues de latence, pool SQL et outbox, suivre le [guide de supervision](../operations/observability.md)
-avec le réseau backend **`histae-load-backend`** et le secret de cette pile.
-
-Pour un diagnostic SQL pendant un palier :
-
-```bash
+  -f compose.load-test.yaml config --quiet
 sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  exec -T postgres sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
-SELECT state, wait_event_type, count(*)
-FROM pg_stat_activity WHERE datname = current_database()
-GROUP BY state, wait_event_type ORDER BY count(*) DESC;
-"'
+  -f compose.load-test.yaml up -d --no-deps --wait load-redis load-api
+sudo python3 scripts/prepare-dev-load-test.py 5000 --api-service load-api \
+  --compose-file compose.load-test.yaml --fixture .load-test/accounts.json
+sudo chown "$(id -u):$(id -g)" .load-test/accounts.json
 ```
 
-Pour vérifier l’état de l’outbox après le peuplement :
+Le limiteur global élevé ne concerne que l’API temporaire. Les quotas individuels restent actifs.
+Les sessions sont valides une heure. Recréer la fixture avec le même script après son nettoyage
+si elle ne couvre plus la durée de la prochaine exécution.
+
+## Répétitions et paliers
+
+Lancer le smoke à 1 requête/s pendant 20 secondes et vérifier les quatre lectures de démarrage.
+Le mélange en charge appelle le feed, les matchs et les messages. `WORKLOAD=feed` limite le
+trafic mesuré au feed.
 
 ```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  exec -T postgres sh -c 'psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
-SELECT status, count(*) FROM outbox_event GROUP BY status ORDER BY status;
-SELECT now() - min(created_at) AS oldest_pending
-FROM outbox_event WHERE status IN ('\''pending'\'', '\''processing'\'');
-"'
+BASE_URL=http://127.0.0.1:18081 PROFILE=smoke \
+k6 run --no-usage-report --summary-export=.load-test/smoke.json scripts/load-test.js
 ```
 
-## 12. Mesurer la capacité en lecture — B
+`PROFILE=capacity` monte par paliers à 10, 25 et 50 requêtes/s, puis à `TARGET_RPS`
+pendant cinq minutes. `PROFILE=soak` maintient la cible pendant `SOAK_MINUTES`
+(30 par défaut, 45 au maximum). Adapter le débit au matériel et répéter avec des noms
+de sortie distincts. Exemple de maintien de cinq minutes à 300 requêtes/s
 
 ```bash
-k6_test \
-  --env BASE_URL=http://127.0.0.1:18080 \
-  --env PROFILE=capacity \
-  --env TARGET_RPS=100 \
-  --summary-export=.load-test/direct-capacity.json
+BASE_URL=http://127.0.0.1:18081 PROFILE=soak SOAK_MINUTES=5 \
+TARGET_RPS=300 PREALLOCATED_VUS=1000 P95_MS=750 P99_MS=1000 \
+k6 run --no-usage-report --summary-export=.load-test/confirm-300-1.json \
+  scripts/load-test.js
 ```
 
-Le profil dure **13 minutes 30 secondes**, hors vérifications et fin des requêtes en cours :
+La valeur par défaut de `ACCOUNTS_FILE` convient au dossier ci-dessus. Les clés ne sont jamais
+passées en arguments. Pour la montée, changer uniquement `TARGET_RPS` et le nom de sortie,
+sans augmenter le pool, les timeouts ou les ressources entre les paliers.
 
-| Palier | Montée | Maintien |
+Les seuils du scénario incluent 750 ms au p95, 1 000 ms au p99, zéro itération perdue,
+zéro `429`, zéro challenge Cloudflare et zéro réponse métier invalide. Les délais de latence
+s’appliquent globalement et par route mesurée. Par défaut, certains seuils interrompent l’essai
+après leur délai d’évaluation. `ABORT_ON_THRESHOLD_FAILURE=false` conserve le verdict final et
+laisse tourner le scénario. Surveiller alors les conteneurs et interrompre une exécution en cas
+de redémarrage, d’OOM ou d’état `unhealthy`.
+
+## Sécurité pendant une charge indépendante
+
+Réserver les 500 premiers comptes pour les contrôles et retirer ceux-ci du fichier de charge :
+
+```bash
+python3 - <<'PY'
+import json, os
+from pathlib import Path
+fixture = json.loads(Path('.load-test/accounts.json').read_text())
+fixture['accounts'] = fixture['accounts'][500:]
+with os.fdopen(os.open('.load-test/security-background.json',
+                      os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as target:
+    json.dump(fixture, target)
+PY
+```
+
+Dans un terminal, démarrer le mélange habituel à **100 RPS**, deux minutes de maintien :
+
+```bash
+BASE_URL=http://127.0.0.1:18081 PROFILE=soak SOAK_MINUTES=2 \
+TARGET_RPS=100 PREALLOCATED_VUS=1000 \
+ACCOUNTS_FILE="$PWD/.load-test/security-background.json" \
+k6 run --no-usage-report --summary-export=.load-test/security-background-summary.json \
+  scripts/load-test.js
+```
+
+Pendant le maintien, dans un autre terminal :
+
+```bash
+sudo python3 scripts/check-dev-load-security.py \
+  --fixture .load-test/accounts.json --compose-file compose.load-test.yaml \
+  --output .load-test/security-results.json
+```
+
+Les 13 cas émettent chacun 16 requêtes avec huit workers : cookie admin requis malgré un Bearer
+mobile, signature falsifiée, conversation étrangère, bannissement, versions/retraits de consentements,
+blocage dans les deux sens et révocation de session. Les candidats étaient visibles avant leur
+exclusion ; le blocage exige aussi une visibilité initiale réciproque. Les contrôles commencent après
+la réponse de mutation ou le commit SQL, sans supposer l’annulation d’une réponse déjà en cours.
+
+Les retraits de consentement, blocs et révocation empruntent les routes existantes. Le bannissement
+et l’ancienne version sont injectés comme fixtures SQL : cela ne valide pas le parcours admin de
+bannissement. La suppression du sexe/préférences ou de la présence après retrait est incluse dans
+la restauration vérifiée. La famille de session temporaire testée reste révoquée jusqu’au nettoyage.
+
+Un snapshot privé permet la réparation si le processus est interrompu :
+
+```bash
+sudo python3 scripts/check-dev-load-security.py \
+  --fixture .load-test/accounts.json --compose-file compose.load-test.yaml \
+  --output .load-test/security-results.json --restore
+```
+
+Les erreurs attendues ne font pas partie du taux d’erreur du benchmark positif. Un `401` après
+révocation ou `409 discovery_not_ready` après retrait constitue ici le résultat attendu.
+
+## Variantes du feed
+
+Chaque variante réserve 200 lecteurs fictifs et restaure ses modifications avant la suivante :
+
+| Variante | Données préparées | Assertion supplémentaire |
 | --- | --- | --- |
-| 10 RPS | 30 s | 2 min |
-| 25 RPS | 30 s | 2 min |
-| 50 RPS | 30 s | 2 min |
-| 100 RPS | 30 s | 5 min |
-| Retour à zéro | 30 s | — |
+| `dense-1km` | Rayon du lecteur de 1 km dans la population dense existante | Page non vide, distance dans le rayon |
+| `large-radius-500km` | Rayon du lecteur de 500 km, population toujours concentrée | Page non vide ; ce cas ne simule pas une population répartie sur 500 km |
+| `sparse-empty` | 200 lecteurs à des positions espacées de plus de 50 km | Page vide et curseur nul, attendus explicitement |
+| `deep-page-21` | Vingt pages de 20 profils préparées par lecteur | Aucun doublon avec les 400 profils précédents |
+| `heavy-exclusions` | Environ 90 % des comptes fictifs bannis temporairement, lecteurs conservés | Chaque profil retourné appartient à la liste des comptes non bannis et non supprimés |
 
-Une itération envoie exactement une requête métier. Le mélange est **60 % feed, 20 % matchs, 20 % messages**.
-Il est réparti sur les comptes, sans retries automatiques. Le débit de scénario correspond donc au RPS
-visé hors des quatre requêtes de vérification initiale. Le débit atteint reste à lire dans les résultats.
-Le [modèle d’arrivée k6](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/ramping-arrival-rate/)
-continue à proposer la charge lorsque les réponses ralentissent, tant que des utilisateurs virtuels sont disponibles.
-
-Pour mesurer uniquement le feed, refaire une préparation fraîche puis utiliser :
+Exemple pour le premier cas :
 
 ```bash
-k6_test \
-  --env BASE_URL=http://127.0.0.1:18080 \
-  --env PROFILE=capacity --env WORKLOAD=feed \
-  --env TARGET_RPS=100 \
-  --summary-export=.load-test/direct-feed.json
+sudo python3 scripts/prepare-dev-feed-variant.py \
+  --fixture .load-test/accounts.json --compose-file compose.load-test.yaml \
+  --variant dense-1km --output .load-test/feed-variant.json
+sudo chown "$(id -u):$(id -g)" .load-test/feed-variant.json
+
+BASE_URL=http://127.0.0.1:18081 ACCOUNTS_FILE="$PWD/.load-test/feed-variant.json" \
+VARIANT_RPS=50 VARIANT_SECONDS=60 VARIANT_VUS=100 \
+k6 run --no-usage-report --summary-export=.load-test/dense-1km-summary.json \
+  scripts/load-test-feed-variants.js
+
+sudo python3 scripts/prepare-dev-feed-variant.py \
+  --fixture .load-test/accounts.json --compose-file compose.load-test.yaml \
+  --output .load-test/feed-variant.json --restore
 ```
 
-Le scénario arrête les profils longs si, après 30 secondes, les erreurs HTTP atteignent 1 % ou les
-vérifications échouent trop souvent, ou si des itérations sont perdues. Il s’arrête aussi si le p95
-dépasse l’objectif après une minute. `Ctrl+C` reste disponible pour arrêter immédiatement une dégradation.
-Les seuils initiaux sont **p95 < 750 ms** et **p99 < 1 000 ms**, pour l’ensemble et chaque route
-du mélange. `--env P95_MS=500 --env P99_MS=800` permet de choisir d’autres objectifs explicites.
-Les réponses métier invalides doivent être absentes ; les codes d’erreur sont comptés dans
-`histae_error_codes`, avec des labels bornés et sans corps de réponse ni identifiant personnel.
+Répéter avec les autres noms après restauration. Celle-ci doit être exécutée même si k6 échoue.
+Le fichier `.snapshot.json` ne doit pas être supprimé avant une restauration réussie.
+Les anciennes valeurs de préférences, coordonnées, fraîcheur et timestamps sont comparées après
+restauration. La préparation de la page 21 émet 4 000 lectures supplémentaires, hors mesure de charge.
 
-`--env ABORT_ON_THRESHOLD_FAILURE=false` laisse terminer un profil qui dépasse les seuils,
-mais son résultat reste un échec. Réserver cette option à une campagne supervisée avec un watchdog
-indépendant qui arrête la charge en cas de panne de conteneur. Les seuils ne sont pas retirés.
+## Collecte et interprétation
 
-## 13. Lire les résultats et décider du palier suivant
+Conserver image, version PostgreSQL, ressources, pool, VU, durées et nombre de comptes. Pour les pics,
+enregistrer à la seconde le pool, les états d’attente SQL et les deltas `cpu.stat` des cgroups.
+Les compteurs `nr_throttled/nr_periods` décrivent la limitation CPU du conteneur ; la CPU Docker seule
+ne donne pas la cause d’une requête lente. Observer aussi la fréquence/température CPU et la pression
+de scheduling de l’hôte partagé, sans changer son governor au milieu d’une comparaison.
 
-| Mesure k6 | Interprétation |
-| --- | --- |
-| `http_reqs` | Requêtes réellement envoyées ; la moyenne inclut les montées et descentes. |
-| `http_req_duration` p95/p99 | Temps sous lequel passent 95 % / 99 % des requêtes ; vérifier aussi chaque route dans la supervision. |
-| `http_req_failed` | Erreurs HTTP et réseau. |
-| `checks` | Vérification du statut, de l’identité et des collections JSON non vides. |
-| `dropped_iterations` | Charge prévue qui n’a pas pu démarrer ; elle doit être nulle pour valider le débit demandé. |
-| `histae_http_429` | Requêtes limitées ; vérifier les quotas API et Cloudflare. |
-| `histae_http_5xx` | Erreurs serveur, éventuellement émises par un intermédiaire. |
-| `histae_cloudflare_challenge` | Réponses portant `cf-mitigated: challenge`. |
-| `histae_invalid_payload` | Réponses qui ne correspondent pas au résultat métier attendu. |
+Recouper l’intervalle d’une réponse lente avec ces relevés et les snapshots `pg_stat_statements`.
+Une coïncidence n’attribue pas toute la latence à un mécanisme unique. Le compteur d’exécution SQL
+ne fournit pas de percentile et inclut les attentes. Publier les agrégats sans tokens, coordonnées
+individuelles ou texte SQL contenant des données personnelles.
 
-Un test terminé avec un seuil échoué renvoie un code de sortie non nul. Un `200` avec un feed vide
-n’est pas une preuve de performance représentative. Des `401` indiquent notamment une session expirée,
-une mauvaise instance ou des secrets différents, et doivent être corrigés avant toute conclusion sur le RPS.
+## Générateur distant et ingress
 
-Si `dropped_iterations` est non nul, vérifier la saturation du générateur et la latence.
-Le scénario réserve 100 utilisateurs virtuels : augmenter cette réserve si nécessaire avec
-`--env PREALLOCATED_VUS=200`, puis répéter le test. Une itération perdue peut aussi être le symptôme
-d’un serveur qui répond trop lentement ; l’ajout de VU ne résout pas cette cause.
-
-Ne pas annoncer « 100 RPS supportés » à partir de la moyenne globale d’un test en paliers.
-Confirmer ce débit pendant un plateau suffisamment long, sans pertes d’itérations, avec les objectifs
-de latence et d’erreur respectés et les ressources surveillées.
-
-## 14. Recréer des sessions fraîches entre les campagnes — A, puis B
-
-Sur A :
+Sur un générateur séparé, copier uniquement la fixture à expiration courte par un canal privé,
+en mode `0600`. Un tunnel SSH redirige son loopback vers l’instance de charge du serveur de test.
 
 ```bash
-sudo python3 scripts/prepare-dev-load-test.py --cleanup
-sudo python3 scripts/prepare-dev-load-test.py 5000
-sudo chown -R "$(id -u):$(id -g)" .load-test
+ssh -N -o ExitOnForwardFailure=yes -L 18081:127.0.0.1:18081 load-user@load-server.example.test
 ```
 
-Sur B, recopier le fichier avant de relancer k6 :
+Utiliser la même URL loopback, le même script et le chemin absolu de la copie dans `ACCOUNTS_FILE`.
+Pour comparer l’ingress, créer un nom d’hôte et un tunnel réservés à cette instance de test,
+puis relancer avec `BASE_URL` vers ce nom HTTPS. Vérifier le routage, la conservation de
+`Cache-Control: no-store` et les en-têtes de sécurité avant le palier. Le scénario distingue les
+`429`, les `5xx` et les réponses portant `Cf-Mitigated: challenge`. Consulter les événements de
+l’ingress par hôte et IP de test si une protection intervient. Nettoyer le tunnel, le nom
+d’hôte et les règles temporaires après la campagne. Voir [raccordement au proxy](../deployment/container-deployment.md#raccordement-à-un-proxy).
+
+## Nettoyage
+
+Restaurer d’abord les éventuels snapshots de sécurité/variantes, puis :
 
 ```bash
-scp "$LOAD_SERVER:Projects/Histae/histae-load-test/.load-test/accounts.json" .load-test/accounts.json
-chmod 600 .load-test/accounts.json
-```
-
-La préparation remet aussi les présences fictives à jour. Elles expirent au bout d’une heure ; les
-anciens jetons et les anciens fichiers de B ne doivent plus être utilisés après nettoyage sur A.
-Le scénario refuse de démarrer si les jetons ne couvrent pas la durée du profil avec deux minutes de marge.
-
-## 15. Préparer un tunnel Cloudflare réservé au test
-
-Créer **un tunnel nommé distinct** et un sous-domaine, par exemple `api-charge.histae.com`, dans
-Cloudflare. Utiliser le parcours de création d’un connecteur `cloudflared`, puis choisir Docker.
-Conserver le token du nouveau tunnel pour l’étape suivante.
-
-La configuration de l’application publiée doit être :
-
-- Nom d’hôte : `api-charge.histae.com`.
-- Type de service : HTTP.
-- URL du service : `load-proxy:80`.
-
-Ce nom Docker désignera le Caddy de test. Le tunnel, le DNS et le sous-domaine de production restent
-associés à leurs services existants. Les libellés du tableau de bord peuvent évoluer : la
-[procédure officielle](https://developers.cloudflare.com/tunnel/get-started/) décrit la création d’un tunnel nommé.
-
-## 16. Ajouter Caddy et le connecteur de test — A
-
-Créer le fichier du token dans le dossier privé, sans l’inscrire dans l’historique du shell :
-
-```bash
-read -rsp 'Token du tunnel Cloudflare de test : ' LOAD_TUNNEL_TOKEN
-printf '\n'
-printf '%s' "$LOAD_TUNNEL_TOKEN" > .load-test/tunnel-token
-unset LOAD_TUNNEL_TOKEN
-chmod 444 .load-test/tunnel-token
-```
-
-Le fichier doit être lisible par l’utilisateur du conteneur Cloudflare. Le dossier `.load-test` reste
-en mode 700 sur l’hôte ; le secret est monté uniquement dans ce connecteur, en lecture seule.
-
-Créer le proxy :
-
-```bash
-cat > .load-test/Caddyfile <<'CADDY'
-{
-    admin off
-    auto_https off
-    persist_config off
-    servers {
-        trusted_proxies static 172.31.240.5/32
-        client_ip_headers CF-Connecting-IP
-    }
-    log default {
-        output stderr
-        level ERROR
-        exclude http.log.access http.log.error
-    }
-}
-:80 {
-    header -Server
-    map "{remote_host}:{header.X-Forwarded-Proto}" {load_forwarded_proto} {
-        "172.31.240.5:https" https
-        default {scheme}
-    }
-    handle /healthz {
-        respond 204
-    }
-    handle {
-        reverse_proxy api:8080 {
-            header_up Host {upstream_hostport}
-            header_up X-Forwarded-For {client_ip}
-            header_up X-Forwarded-Proto {load_forwarded_proto}
-            transport http {
-                dial_timeout 5s
-                response_header_timeout 60s
-            }
-        }
-    }
-}
-CADDY
-
-cat > .load-test/compose.public.yaml <<'YAML'
-services:
-  api:
-    environment:
-      TRUST_PROXY: "172.31.240.4/32"
-    networks:
-      backend:
-      load-edge:
-  load-proxy:
-    image: caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
-    volumes:
-      - ./.load-test/Caddyfile:/etc/caddy/Caddyfile:ro
-    depends_on:
-      api: { condition: service_healthy }
-    networks:
-      load-edge:
-        ipv4_address: 172.31.240.4
-    restart: unless-stopped
-  load-cloudflared:
-    image: cloudflare/cloudflared:latest
-    command: [tunnel, --no-autoupdate, run, --token-file, /run/secrets/load_tunnel_token]
-    secrets:
-      - load_tunnel_token
-    depends_on:
-      - load-proxy
-    networks:
-      load-edge:
-        ipv4_address: 172.31.240.5
-    restart: unless-stopped
-secrets:
-  load_tunnel_token:
-    file: ./.load-test/tunnel-token
-networks:
-  load-edge:
-    name: histae-load-edge
-    ipam:
-      config:
-        - subnet: 172.31.240.0/24
-          ip_range: 172.31.240.128/25
-YAML
-
+sudo python3 scripts/prepare-dev-load-test.py --cleanup --api-service load-api \
+  --compose-file compose.load-test.yaml --fixture .load-test/accounts.json
 sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  -f .load-test/compose.public.yaml config --quiet
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  -f .load-test/compose.public.yaml up -d --wait --wait-timeout 240
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  -f .load-test/compose.public.yaml logs --tail=50 load-cloudflared
+  -f compose.load-test.yaml rm --stop --force -v load-api load-redis
+rm -f -- .load-test/security-background.json
+sudo rm -- .load-test/runtime.env
 ```
 
-Caddy utilise ici la version de l’image du reverse proxy du projet. Les chemins de montage du troisième
-manifest sont résolus depuis le premier manifest `compose.yaml`, donc depuis la racine du dossier de test.
-Si Docker signale un chevauchement de sous-réseau, choisir un réseau libre et modifier ensemble son CIDR,
-les deux IP fixes, `trusted_proxies`, la clé de `map` et `TRUST_PROXY`.
-
-Le connecteur doit apparaître connecté dans Cloudflare. `--wait` ne vérifie pas à lui seul la connexion
-du tunnel : les logs et la requête HTTPS suivante sont nécessaires.
-Le paramètre `--token-file` est décrit dans les [options du connecteur](https://developers.cloudflare.com/tunnel/reference/run-parameters/).
-À partir de cette étape, conserver le troisième `-f` pour toute commande de recréation ou d’arrêt de la pile.
-Les outils de préparation utilisent seulement `exec`/`ps` sur le même projet ; ils restent compatibles.
-
-## 17. Vérifier les règles Cloudflare et le chemin public — B
-
-```bash
-curl --fail --max-time 10 https://api-charge.histae.com/health/ready
-k6_test \
-  --env BASE_URL=https://api-charge.histae.com \
-  --env PROFILE=smoke \
-  --summary-export=.load-test/cloudflare-smoke.json
-```
-
-Vérifier que les règles de cache n’enregistrent pas les réponses personnalisées du sous-domaine.
-Pour ce test, créer si nécessaire une règle de cache **Bypass cache** avec le nom d’hôte
-`api-charge.histae.com`. Un cache devant les réponses authentifiées invaliderait la mesure du serveur
-et pourrait exposer des données. Consulter les [règles de cache](https://developers.cloudflare.com/cache/how-to/cache-rules/).
-
-Si le smoke est bloqué, consulter les événements de sécurité Cloudflare pour l’IP du générateur et ce
-nom d’hôte. Un `429` peut venir de Cloudflare ou de l’API ; le JSON API contient notamment
-`rate_limit_exceeded` ou `feed_rate_limit_exceeded`.
-Une réponse avec `cf-mitigated: challenge` est un challenge Cloudflare,
-[identifiable par cet en-tête](https://developers.cloudflare.com/cloudflare-challenges/challenge-types/challenge-pages/detect-response/).
-
-Si une protection bloque le trafic légitime, créer une règle temporaire `Skip`, limitée à :
-
-```text
-(http.host eq "api-charge.histae.com" and ip.src eq IP_PUBLIQUE_DU_GENERATEUR)
-```
-
-Remplacer l’IP par l’adresse **publique** de B, vue dans les événements Cloudflare, pas par son IP LAN.
-Sélectionner seulement les protections responsables, puis supprimer cette exception après la campagne.
-Les options dépendent de ton offre. **Bot Fight Mode ne peut pas être sauté par une règle WAF Skip** ;
-ne pas supposer qu’une exception couvre tous les mécanismes de protection.
-Voir les [options Cloudflare](https://developers.cloudflare.com/waf/custom-rules/skip/).
-
-Conserver deux observations distinctes : le comportement avec les protections habituelles, puis,
-si une exception est nécessaire, les performances du chemin public avec cette exception documentée.
-
-## 18. Comparer le même scénario via le tunnel — B
-
-Préparer et recopier des sessions fraîches selon l’étape 14, puis lancer :
-
-```bash
-k6_test \
-  --env BASE_URL=https://api-charge.histae.com \
-  --env PROFILE=capacity --env TARGET_RPS=100 \
-  --summary-export=.load-test/cloudflare-capacity.json
-```
-
-Suivre aussi CPU/RAM de `load-proxy` et `load-cloudflared` avec `docker stats` sur A.
-Comparer les erreurs, le débit atteint, les latences et les métriques API pour le même jeu de données.
-Les différences incluent le réseau, SSH pour le test direct, TLS public, Cloudflare, Caddy et le tunnel :
-elles ne mesurent pas uniquement le coût de `cloudflared`.
-
-Cloudflare ne publie pas de plafond RPS universel pour les tunnels nommés dans ses
-[limites de compte](https://developers.cloudflare.com/cloudflare-one/account-limits/).
-La capacité du connecteur et les protections configurées peuvent néanmoins limiter le trafic.
-Si des protections bloquent la charge, les requêtes bloquées ne constituent pas une mesure de la capacité Rust/SQL.
-
-## 19. Confirmer un débit stable pendant 30 minutes — B
-
-Choisir le dernier débit validé. Après une nouvelle préparation/copie des sessions :
-
-```bash
-k6_test \
-  --env BASE_URL=https://api-charge.histae.com \
-  --env PROFILE=soak --env TARGET_RPS=50 --env SOAK_MINUTES=30 \
-  --summary-export=.load-test/cloudflare-soak-50.json
-```
-
-Ce profil monte à 50 RPS en une minute, maintient 30 minutes, puis descend pendant 30 secondes.
-Utiliser l’URL privée pour confirmer d’abord le serveur seul. Surveiller une hausse progressive de la
-mémoire, de la latence, des attentes SQL ou du retard de l’outbox. Ne pas dépasser la fraîcheur des
-présences : le profil borne le maintien à 45 minutes et refuse des jetons trop proches de leur expiration.
-
-Pour tester un débit supérieur à 100, changer `TARGET_RPS`, vérifier la réserve de VU et le quota global
-avant de lancer. Le plafond du scénario est 1 000 RPS ; 20 000 requêtes/minute ne suffisent pas au-delà
-d’environ 333 RPS moyens par IP. Dimensionner la limite avec une marge, sans la modifier en production.
-
-Vérifier également la limite `nofile` effective : le service API commun la fixe à 16 384 pour les limites
-souple et dure. Une configuration modifiée demande une recréation du conteneur, selon le
-[guide Docker](../deployment/container-deployment.md#developpement-local). Les sockets des utilisateurs virtuels
-et les connexions aux dépendances partagent ce budget. Relever leur pic pendant la charge et leur
-libération à la déconnexion ; le nombre de clients connectés constitue une dimension distincte du RPS.
-
-## 20. Nettoyer les accès temporaires
-
-Sur **A**, révoquer uniquement les sessions de cette campagne :
-
-```bash
-cd "$HOME/Projects/Histae/histae-load-test"
-sudo python3 scripts/prepare-dev-load-test.py --cleanup
-```
-
-Sur **B**, supprimer la copie des jetons puis fermer le terminal SSH avec `Ctrl+C` :
-
-```bash
-rm -- .load-test/accounts.json
-```
-
-Les comptes, matchs et messages fictifs restent disponibles pour les campagnes suivantes.
-La commande de nettoyage ne supprime pas les utilisateurs et ne révoque pas leurs autres sessions.
-Si une préparation est interrompue brutalement avant d’écrire le fichier, les sessions restantes
-expirent au plus tard après leur durée bornée ; ne pas utiliser une purge globale de comptes pour les nettoyer.
-
-Sur **A**, arrêter la pile avec sa sélection complète de manifests :
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  -f .load-test/compose.public.yaml down
-rm -- .load-test/tunnel-token
-```
-
-Si la partie Cloudflare n’a pas été exécutée, utiliser les deux premiers manifests seulement et ne pas
-supprimer un fichier token absent. Ne pas ajouter `--volumes` : les données de test sont conservées.
-Supprimer dans Cloudflare l’exception temporaire, le sous-domaine/DNS de test et le tunnel de test.
-Le tunnel de production n’est pas concerné.
-
-## 21. Conserver une conclusion reproductible
-
-Garder les résumés JSON, les instantanés de métriques et une note contenant :
-
-- Commit testé, versions/digests Docker, CPU/RAM, emplacement du générateur et trajet réseau.
-- Nombre de comptes, matchs/messages et paramètres SQL/Redis/pool.
-- Scénario, proportions des routes, quotas, paliers et durée du plateau validé.
-- Débit atteint, p95/p99, erreurs, itérations perdues, ressources et protections Cloudflare appliquées.
-
-Une conclusion utile ressemble à : « Sur cette pile, le scénario de lecture 60/20/20 a tenu X RPS
-pendant 30 minutes, avec p95 Y ms, Z % d’erreurs et aucune itération perdue. »
-Elle ne prédit pas encore la capacité en upload photo, en écriture ou en connexions SSE.
-Ajouter ces scénarios séparément, avec des cibles de swipe uniques et des clés d’idempotence distinctes,
-puis valider un mélange correspondant à l’usage mobile réel.
+Retirer aussi les copies éventuelles de jetons et le rôle SQL temporaire si un rôle dédié a été créé.
+Garder les agrégats et vérifier la restauration des données de test. Vérifier la santé de la
+pile habituelle avec `bash scripts/smoke-api.sh`.

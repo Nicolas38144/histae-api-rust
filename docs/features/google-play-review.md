@@ -22,33 +22,19 @@ secret de six chiffres aléatoires et la date de fin au format RFC 3339 avec fus
 aucun appel ou SMS ne doit être envoyé dessus.
 
 Les valeurs réelles restent dans le `.env` du serveur, ignoré par Git et exclu de l’image Docker.
-Au premier déploiement de H10, la base vierge utilise le schéma SQL initial mis à jour. Pour appliquer
-une nouvelle configuration de revue, recréer toutes les instances de l’API. La configuration Compose
+Recréer les instances de l’API pour charger la configuration de revue. La configuration Compose
 transmet ces identifiants à l’API et les masque dans les autres services du runtime.
 Garder les identifiants de revue dans la configuration serveur et dans Play Console.
 
-## Préparer le compte dans l’app
+## Préparer le compte
 
-1. Déployer cette version de l’API sur le serveur utilisé par l’app publiée.
-2. Ouvrir **Inscription / Créer un compte**, puis remplir le profil, les préférences et les
-   consentements dans les formulaires habituels.
-3. À l’étape téléphone, sélectionner la France (`+33`), saisir le numéro de revue, demander le code
-   puis saisir `GOOGLE_PLAY_REVIEW_OTP` ; aucun SMS n’est attendu.
-4. La première vérification correcte après cette demande d’inscription crée le **compte de revue**.
-   Une simple demande de connexion ne crée plus de compte. Le même couple reste réutilisable
-   via « Se connecter » une fois le compte inscrit. Ce compte bénéficie automatiquement de
-   **Premium offert, sans expiration et sans achat**.
-5. Vérifier l’enregistrement des informations saisies, puis compléter la photo et les autres étapes
-   d’accès au feed avec des données de test clairement identifiées et des contenus autorisés.
-6. Se déconnecter puis se reconnecter avec le même numéro et le même code pour vérifier le parcours.
-7. Dans Play Console → **Contenu de l’application → Accès à l’application**, renseigner le numéro,
-   le code et les instructions ci-dessous en remplaçant les deux champs entre chevrons.
+Utiliser le [parcours OTP du contrat](../api/http-contract.md#connexion-mobile-et-catalogue)
+avec `registration: true`, `challenge_bound: true`, le numéro configuré et le `challenge_id`
+retourné. Vérifier avec `GOOGLE_PLAY_REVIEW_OTP`. La première vérification d’une intention
+d’inscription valide crée le compte de revue. Enregistrer ses consentements, profil et photo
+par les routes ordinaires. Tester ensuite la connexion avec le même couple.
 
-En production, l’app transmet `challenge_bound: true` à l’envoi et renvoie le `challenge_id` à la vérification.
-L’accès Premium offert est calculé à partir du marqueur serveur `is_review_account` par la projection
-centrale des droits : aucun achat, facture ou abonnement fournisseur n’est créé. Un compte de revue
-déjà inscrit bénéficie aussi de cet accès après la migration ; actualiser la page d’abonnement ou
-se reconnecter dans l’app pour rafraîchir son affichage. Le profil et les consentements restent à remplir.
+Renseigner les identifiants de revue dans **Contenu de l’application → Accès à l’application**.
 
 ### Instructions en anglais pour Play Console
 
@@ -88,8 +74,7 @@ Ne conserver la dernière phrase qu’après avoir effectivement préparé le co
   n’existe. Prévoir des profils fictifs de revue pour présenter les interactions à Google.
 - Seuls les comptes marqués pour la revue, de rôle `user`, non bannis et non supprimés reçoivent
   le Premium offert. `GET /api/users/me/subscription` renvoie `plan: "premium"`, `access_granted: true`,
-  `provider: null` et aucune fin de période pour cet accès interne. L’app, les continuations et
-  le dashboard utilisent les mêmes droits. Les protections contre un second achat s’appliquent.
+  `provider: null` et aucune fin de période pour cet accès interne. Les continuations utilisent cette même projection. Les protections contre un second achat s’appliquent.
   Les abonnements fournisseurs existants restent intacts ; un abonnement payant actif conserve
   sa projection habituelle et l’accès offert prend le relais s’il ne donne plus accès à Premium.
   Aucun revenu fictif n’est ajouté aux statistiques.

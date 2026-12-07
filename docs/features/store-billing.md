@@ -1,19 +1,11 @@
 # Achats App Store et Google Play
 
-[Index](../README.md) · [Contrat HTTP](../api/http-contract.md#abonnement) · [Droits Premium](billing.md)
+[Index](../README.md) · [Contrat HTTP](../api/http-contract.md#abonnement) · [Catalogue](../api/http-contract.md#connexion-mobile-et-catalogue)
 
-## Répartition
-
-| Canal d’achat | Paiement | Gestion / restauration |
-| --- | --- | --- |
-| Application Android | Google Play Billing | Google Play, bouton **Restaurer mes achats** |
-| Application iOS | StoreKit / App Store | App Store, bouton **Restaurer mes achats** |
-
-
-Les droits Premium appartiennent au compte Histae, pas à l’appareil. Les offres mensuelle et annuelle donnent
+Les droits Premium sont rattachés au compte Histae. Les offres mensuelle et annuelle donnent
 les mêmes fonctionnalités. Le catalogue Histae décrit les fonctionnalités ; **les prix proposés dans l’app
 viennent du SDK du store**, dans la devise de l’utilisateur. Le catalogue Histae reste indicatif.
-Aucun nouvel essai gratuit n’est proposé. Les anciens paiements web ont été retirés, ainsi que leurs routes ; voir [Migration](billing.md).
+Les offres configurées sont récurrentes, sans essai.
 
 ## Achat natif et preuve serveur
 
@@ -41,19 +33,12 @@ Un abonnement non résolu (y compris pause / incident) bloque un nouvel achat : 
 Ce contrôle limite les doublons connus ; deux achats lancés simultanément sur des stores indépendants
 ne constituent pas une transaction distribuée et doivent être surveillés.
 
-## Connexion du site pour les données personnelles
-
-Les routes `/api/web/account/*` conservent l’authentification UUID/téléphone/OTP pour les démarches
-`/api/web/privacy/*`. Aucun achat n’est proposé par ces routes. Cookie HTTPS :
-`__Host-histae_account; Secure; HttpOnly; SameSite=Strict; Path=/`, sans Domain ; en HTTP local :
-`histae_account`. Les mutations exigent `WEB_ACCOUNT_ORIGIN` exact et les réponses sont `no-store`.
-La session dure trente minutes. Quotas, anti-rejeu, correspondance au compte, ban et révocation restent
-vérifiés. Voir [Abonnements et migration](billing.md) et [Contrat HTTP](../api/http-contract.md).
+`GET /api/users/me/subscription` donne les droits courants et le lien de gestion fournisseur,
+le cas échéant. Après suppression du compte Histae, l’abonnement natif se résilie auprès du store.
 
 ## Configuration et activation
 
-Les secrets restent dans le `.env` **de l’API** ignoré par Git ; `BILLING_ENABLED` du mobile est un interrupteur public.
-Les nouvelles variables sont présentes dans le `.env` local avec fournisseurs natifs désactivés.
+Configurer les produits chez le fournisseur, puis renseigner l’environnement API et le vérificateur.
 
 | Variables | Rôle |
 | --- | --- |
@@ -75,7 +60,7 @@ Les nouvelles variables sont présentes dans le `.env` local avec fournisseurs n
 
 En production, le vérificateur exige une paire TLS. L’API et le worker vérifient le nom `store-verifier`
 et la chaîne avec l’autorité dédiée de Compose. Le port reste privé. Préparer le certificat et sa clé
-avant de redémarrer les services. [Déploiement des protections P2](../deployment/api-security-controls.md).
+avant de redémarrer les services. [Certificats de production](../deployment/production-secrets.md#tls-interne).
 
 La prise en charge optionnelle de fichiers de clés dans le vérificateur (`APP_STORE_PRIVATE_KEY_FILE`,
 `GOOGLE_PLAY_CREDENTIALS_FILE`) exige un montage explicite en lecture seule dans un override Compose ;
@@ -84,15 +69,14 @@ l’environnement des conteneurs Rust et transmises uniquement au vérificateur.
 
 Ordre de livraison :
 
-1. Configurer les produits et accès fournisseur (l’utilisateur s’en charge), sans essais, et les prix/renouvellements.
+1. Configurer les produits et accès fournisseur sans essais, et les prix/renouvellements.
 2. Apple Notifications V2 → `https://api.histae.com/api/billing/apple/webhook`, environnements correspondants.
    Google RTDN → topic Pub/Sub → push OIDC vers `/api/billing/google-play/webhook` avec les valeurs exactes ci-dessus.
 3. Renseigner les identifiants et clés, activer les fournisseurs en dev, garder les comptes test dans la pile de dev.
 4. Déployer l’API, le worker, la maintenance et le vérificateur.
 5. Tester les achats Sandbox/Play test, renouvellements, refus, grâce, hold, annulation, remboursement, restauration,
    fermeture de l’app, panne réseau et webhook retardé sur de vrais appareils.
-6. Activer `BILLING_ENABLED=true` dans une nouvelle compilation Flutter après ces validations ; ne jamais y copier une clé privée.
-7. Production : valeurs live séparées, `ENV=production`, même ordre de déploiement et supervision active.
+6. Utiliser les identifiants live pour `ENV=production` et vérifier la supervision.
 
 Pas besoin de lancer un nouveau service public dans le tunnel pour le vérificateur. Les webhooks suivent le
 routage existant du domaine API. Ne pas imposer de challenge navigateur Cloudflare sur ces deux webhooks,
@@ -126,17 +110,11 @@ travaux en dead letter. Vérifier le service privé, ses credentials et les acc�
 puis reprendre l’outbox avec la procédure admin après diagnostic. Ne pas ignorer les acquittements :
 Google rembourse automatiquement les nouveaux achats non acquittés dans son délai fournisseur.
 
-## Dashboard et rapports financiers
+## Rapports financiers
 
-Onglet **Abonnements stores** : état d’activation, abonnements, comptes actifs, acquittements, dernières
-vérifications et cinquante abonnements récents. Tous les admins peuvent le consulter.
-Seul le superadmin avec authentification récente peut importer un rapport normalisé après confirmation.
-
-CSV UTF-8, au plus 1 000 lignes et 512 Kio dans le dashboard :
-
-```csv
-row_id,paid_at,currency,gross_cents,net_cents
-```
+La synthèse est accessible aux admins. Un superadmin avec une session WebAuthn récente
+peut importer un rapport fournisseur normalisé. Les routes et la structure JSON figurent
+dans le [contrat HTTP](../api/http-contract.md#administration-des-achats-natifs).
 
 Fournisseur et identifiant du rapport sont saisis séparément. `row_id` doit rester stable et unique dans ce rapport.
 Dates avec fuseau ; devise ISO en majuscules ; montants entiers signés exprimés en **centièmes de l’unité
@@ -144,7 +122,7 @@ monétaire** (montant × 100), remboursements négatifs, `net_cents` vide si inc
 Ne pas additionner des rapports qui se recouvrent, ni réimporter le même rapport sous un autre nom.
 Les exports bruts Apple/Google ont des formats différents : les normaliser d’abord sans inventer les montants.
 Un rejeu identique est accepté ; même fournisseur/rapport/ligne avec valeurs différentes → `409 finance_report_conflict`
-et rollback de tout l’import. L’import est audité. Le fichier d’exemple fourni n’invente aucun revenu.
+et rollback de tout l’import. L’import est audité.
 
 Les devises ne sont jamais additionnées ni converties automatiquement. Net inconnu reste inconnu.
 Les métriques générales utilisent aussi les rapports importés (`basis=store_financial_reports`).
@@ -155,7 +133,7 @@ Aucun montant n’est déduit des comptes Premium, offerts ou payants. Les devis
 ## Données personnelles
 
 Références natives chiffrées en AES-GCM avec séparation de contexte ; token Google indexé par SHA-256,
-liaison compte opaque. Aucune carte bancaire, aucun reçu complet dans les logs, Postman ou le dashboard.
+liaison compte opaque. Les logs excluent les preuves d’achat complètes.
 L’export RGPD inclut les projections natives, sans token chiffré ni secret. À l’anonymisation, sessions web
 supprimées, références chiffrées vidées et liens au compte supprimés ; une restauration ne rattache pas l’achat.
 La suppression du compte Histae **ne résilie pas automatiquement l’abonnement du store** : le gérer auprès

@@ -75,43 +75,11 @@ du bootstrap sont masqués pour éviter d'exposer un mot de passe interpolé.
 Le service `migrate` installe ensuite le schéma et le catalogue avec `histae_migrate`, avant le démarrage de
 l'API et de l'outbox. Aucun compte fictif n'est créé.
 
-### Développement
-
-Créer `.env` selon [Configuration](../development/configuration.md) s'il est absent, puis :
-
-```bash
-python3 scripts/prepare-postgres-roles-env.py .env
-```
-
-Remplacer les autres placeholders (JWT, clés téléphone et modération), puis :
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml config --quiet
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml up -d --build --wait
-bash scripts/smoke-api.sh
-```
-
-L’initialisation automatique concerne les volumes neufs. Pour conserver une base avec un compte unique,
-préparer sa conversion séparément avec une sauvegarde et une vérification des permissions.
-
-### Production
-
-```bash
-python3 scripts/prepare-postgres-roles-env.py .env
-```
-
-Utiliser `.env` sur le serveur de production et compléter les autres secrets, les versions/URLs juridiques réellement publiées, l'étiquette de livraison,
-les fournisseurs, certificats et réseaux selon [Déploiement](../deployment/container-deployment.md#production).
-Depuis une installation neuve :
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml config --quiet
-sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml up -d --build --wait
-sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml ps --all
-```
-
-Le bootstrap n'est pas une migration automatique d'une ancienne production. Changer les variables d'un
-volume existant ne crée pas les rôles et ne change pas leurs mots de passe.
+Pour démarrer une installation neuve, suivre [Développement](../development/development.md)
+ou [Production](../deployment/container-deployment.md#production). Les six mots de passe
+sont préparés avec la même commande. Compose dev utilise `histae_app` pour outbox et
+maintenance. Les rôles dédiés à ces deux jobs peuvent rester `NOLOGIN` dans cette pile.
+L’entrypoint d’initialisation se limite aux volumes neufs.
 
 ## Exécution native et tests
 
@@ -164,17 +132,32 @@ En production, sélectionner ses manifests/env et remplacer `histae-dev` par la 
 La rotation des mots de passe nécessite des commandes SQL coordonnées puis la recréation des clients ;
 le préparateur de `.env` conserve les mots de passe existants et ne réalise pas une rotation SQL.
 
-## Réparer le rôle d’import des numéros publics
 
-Sur une base existante, le job peut échouer si `histae_phone_sync` n’a pas été créé, ou si son mot de
-passe ne correspond plus à `POSTGRES_PHONE_SYNC_PASSWORD`. Après mise à jour de l’API et des scripts,
-lancer depuis leur dossier parent :
+## Réappliquer les droits sur un volume existant
+
+Le mode `access` concerne un cluster déjà séparé avec `histae_admin`, `histae_migrate`
+et `histae_app`. Préparer une sauvegarde et vérifier que le conteneur PostgreSQL porte
+les variables `HISTAE_BOOTSTRAP_*_PASSWORD` correspondant à la configuration en service.
+Lorsque `.env` a été modifié, les variables du conteneur restent anciennes jusqu’à sa recréation.
+Pour une base avec un rôle unique, préparer une conversion explicite sur une copie.
+
+Avec `PROD` défini comme dans le [déploiement](../deployment/container-deployment.md#production),
+exécuter le bootstrap en tant qu’administrateur PostgreSQL.
 
 ```bash
-sudo bash histae-scripts/run-phone-blocklist-sync.sh --production --prepare-role
+"${PROD[@]}" exec -T postgres sh -ec '
+  psql -X -v ON_ERROR_STOP=1 -v bootstrap_mode=access -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1
+' <<'SQL'
+SET log_statement = 'none';
+SET log_min_error_statement = 'panic';
+\getenv phone_sync_password HISTAE_BOOTSTRAP_PHONE_SYNC_PASSWORD
+\getenv outbox_password HISTAE_BOOTSTRAP_OUTBOX_PASSWORD
+\getenv maintenance_password HISTAE_BOOTSTRAP_MAINTENANCE_PASSWORD
+\i /etc/histae/db/000_bootstrap_postgres.sql
+SQL
 ```
 
-La commande prépare ce rôle limité avec la valeur Compose courante et lance l’import, sous le
-verrou de maintenance. Elle n’exige pas de reconstruction d’image ou de redémarrage PostgreSQL.
-Elle conserve les données et les autres mots de passe, refuse les secrets invalides/partagés et
-les rôles privilégiés conflictuels. La préparation utilisée par le reset est identique.
+Ce mode rétablit les droits et met à niveau les extensions. Il active les rôles de jobs
+pour lesquels un mot de passe non vide est fourni. Vérifier le code de sortie. Les commandes
+de bootstrap masquent les diagnostics susceptibles de contenir les valeurs interpolées.
+Recréer les clients concernés si les paramètres de connexion ont changé.

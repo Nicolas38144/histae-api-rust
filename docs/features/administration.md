@@ -2,20 +2,19 @@
 
 [Index](../README.md) · [Contrat HTTP](../api/http-contract.md#administration) · [Postman](../../postman/README.md)
 
-Le dashboard admin s’authentifie exclusivement avec WebAuthn. Une session mobile, même pour un compte
-superadmin, ne donne pas accès aux routes d’administration. Les sessions admin utilisent un cookie opaque,
-pas un JWT ni un OTP SMS.
+Les routes d’administration exigent une session WebAuthn transmise par cookie opaque.
+Les [autorisations par route](../api/http-contract.md#administration) figurent dans le contrat.
 
 ## Origine et cookie
 
 | Installation | Origine WebAuthn | RP ID |
 | --- | --- | --- |
 | Locale | `http://localhost:5173` | `localhost` |
-| Dashboard HTTPS | `https://dashboard.histae.com` si c’est le domaine retenu | `dashboard.histae.com` |
+| Origine HTTPS | `https://admin.example.test` | `admin.example.test` |
 
 Configurer l’origine exacte dans `ADMIN_WEBAUTHN_ORIGIN`, sans chemin, et le RP ID correspondant.
-Le dashboard transmet `/api` via son proxy de même origine. `localhost` et `127.0.0.1` sont deux origines
-différentes ; une IP LAN en HTTP ne convient pas au parcours distant. Utiliser HTTPS pour ce parcours.
+Servir le client WebAuthn et son proxy `/api` sur la même origine. Utiliser
+HTTPS à distance et `localhost` pour la configuration HTTP locale.
 Une passkey enrôlée pour `localhost` ne devient pas automatiquement une passkey du domaine production.
 
 Sur HTTPS, le cookie s’appelle `__Host-histae_admin_session`, avec `Secure`, `HttpOnly`, `SameSite=Strict`,
@@ -28,25 +27,10 @@ une authentification récente, dix minutes par défaut.
 Créer d’abord un compte par le parcours mobile OTP. Le rôle `superadmin` n’est attribuable par aucune route.
 Un index unique PostgreSQL impose **un seul superadmin**, y compris si plusieurs opérateurs agissent simultanément.
 
-Pour automatiser la promotion de l’unique compte et l’émission du jeton, depuis `histae-scripts` :
+Choisir la pile et lire les comptes. Exemple dev :
 
 ```bash
-bash bootstrap-superadmin.sh --dev
-# Ou, pour un compte dans la pile production :
-bash bootstrap-superadmin.sh --production
-```
-
-Le [script](../../../histae-scripts/bootstrap-superadmin.sh) exige un seul compte non supprimé,
-non banni et aucun autre superadmin. Il vérifie d’abord la configuration de l’API démarrée,
-attribue le rôle dans une transaction verrouillée, puis affiche le jeton et l’origine du dashboard.
-L’enregistrement de la passkey nécessite ensuite le navigateur et l’authentificateur.
-Une relance pour ce même compte déjà superadmin émet un nouveau jeton ; les anciens jetons non consommés
-sont invalidés. Les commandes manuelles ci-dessous restent disponibles.
-
-Choisir la pile et lire les comptes. Exemple dev derrière le proxy :
-
-```bash
-COMPOSE=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml -f compose.proxy.yaml)
+COMPOSE=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml)
 "${COMPOSE[@]}" exec -T postgres sh -c \
   'exec psql -X -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT user_id, role, is_banned, deleted_at FROM user_account"'
 ```
@@ -73,7 +57,7 @@ SQL
 ```
 
 Pour une base déjà peuplée, identifier explicitement le compte propriétaire avant toute opération SQL.
-La gestion ordinaire des admins passe ensuite par le dashboard/API et son audit.
+La gestion courante des administrateurs passe par les routes auditées de l’API.
 
 <a id="enregistrer-la-premiere-passkey"></a>
 
@@ -82,19 +66,15 @@ La gestion ordinaire des admins passe ensuite par le dashboard/API et son audit.
 Le compte doit déjà être `admin` ou `superadmin`, actif et non banni. Générer son jeton temporaire :
 
 ```bash
-"${COMPOSE[@]}" exec api /app/bin/admin-bootstrap <UUID_ADMIN>
+read -r -p 'UUID du compte administrateur : ' admin_user_id
+"${COMPOSE[@]}" exec api /app/bin/admin-bootstrap "$admin_user_id"
 ```
 
 Le jeton est affiché une seule fois, au format `identifiant:secret`, et expire après quinze minutes par défaut.
-Le coller dans « Enregistrer la première passkey » du dashboard, choisir un nom, puis terminer la cérémonie
-dans le navigateur. Le jeton ne remplace pas une authentification WebAuthn et ne doit pas être partagé.
-Un succès crée la passkey et ouvre la session ; un jeton expiré impose une nouvelle émission.
-
-Le navigateur doit fournir une passkey découvrable avec vérification utilisateur. Selon l’authentificateur
-disponible, il peut proposer une clé matérielle, une passkey locale ou un appareil externe. Un QR code est
-une option du navigateur pour un appareil externe compatible ; l’API ne génère pas de QR code de connexion.
-Si le dialogue attend une clé que vous n’avez pas, annuler et choisir un autre authentificateur proposé.
-Si aucun n’est disponible, il faut en configurer un avant de terminer l’enrôlement.
+Utiliser le jeton avec les [routes d’enrôlement WebAuthn](../api/http-contract.md#entree-webauthn)
+depuis l’origine configurée et transmettre la preuve de l’authentificateur. Celui-ci doit fournir une
+passkey découvrable avec vérification utilisateur. Un succès crée la passkey et ouvre la session.
+Si le jeton expire, relancer le binaire pour cet UUID.
 
 ## Sessions et récupération
 
@@ -114,7 +94,7 @@ qu’à la création du profil. Une modification ultérieure, même depuis une s
 mobile administrateur, reçoit `409 profile_identity_locked` ; la bio reste modifiable.
 
 `PATCH /api/admin/users/:id/profile-identity` utilise une authentification WebAuthn
-récente et l’origine du dashboard. Envoyer `firstname`, `birthdate` au format
+récente et l’origine administrative configurée. Envoyer `firstname`, `birthdate` au format
 `YYYY-MM-DD`, `sex` (valeur ou `null` explicite) et un `reason` de 3 à 1 000 caractères. La
 majorité est vérifiée ; renseigner un sexe exige le consentement sensible courant.
 Un admin peut corriger les comptes utilisateurs ; le superadmin peut aussi corriger
@@ -126,11 +106,6 @@ Le retrait du consentement sensible continue d’effacer le sexe et les préfér
 Une nouvelle acceptation ne contourne pas le verrouillage : le sexe d’un profil
 existant doit alors être renseigné par l’administrateur sur demande de l’utilisateur.
 Les profils créés sans sexe suivent la même règle. Aucune ancienne donnée n’est restaurée.
-
-Appliquer `db-migrate` avant la nouvelle API : la migration étend la contrainte des
-actions d’audit sur les bases existantes. Aucun compte ni consentement n’est modifié.
-Le contrôle de schéma au démarrage exige cette contrainte d’audit à jour : une API nouvelle
-ne démarre pas sur une base incapable de journaliser la correction.
 
 Les règles de prénom, date stricte et majorité sont communes à la création mobile et à la
 correction administrative, dans `profiles/identity.rs`. Le DTO et le handler de correction sont
@@ -159,7 +134,7 @@ Les corrections d’identité exigent toujours un motif explicite, y compris pou
 ## Consulter une conversation signalée
 
 La liste administrative `GET /api/matches/:userId` expose `can_view_messages` sur chaque match.
-Cet indicateur est réservé au dashboard : les réponses mobiles ne révèlent pas l'existence d'un signalement.
+Cet indicateur figure uniquement dans la liste administrative.
 
 `GET /api/admin/matches/:id/messages` exige un signalement conservé qui référence cette conversation
 et ses deux participants, dans l'un ou l'autre sens. La règle s'applique aux admins et au superadmin,
@@ -177,7 +152,7 @@ empêche le renvoi des messages. Les règles de justification habituelles s'appl
 | Symptôme | Vérification |
 | --- | --- |
 | `401 admin_session_invalid` | Cookie admin présent pour le bon hôte, session non expirée, compte/passkey encore actifs |
-| `403 invalid_admin_request_origin` | Origine exacte du dashboard et en-tête `Origin` sur la mutation |
+| `403 invalid_admin_request_origin` | `Origin` égal à `ADMIN_WEBAUTHN_ORIGIN` sur la mutation |
 | `admin_reauthentication_required` | Refaire la connexion WebAuthn avant l’action exigeant une session récente |
 | `404 match_not_found` lors d'une lecture admin | Match existant et signalement conservé lié à cette conversation et à ses deux participants |
 | Challenge / bootstrap invalide | Expiration, consommation antérieure, jeton complet et origine/RP ID |
@@ -186,13 +161,6 @@ empêche le renvoi des messages. Les règles de justification habituelles s'appl
 Dans Postman, utiliser le cookie complet `nom=valeur` et `adminOrigin`. Postman ne produit pas une preuve
 WebAuthn à la place du navigateur ; voir [les instructions d’import](../../postman/README.md).
 
-## Crédits de continuation
-
-La fiche utilisateur conserve la consultation auditée et affiche `continuation_quota` : crédits gratuits, stock publicitaire, réservations et plafond hebdomadaire. L’onglet Plans distingue les deux crédits gratuits du maximum de cinq continuations Free, avec un stock publicitaire expirant chaque lundi à 00:00 UTC et affiche si les récompenses AdMob sont activées. Premium ne consomme aucun crédit et retire les publicités. Le statut `awaiting_continuation` est présenté comme une discussion en pause. Voir [Règles](continuation-and-rewards.md).
-
-## Traductions du catalogue
-
-Les écrans Traits et Questions de profil permettent de gérer l’anglais, l’espagnol et l’italien.
-Le champ principal reste français ; les indicateurs EN/ES/IT signalent les traductions disponibles.
-Vider une traduction la supprime et rétablit le repli français. Les droits et protections d’origine restent
-identiques à ceux des modifications du catalogue. Voir [Internationalisation](../api/internationalization.md).
+Pour les opérations de catalogue et de crédit, voir le
+[contrat d’administration](../api/http-contract.md#administration) et les
+[traductions du catalogue](../api/internationalization.md#traductions-du-catalogue).

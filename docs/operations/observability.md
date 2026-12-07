@@ -30,148 +30,48 @@ avant une exploitation en production. Ne jamais publier le port 9091 dans Cloudf
 
 <a id="supervision-integree-au-developpement"></a>
 
+
 ## Supervision intégrée au développement
-
-`compose.dev.yaml` réutilise les trois services de `docker-compose.observability.yml` sans publier les ports
-3000, 9090 et 9093. Il force `METRICS_ENABLED=true`, `METRICS_HOST=0.0.0.0` et `METRICS_PORT=9091` pour l’API ;
-les processus migration, outbox et maintenance gardent leurs métriques désactivées.
-
-### 1. Préparer les secrets
-
-Depuis la racine de l’API, avec `.env` déjà configuré :
 
 ```bash
 bash scripts/prepare-observability-secrets.sh
+OBS=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml)
+"${OBS[@]}" up -d --wait
+"${OBS[@]}" exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+"${OBS[@]}" exec -T prometheus promtool test rules /etc/prometheus/alerts.test.yml
 ```
 
-Le script réutilise un `METRICS_TOKEN` littéral existant d’au moins 32 caractères, ou en génère un de 64 caractères
-hexadécimaux dans `.env`. Il synchronise `.secrets/histae_metrics_token` et crée le mot de passe de secours
-`.secrets/histae_grafana_admin_password` uniquement s’il n’existe pas. Il n’affiche aucun secret et conserve
-le propriétaire du `.env`, y compris lors d’un lancement avec `sudo`.
-Un second argument optionnel fixe le dossier des secrets :
-`bash scripts/prepare-observability-secrets.sh /chemin/api.env "$PWD/.secrets"`.
-La procédure centralisée utilise toujours le dossier `.secrets` de l’API, même lorsque son fichier
-d’environnement est placé ailleurs ; les sources des secrets Compose restent ainsi cohérentes.
-
-Le dossier `.secrets` est privé (`0700`). Les fichiers de supervision montés par Docker sont lisibles par les UID
-des services (`0444`) : leur protection sur l’hôte repose sur le dossier parent. `.env` et `.secrets` restent
-ignorés par Git. Une rotation du mot de passe fichier ne change pas le compte Grafana d’un volume déjà initialisé.
-
-### 2. Démarrer les services
-
-Pour une API locale :
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml up -d --build --wait
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml ps --all
-```
-
-Pour accéder aux outils depuis `https://dashboard.histae.com`, utiliser aussi `compose.proxy.yaml`.
-Le reverse proxy doit démarrer en premier : il crée `histae-edge` et le réseau interne `histae-monitoring`
-(`172.29.0.0/24`, sous-réseau à réserver). Son `.env` doit sélectionner `HISTAE_API_UPSTREAM=http://histae-api-dev:8080`.
-Dans le `.env` de l’API, définir `ADMIN_WEBAUTHN_ORIGIN=https://dashboard.histae.com`,
-`ADMIN_WEBAUTHN_RP_ID=dashboard.histae.com` et l’origine CORS correspondante.
-
-La procédure complète est automatisée depuis `histae-scripts` :
-
-```bash
-bash reset-docker-compose.sh --dev
-```
-
-Le reset prépare les secrets, valide les configurations, reconstruit les images et démarre les services modifiés.
-Il affiche la durée de chaque étape. `--full` force la recréation de tous les conteneurs ; la commande normale
-laisse les services inchangés en place. Il exécute aussi une passe de maintenance.
-Après modification de fichiers de configuration montés des outils ou rotation des secrets, utiliser
-`--full` pour que tous les processus rechargent ces fichiers ; Compose ne détecte pas leur contenu.
-
-Pour démarrer manuellement après le proxy :
-
-```bash
-sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml -f compose.proxy.yaml \
-  up -d --build --wait
-```
-
-### 3. Ouvrir les outils
-
-Se connecter au dashboard avec la passkey du **superadmin**, puis ouvrir **Supervision**.
-Les trois boutons ouvrent un nouvel onglet :
-
-| Outil | URL | Usage |
-| --- | --- | --- |
-| Grafana | `https://dashboard.histae.com/monitoring/grafana/` | Tableau `Histae / Histae Operations` |
-| Prometheus | `https://dashboard.histae.com/monitoring/prometheus/` | PromQL, règles et santé des cibles |
-| Alertmanager | `https://dashboard.histae.com/monitoring/alertmanager/` | Alertes et silences |
-
-Aucun nouveau domaine ni changement d’ingress Cloudflare n’est nécessaire. Les chemins restent sur l’origine
-du dashboard. Le serveur Vite seul ne fournit pas ces routes : les liens nécessitent Caddy et l’override proxy.
-
-Caddy vérifie **chaque requête** avec `GET /api/admin/auth/monitoring`. L’API revalide la session, la passkey,
-l’état du compte et le rôle courant : absence/expiration/révocation → `401`, rôle admin → `403`.
-Les mutations exigent l’`Origin` exacte du dashboard. Caddy supprime les identités entrantes et le cookie Histae
-avant de transmettre la requête aux outils. Grafana accepte uniquement l’identité fournie par Caddy depuis
-`172.29.0.4` et attribue le rôle d’organisation `Admin`, sans créer de session de connexion indépendante.
-Le superadmin n’a donc pas à saisir un second mot de passe. Le compte de secours Grafana reste inaccessible
-par formulaire dans ce mode. Prometheus conserve ses API d’administration et de rechargement HTTP désactivées.
-
-Une indisponibilité de l’API ferme l’accès aux trois interfaces. Leur collecte continue séparément.
-Les liens du dashboard ne démarrent aucun service. L’intégration production se configure avec l’override décrit ci-dessous.
-
-### 4. Vérifier la collecte
-
-Depuis la racine de l’API ; ajouter `-f compose.proxy.yaml` si ce mode est utilisé :
-
-```bash
-OBSERVABILITY=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml)
-"${OBSERVABILITY[@]}" exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
-"${OBSERVABILITY[@]}" exec -T prometheus promtool test rules /etc/prometheus/alerts.test.yml
-```
-
-Dans Prometheus, **Status → Target health** doit montrer `histae-api` à **UP**.
-Un `401` de collecte indique généralement un désaccord entre le token de l’API et le secret fichier.
-Un refus de connexion indique l’API arrêtée, les métriques désactivées, une mauvaise interface ou un réseau absent.
-Après rotation du token, recréer API et Prometheus pour recharger les deux valeurs.
-
-Le tableau `Histae / Histae Operations` affiche disponibilité, alertes, HTTP, dépendances, pool PostgreSQL,
-outbox et maintenance. Les compteurs repartent à zéro après un redémarrage de l’API ; `rate` et `increase`
-savent gérer ces remises à zéro. Les métriques et panneaux ne portent aucun identifiant utilisateur.
+Le script prépare `.secrets/histae_metrics_token` à partir de `METRICS_TOKEN`
+et crée le mot de passe de secours Grafana s’il manque. Le token est partagé par
+l’API et Prometheus. Un secret fichier modifié doit être rechargé par les deux services.
+Les interfaces de cette pile restent privées. Pour les ouvrir sur loopback sans proxy,
+utiliser la topologie autonome ci-dessous.
 
 <a id="supervision-integree-a-la-production"></a>
 
 ## Supervision intégrée à la production
 
-`compose.production-observability.yaml` s’ajoute à `compose.yaml` et `compose.production.yaml`.
-Il active le listener privé `api:9091`, réutilise les trois services de supervision, leurs secrets
-et volumes, puis les raccorde aux alias `histae-production-*` sur le réseau privé monitoring.
-La configuration Prometheus porte `environment: production`. Aucun port de supervision n’est publié.
-Les volumes restent dans le projet production et ne reprennent pas ceux du projet dev.
+Ajouter [compose.production-observability.yaml](../../compose.production-observability.yaml)
+aux manifests API et fournir le réseau privé `${HISTAE_MONITORING_NETWORK:-histae-monitoring}`.
+Le flux Prometheus vise `api:9091`. Les services sont joignables depuis le réseau monitoring
+par les alias `histae-production-prometheus`, `histae-production-alertmanager` et
+`histae-production-grafana`. L’override dev `compose.proxy.yaml` fournit les alias
+`histae-dev-*` pour le même type d’intégration.
 
-Le proxy doit sélectionner les destinations production du modèle `.env.example`, et les deux
-environnements doivent partager le nom `HISTAE_MONITORING_NETWORK`.
-Le script centralisé impose les bonnes destinations avec son choix de mode :
+Pour intégrer un proxy d’administration, exposer les préfixes
+`/monitoring/prometheus/`, `/monitoring/alertmanager/` et `/monitoring/grafana/` sur
+l’origine admin. Pour chaque requête, appeler `GET /api/admin/auth/monitoring` avec le cookie
+de session superadmin, la méthode et l’URI d’origine dans `X-Forwarded-Method` et
+`X-Forwarded-Uri`, et l’en-tête `Origin` du client lorsqu’il est présent. L’origine exacte
+`ADMIN_WEBAUTHN_ORIGIN` est obligatoire hors `GET`, `HEAD` et `OPTIONS`.
+Autoriser l’accès aux outils uniquement après un `204` de l’API. Retirer le cookie Histae
+et les identités fournies par le client. Pour Grafana, transmettre la valeur
+`X-Histae-Monitoring-User` renvoyée par l’API depuis le pair approuvé `172.29.0.4`.
 
-```bash
-# Depuis histae-scripts, après préparation de l’environnement API et des certificats :
-bash reset-docker-compose.sh --production
-```
-
-Pour démarrer manuellement depuis la racine API, après démarrage du proxy et création du backend :
-
-```bash
-bash scripts/prepare-observability-secrets.sh
-sudo docker compose --env-file .env \
-  -f compose.yaml -f compose.production.yaml -f compose.production-observability.yaml \
-  up -d --build --wait
-```
-
-L’accès reprend le contrôle WebAuthn du superadmin pour chaque requête, la suppression du cookie
-avant transmission aux outils et l’identité Grafana fournie uniquement par l’API via Caddy.
-Les contrôles de collecte et les tests `promtool` ci-dessus s’appliquent en gardant ces trois manifests.
-Le provisioning nommé `provisioning-dev` est réutilisé pour son URL Prometheus avec sous-chemin ;
-les données, les services et les labels de cette pile sont bien ceux de la production.
-
-Le receiver Alertmanager fourni reste sans canal de notification. Un destinataire réel et une
-validation de réception/résolution doivent être configurés avant ouverture. Ne pas lancer en parallèle
-la pile autonome sur cette même API si l’intégration répond au besoin.
+Dans Prometheus, vérifier la cible `histae-api`. Un `401` indique de vérifier le token partagé.
+Un refus de connexion invite à contrôler les réseaux et le listener. Les compteurs locaux
+redémarrent avec leur processus, tandis que les files et états de maintenance restent en base.
+Le receiver fourni demande un raccordement explicite à un canal d’alerte.
 
 ## Pile autonome : API native ou supervision distincte
 
