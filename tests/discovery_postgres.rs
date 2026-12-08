@@ -411,7 +411,9 @@ async fn feed_excludes_current_swipes_and_expired_decisions_can_be_replaced()
                 .any(|candidate| candidate.user_id == too_old)
         );
 
-        let replaced = swipes.record(viewer, expired, SwipeDecision::Like).await?;
+        let replaced = swipes
+            .record(viewer, expired, SwipeDecision::Like, &legal())
+            .await?;
         assert!(replaced.created);
         assert_eq!(replaced.decision, SwipeDecision::Like);
         let mut connection = database.acquire().await?;
@@ -575,8 +577,8 @@ async fn dense_feed_scans_past_rejections_and_preserves_distance_uuid_pagination
                 3 => "DELETE FROM user_consent WHERE user_id = $1 AND consent_type = 'location_consent'",
                 4 => "UPDATE user_account SET is_banned = true WHERE user_id = $1",
                 5 => "UPDATE user_account SET deleted_at = now() WHERE user_id = $1",
-                6 => "UPDATE user_presence SET is_location_fresh = false WHERE user_id = $1",
-                7 => "UPDATE user_presence SET updated_at = now() - INTERVAL '2 hours' WHERE user_id = $1",
+                6 => "UPDATE user_presence SET latitude = NULL, longitude = NULL, is_location_fresh = false WHERE user_id = $1",
+                7 => "UPDATE user_presence SET updated_at = now() - INTERVAL '24 hours' WHERE user_id = $1",
                 8 => "UPDATE user_profile SET birthdate = DATE '1950-01-01' WHERE user_id = $1",
                 9 => "UPDATE user_preferences SET looking_for = 'female' WHERE user_id = $1",
                 10 => {
@@ -643,6 +645,114 @@ async fn dense_feed_scans_past_rejections_and_preserves_distance_uuid_pagination
     cleanup(&database, &users).await?;
     database.close().await;
     result
+}
+
+#[tokio::test]
+async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::discovery::{
+        domain::DiscoveryLocationStatus as Status, service::DiscoveryError,
+    };
+    use histae_api_rust::localization::Language;
+    use histae_api_rust::profiles::{
+        domain::{ConsentType, PresenceInput, VersionedConsentChange, WriteOutcome},
+        pg::PgProfileRepository,
+        store::ProfileStore,
+    };
+    let (database, activity, service, swipes) = services(&postgres_config()?).await?;
+    let users = [Uuid::new_v4(), Uuid::new_v4()];
+    let [alice, thomas] = users;
+    let result: Result<(), Box<dyn std::error::Error>> = async {
+        ready_user(&database, alice, 1, 25.0).await?;
+        ready_user(&database, thomas, 2, 25.0).await?;
+        let mut connection = database.acquire().await?;
+        sqlx::query("UPDATE user_presence SET updated_at=now()-INTERVAL '4 hours',
+                       is_location_fresh=false WHERE user_id=$1")
+            .bind(alice).execute(&mut *connection).await?;
+        sqlx::query("UPDATE user_presence SET updated_at=now()-INTERVAL '30 minutes' WHERE user_id=$1")
+            .bind(thomas).execute(&mut *connection).await?;
+        for consent in ConsentType::ONBOARDING {
+            sqlx::query("INSERT INTO user_consent(user_id,consent_type,granted,document_version)
+                         VALUES($1,$2,true,$3)")
+                .bind(alice).bind(consent.as_str()).bind(consent.version(&legal()))
+                .execute(&mut *connection).await?;
+        }
+        drop(connection);
+        assert_eq!(service.status(alice).await?.location.status, Status::ValidZone);
+        assert_eq!(service.status(thomas).await?.location.status, Status::Recent);
+        assert!(service.status(alice).await?.ready);
+        assert_eq!(service.feed(alice, 20, None).await?.profiles[0].user_id, thomas);
+        assert_eq!(service.feed(thomas, 20, None).await?.profiles[0].user_id, alice);
+
+        let mut connection = database.acquire().await?;
+        sqlx::query("UPDATE user_presence SET updated_at=now()-INTERVAL '24 hours',
+                       location_changed_at=now()-INTERVAL '24 hours' WHERE user_id=$1")
+            .bind(alice).execute(&mut *connection).await?;
+        drop(connection);
+        assert_eq!(service.status(alice).await?.location.status, Status::Expired);
+        assert_eq!(service.feed(alice, 20, None).await.unwrap_err(), DiscoveryError::NotReady);
+        assert!(service.feed(thomas, 20, None).await?.profiles.is_empty());
+        assert!(matches!(swipes.record(thomas, alice, SwipeDecision::Like, &legal()).await,
+            Err(histae_api_rust::discovery::store::DiscoveryStoreError::CandidateNotFound)));
+
+        let profiles = PgProfileRepository::new(database.clone());
+        let updated_at = Utc::now();
+        assert_eq!(profiles.upsert_presence(alice, PresenceInput {
+            latitude: 25.0, longitude: 2.3522, updated_at,
+        }, legal()).await?, WriteOutcome::Updated);
+        let renewed = service.status(alice).await?;
+        assert_eq!(renewed.location.status, Status::Recent);
+        assert_eq!(renewed.location.discovery_until.unwrap().timestamp_micros(),
+            (updated_at + TimeDelta::hours(24)).timestamp_micros());
+
+        let mut connection = database.acquire().await?;
+        sqlx::query("UPDATE user_presence SET updated_at=now()-INTERVAL '25 hours' WHERE user_id=$1")
+            .bind(alice).execute(&mut *connection).await?;
+        let mut refresh = sqlx::Acquire::begin(&mut connection).await?;
+        // A refresh holding the row lock wins over a cleanup using an earlier snapshot.
+        sqlx::query("UPDATE user_presence SET updated_at=clock_timestamp(),is_location_fresh=true WHERE user_id=$1")
+            .bind(alice).execute(&mut *refresh).await?;
+        PrivacyMaintenanceRepository::new(database.clone()).run_as_leader(Utc::now(), 10).await?;
+        refresh.commit().await?;
+        drop(connection);
+        let status = service.status(alice).await?;
+        assert_eq!(status.location.status, Status::Recent);
+        assert!(status.ready);
+
+        let candidate = service.feed(thomas, 20, None).await?.profiles.remove(0);
+        let public = serde_json::to_value(candidate)?;
+        assert!(public.get("latitude").is_none());
+        assert!(public.get("longitude").is_none());
+        assert!(public.get("location").is_none());
+        assert!(public.get("updated_at").is_none());
+
+        let withdrawn = VersionedConsentChange {
+            consent_type: ConsentType::LocationConsent, granted: false,
+            document_version: legal().location_consent_version,
+            document_language: Language::Fr,
+        };
+        let (write, withdrawal) = tokio::join!(
+            profiles.upsert_presence(alice, PresenceInput { latitude: 25.0, longitude: 2.3522,
+                updated_at: Utc::now() }, legal()),
+            profiles.record_consents(alice, vec![withdrawn], String::new(), String::new()),
+        );
+        assert!(matches!(write?, WriteOutcome::Updated | WriteOutcome::RequiredConsentMissing | WriteOutcome::PresenceUpdateLimited));
+        assert!(withdrawal?);
+        let status = service.status(alice).await?;
+        assert_eq!(status.location.status, Status::ConsentRequired);
+        assert!(status.presence_expires_at.is_none());
+        assert!(service.feed(thomas, 20, None).await?.profiles.is_empty());
+        let mut connection = database.acquire().await?;
+        assert!(!sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM user_presence WHERE user_id=$1)")
+            .bind(alice).fetch_one(&mut *connection).await?);
+        Ok(())
+    }.await;
+    let cleaned = cleanup(&database, &users).await;
+    activity.close().await;
+    database.close().await;
+    result?;
+    cleaned?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -802,11 +912,15 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
             Err(DiscoveryError::CandidateNotFound)
         );
         assert_eq!(
-            swipes.record(users[2], users[0], SwipeDecision::Like).await,
+            swipes
+                .record(users[2], users[0], SwipeDecision::Like, &legal())
+                .await,
             Err(DiscoveryStoreError::CandidateNotFound)
         );
         assert_eq!(
-            swipes.record(users[0], users[2], SwipeDecision::Like).await,
+            swipes
+                .record(users[0], users[2], SwipeDecision::Like, &legal())
+                .await,
             Err(DiscoveryStoreError::NotReady)
         );
         let matches = PgMatchRepository::new(database.clone());
@@ -899,7 +1013,9 @@ async fn writes_wait_for_a_concurrent_pause_and_recheck_both_participants()
                         } else {
                             DiscoveryStoreError::CandidateNotFound
                         };
-                        swipes.record(users[0], users[1], SwipeDecision::Like).await
+                        swipes
+                            .record(users[0], users[1], SwipeDecision::Like, &legal())
+                            .await
                             == Err(expected)
                     })
                 };

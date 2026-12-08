@@ -1152,7 +1152,7 @@
                     }
                   ]
                 },
-                "description": "200 { ready, required_actions, presence_expires_at }."
+                "description": "Éligibilité et état géographique du compte connecté. presence_expires_at indique l’échéance de découverte. location expose status, fresh_until et discovery_until."
               },
               "response": []
             },

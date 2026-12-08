@@ -392,6 +392,7 @@ pub struct MaintenanceConfig {
     pub object_storage: ObjectStorageConfig,
     pub schedule_store_reconciliation: bool,
     pub workloads: WorkloadConfig,
+    pub location: super::LocationPolicy,
 }
 
 impl MaintenanceConfig {
@@ -410,6 +411,7 @@ impl MaintenanceConfig {
             object_storage: ObjectStorageConfig::from_source(&source, environment)?,
             schedule_store_reconciliation: apple_enabled || google_enabled,
             workloads: workloads(&source)?,
+            location: super::location::load(&source)?,
         })
     }
 }

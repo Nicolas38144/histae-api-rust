@@ -9,6 +9,7 @@ use super::domain::{
     DiscoveryBatch, DiscoveryCandidateRow, DiscoveryCursor, DiscoveryStatusRow, RecordedSwipe,
     SwipeDecision, SwipeRecord,
 };
+use crate::config::LegalConfig;
 use crate::infra::postgres::DatabaseError;
 use crate::infra::postgres_locks::AccountActivityError;
 
@@ -117,6 +118,7 @@ pub trait SwipeStore: Send + Sync {
         actor_id: Uuid,
         target_id: Uuid,
         decision: SwipeDecision,
+        legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe>;
 
     fn find(

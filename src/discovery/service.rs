@@ -153,7 +153,8 @@ impl DiscoveryService {
         Ok(DiscoveryStatus {
             ready: required_actions.is_empty(),
             required_actions,
-            presence_expires_at: row.presence_expires_at.map(wire_timestamp),
+            presence_expires_at: row.location.discovery_until.map(wire_timestamp),
+            location: row.location,
         })
     }
 
@@ -296,7 +297,7 @@ impl DiscoveryService {
 
         let recorded = self
             .swipes
-            .record(actor_id, target_id, decision)
+            .record(actor_id, target_id, decision, &self.legal)
             .await
             .map_err(swipe_error)?;
         if !recorded.created && recorded.decision != decision {

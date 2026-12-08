@@ -5,10 +5,12 @@ import os
 from pathlib import Path
 import re
 import secrets
+import statistics
 import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = (
@@ -39,6 +41,8 @@ def main():
     parser.add_argument("--native-migrator", type=Path, help="Use a freshly built local db-migrate binary over the published loopback port")
     parser.add_argument("--native-maintenance", type=Path, help="Smoke the maintenance binary with its restricted PostgreSQL login")
     parser.add_argument("--native-phone-sync", type=Path, help="Optional live public-feed smoke after isolated tests; never sends SMS")
+    parser.add_argument("--verify-discovery-location-upgrade", action="store_true",
+                        help="Verify the additive location upgrade and its spatial index on the disposable database")
     parser.add_argument("--sudo-docker", action="store_true", help="Use sudo for Docker only, keep Cargo unprivileged")
     args = parser.parse_args()
     docker_command = ["sudo", "docker"] if args.sudo_docker else ["docker"]
@@ -140,6 +144,79 @@ def main():
                            "--entrypoint", "/app/bin/db-migrate", args.api_image,
                            failure_message=f"Migration with local API image {args.api_image} failed")
             migrate()
+
+            if args.verify_discovery_location_upgrade:
+                def location_sql(statement):
+                    return docker(
+                        "exec", "-i", name, "sh", "-ec",
+                        'export PGPASSWORD="$HISTAE_BOOTSTRAP_MIGRATE_PASSWORD"; '
+                        'exec psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U histae_migrate -d histae-dev',
+                        input_text=statement,
+                        failure_message="Discovery location upgrade verification failed",
+                    )
+
+                user = uuid.uuid4()
+                location_sql(f"""
+                    INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
+                        VALUES('{user}','location-fixture-{user}',''::bytea);
+                    INSERT INTO user_presence(user_id,latitude,longitude,is_location_fresh,updated_at,location_changed_at)
+                        VALUES('{user}',25.025,2.4,false,clock_timestamp()-interval '2 hours',
+                                                       clock_timestamp()-interval '4 hours');
+                    DROP INDEX idx_user_presence_discovery_geography;
+                    DROP FUNCTION fct_run_privacy_retention(timestamptz,bigint,integer,integer);
+                """)
+                snapshot = ("SELECT row_to_json(p) FROM user_presence p "
+                            f"WHERE user_id='{user}'")
+                before = location_sql(snapshot)
+                migrate()
+                migrate()
+                if not before or before != location_sql(snapshot):
+                    raise VerificationError("Location upgrade rewrote the original zone or timestamps")
+                location_sql("""
+                    INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
+                        SELECT uuidv7(),'location-plan-' || n,''::bytea FROM generate_series(1, 5000) n;
+                    INSERT INTO user_presence(user_id,latitude,longitude,is_location_fresh,updated_at)
+                    SELECT account.user_id, -80 + n % 161, -170 + n * 37 % 340, n % 2 = 0,
+                        clock_timestamp() - CASE WHEN n % 2 = 0 THEN interval '30 minutes'
+                                                 ELSE interval '4 hours' END
+                    FROM generate_series(1, 5000) n
+                    JOIN user_account account ON account.phone_number_hash='location-plan-' || n;
+                    UPDATE user_presence SET latitude=25.025,longitude=2.41
+                      WHERE user_id=(SELECT user_id FROM user_account WHERE phone_number_hash='location-plan-2');
+                    ANALYZE user_presence;
+                """)
+                def spatial_plan(age, extra=""):
+                    return f"""
+                    EXPLAIN (ANALYZE, BUFFERS) SELECT user_id FROM user_presence
+                      WHERE {extra} latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180
+                        AND updated_at > statement_timestamp() - interval '{age}'
+                        AND public.st_dwithin(
+                          public.st_setsrid(public.st_makepoint(longitude::double precision,latitude::double precision),4326)::public.geography,
+                          'SRID=4326;POINT(2.4 25.025)'::public.geography, 10000, false);
+                    """
+                old = spatial_plan("1 hour", "is_location_fresh AND")
+                new = spatial_plan("24 hours")
+                # Alternate treatments on one connection and omit the first pair from the median.
+                plans = location_sql((old + new) * 6)
+                plan_checks = [
+                    ("1-hour policy", "idx_user_presence_geography"),
+                    ("24-hour policy", "idx_user_presence_discovery_geography"),
+                ]
+                executions = re.findall(r"Execution Time: ([0-9.]+) ms", plans)
+                if len(executions) != 12:
+                    raise VerificationError("Incomplete discovery plan measurements")
+                for offset, (label, index) in enumerate(plan_checks):
+                    if index not in plans:
+                        raise VerificationError(f"Spatial prefilter did not use the expected GiST index for the {label}")
+                    median = statistics.median(map(float, executions[offset + 2::2]))
+                    print(f"{label} on 5,001 synthetic zones: {index}, warm median {median:.3f} ms.", flush=True)
+                location_sql("DELETE FROM user_account WHERE phone_number_hash LIKE 'location-plan-%'")
+                if location_sql("SELECT (fct_run_privacy_retention(clock_timestamp(), 1, 60, 3600))[2]") != "1":
+                    raise VerificationError("Configured zone retention did not remove the two-hour-old fixture")
+                if location_sql(snapshot):
+                    raise VerificationError("Expired zone was not removed")
+                location_sql(f"DELETE FROM user_account WHERE user_id='{user}'")
+                print("Discovery upgrade retained the original row and timestamps.", flush=True)
 
             for job in ("outbox", "maintenance"):
                 docker(

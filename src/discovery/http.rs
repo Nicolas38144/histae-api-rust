@@ -17,6 +17,7 @@ use crate::http::rate_limit::RateLimiter;
 use crate::http::router::HttpState;
 use crate::identity::mobile::http::{MobileAuthState, OnboardedMobile};
 use crate::matches::service::MatchError;
+use crate::operations::metrics::OperationalMetrics;
 use crate::shared::text::validator_js_length;
 
 #[derive(Clone)]
@@ -26,6 +27,7 @@ pub struct DiscoveryHttpState {
     feed_policy: LimitPolicy,
     swipe_policy: LimitPolicy,
     native_ads: Option<(Arc<BillingService>, NativeFeedAdsConfig)>,
+    metrics: Option<Arc<OperationalMetrics>>,
 }
 
 impl DiscoveryHttpState {
@@ -41,7 +43,13 @@ impl DiscoveryHttpState {
             feed_policy,
             swipe_policy,
             native_ads: None,
+            metrics: None,
         }
+    }
+
+    pub fn with_metrics(mut self, metrics: Arc<OperationalMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     pub fn with_native_ads(
@@ -236,6 +244,12 @@ async fn feed(
         }
         _ => None,
     };
+    if let Some(metrics) = state.metrics {
+        metrics.record_discovery_page(
+            page.profiles.len(),
+            query.cursor.as_deref().is_none_or(str::is_empty),
+        );
+    }
     Ok(Json(FeedResponse { page, native_ad }))
 }
 

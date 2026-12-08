@@ -104,6 +104,30 @@ pub fn render_snapshot(
             "",
         );
     }
+    for (name, help, value) in [
+        (
+            "histae_discovery_pages_total",
+            "Successful feed pages.",
+            snapshot.discovery.pages,
+        ),
+        (
+            "histae_discovery_profiles_total",
+            "Profiles returned in successful feed pages.",
+            snapshot.discovery.profiles,
+        ),
+        (
+            "histae_discovery_initial_pages_total",
+            "Successful first feed pages.",
+            snapshot.discovery.initial_pages,
+        ),
+        (
+            "histae_discovery_empty_initial_pages_total",
+            "Successful first feed pages without profiles.",
+            snapshot.discovery.empty_initial_pages,
+        ),
+    ] {
+        counter(&mut output, name, help, value, "");
+    }
     for route in &snapshot.http {
         let labels = format!(
             "method=\"{}\",route=\"{}\"",

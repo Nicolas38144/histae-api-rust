@@ -17,6 +17,10 @@ const INDEXES: &[(&str, &str)] = &[
         "user_presence USING gist ((public.st_setsrid(public.st_makepoint(longitude::double precision, latitude::double precision), 4326)::public.geography)) WHERE is_location_fresh AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180",
     ),
     (
+        "idx_user_presence_discovery_geography",
+        "user_presence USING gist ((public.st_setsrid(public.st_makepoint(longitude::double precision, latitude::double precision), 4326)::public.geography)) WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180",
+    ),
+    (
         "idx_outbox_event_claim",
         "outbox_event (available_at, created_at, id) WHERE status IN ('pending', 'processing')",
     ),

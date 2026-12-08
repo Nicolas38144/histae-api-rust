@@ -11,12 +11,13 @@ La précision de représentation numérique ne correspond pas à une précision 
 à l’intérieur d’une zone ne modifie son centre. Un bruit aléatoire différent à chaque réponse permettrait
 au contraire de moyenner les observations ; ce mécanisme n’en ajoute pas.
 
-Le feed, ses exclusions spatiales, ses préférences réciproques et son classement utilisent ces centres.
-Même en changeant sa position et en comparant distance, visibilité et ordre, un lecteur ne peut pas
-retrouver une coordonnée GPS qui n’a jamais été stockée. Cela réduit la précision accessible sans
-garantir l’anonymat d’une personne ni empêcher les déductions à partir de son profil ou de ses déplacements.
-Les seuils de distance sont approximatifs aux frontières ; le contrat numérique `distance_km` est conservé
-avec des paliers de 5 km, minimum 5. Les consentements, blocages, pause et exigences de fraîcheur restent actifs.
+Le feed utilise ces centres pour le classement et applique le plus petit rayon des deux comptes à
+la distance entre leurs centres de zone. Près d’une frontière, ce filtre peut inclure ou exclure
+des personnes qu’un calcul GPS traiterait différemment. `distance_km` est arrondi par paliers de
+5 km, avec un minimum de 5 km. Des observations répétées de la distance, de la visibilité ou de
+l’ordre des profils peuvent renseigner sur une zone approximative. Des informations externes peuvent
+affiner cette déduction. Une zone reste une donnée personnelle. L’API expose seulement le palier
+de distance, sans centre, coordonnées GPS ni heure du dernier envoi du candidat.
 
 Une nouvelle zone peut être enregistrée toutes les cinq minutes. La décision est atomique, partagée entre
 instances par PostgreSQL ; les actualisations dans la même zone ne repoussent pas le prochain changement.
@@ -25,6 +26,75 @@ Ce contrôle limite les changements rapides, sans constituer une preuve de local
 Le retrait du consentement supprime la présence et son compteur de changements. Le délai de cinq minutes
 est un frein par présence, pas une protection anti-fraude persistante après retrait/réactivation ; la
 minimisation des coordonnées protège aussi ce cas.
+
+### Fraîcheur, découverte et purge
+
+| Depuis le dernier envoi accepté | État du compte | Découverte |
+| --- | --- | --- |
+| Moins de 1 h | `recent` | Zone utilisable |
+| De 1 h incluse à moins de 24 h | `valid_zone` | Zone utilisable |
+| Dès 24 h | `expired` tant que la ligne existe | Nouvelle actualisation requise |
+
+Ces seuils sont les valeurs par défaut. La fraîcheur décrit l’âge du dernier envoi. Le demandeur
+et le candidat utilisent leur dernière zone tant qu’elle est valide. Une nouvelle actualisation
+volontaire recalcule les échéances depuis l’heure du serveur. L’API conserve les contrôles de
+consentement, pause, compte actif, photo, compatibilité, blocage et choix précédents.
+Les positions d’origine sont réduites immédiatement aux centres de zone. Seule la dernière zone
+est conservée par compte.
+
+Les requêtes SQL excluent les zones dont l’échéance est passée, même si une tâche a échoué.
+La maintenance supprime les lignes par lots au seuil de conservation. Avec une tâche toutes les
+cinq minutes et une file vide, la suppression intervient normalement au passage suivant l’échéance.
+Les lignes verrouillées sont reprises lors d’un passage ultérieur. Une panne de maintenance ou une
+file en retard peut prolonger la présence physique en base tandis que la zone reste inutilisable.
+Après purge, l’état devient `missing`. Le retrait du consentement supprime la zone dans sa
+transaction et le compte supprimé est exclu dès sa désactivation, puis anonymisé par le worker.
+
+### Contrat Flutter
+
+La version actuelle de Flutter lit `presence_expires_at` pour armer son minuteur, vider les cartes
+au seuil et réévaluer les prérequis. Cette clé porte désormais l’échéance de découverte, ce qui
+permet de déployer l’API avant une mise à jour mobile. Le client accepte les champs JSON additionnels
+et le code d’action `fresh_presence` reste compris. Une ancienne échéance déjà chargée peut conduire
+à une relecture anticipée du statut.
+
+Pour afficher le nouvel état, lire le champ facultatif `location` du
+`GET /api/users/me/discovery-status`, puis conserver `presence_expires_at` comme repli lorsque
+`location.discovery_until` est absent. À `location.fresh_until`, garder le feed disponible et
+éventuellement afficher un libellé de zone récente ou dernière zone connue. À
+`location.discovery_until`, invalider le feed et relire le statut. Pour `expired` ou `missing`,
+proposer une actualisation volontaire avec `PATCH /api/users/me/presence`. Pour
+`consent_required`, ouvrir le parcours de consentement avant l’actualisation.
+`ready` et les autres actions continuent de piloter les étapes du profil. En cas de
+`discovery_not_ready` ou de `discovery_candidate_not_found` sur une carte déjà livrée, rafraîchir le
+statut ou le feed selon la réponse. Afficher `distance_km` comme une distance approximative entre
+zones, sans heure ni position du candidat.
+
+### Déploiement et exploitation
+
+1. Appliquer le migrateur sur la base existante. Il ajoute un index GiST de découverte par construction
+   concurrente et installe la fonction de rétention paramétrable. Les lignes et leur date d’origine
+   sont reprises telles quelles.
+2. Déployer l’API et la maintenance avec les mêmes durées. Vérifier `/health/ready`, le statut de
+   découverte et le succès de la tâche de rétention. Les durées par défaut s’appliquent en l’absence
+   des variables décrites dans la [configuration](../development/configuration.md).
+3. En cas de rollback, redéployer l’API précédente. Son index et le marqueur de fraîcheur sont
+   conservés. L’ancienne signature de rétention fonctionne avec les durées par défaut. Si la
+   conservation est configurée à moins de 24 heures, garder la nouvelle maintenance avec ce réglage
+   pendant le rollback. Un seuil de fraîcheur configuré à moins d’une heure peut avoir marqué des
+   zones comme obsolètes plus tôt. Une actualisation les rend à nouveau utilisables. Réutiliser la
+   base courante pour éviter de réintroduire des lignes périmées depuis une sauvegarde.
+
+Suivre le taux de premiers feeds vides avec
+`histae_discovery_empty_initial_pages_total / histae_discovery_initial_pages_total` sur une période,
+et les profils par page avec `histae_discovery_profiles_total / histae_discovery_pages_total`.
+Comparer la latence p95 de `GET /api/feed` et surveiller les échecs ou retards de rétention via
+les métriques de maintenance. Ces compteurs ne contiennent ni données de compte, ni coordonnées.
+
+Faire valider la description d’une zone utilisable jusqu’au seuil de découverte et le délai
+opérationnel de purge. Les sauvegardes peuvent conserver des copies historiques selon leur politique
+propre. Lors d’une restauration, exécuter la maintenance avant la réouverture et vérifier que
+l’application de suppression des comptes reste cohérente avec les procédures de restauration.
 
 ## Conversion des photos
 

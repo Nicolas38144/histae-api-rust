@@ -317,6 +317,7 @@ pub struct AppConfig {
     pub object_storage: ObjectStorageConfig,
     pub admin_auth: AdminAuthConfig,
     pub legal: LegalConfig,
+    pub location: super::LocationPolicy,
     pub legal_translations: crate::localization::legal::LegalTranslations,
     pub trust_proxy: TrustProxy,
     pub cors_origins: Vec<String>,

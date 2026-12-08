@@ -190,7 +190,7 @@ impl Database {
                JOIN pg_class relation ON relation.oid = index.indexrelid
                JOIN pg_namespace namespace ON namespace.oid = relation.relnamespace
                WHERE namespace.nspname = current_schema()
-                 AND relation.relname = 'idx_user_presence_geography' AND index.indisvalid)",
+                 AND relation.relname = 'idx_user_presence_discovery_geography' AND index.indisvalid)",
         )
         .fetch_one(&mut *connection)
         .await
@@ -493,9 +493,7 @@ pub async fn verify_schema_compatibility_on(
     Ok(())
 }
 
-async fn swipe_retention_ready_on(
-    connection: &mut PgConnection,
-) -> Result<bool, DatabaseError> {
+async fn swipe_retention_ready_on(connection: &mut PgConnection) -> Result<bool, DatabaseError> {
     sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_constraint
          WHERE conrelid = to_regclass(current_schema() || '.swipe_decision')

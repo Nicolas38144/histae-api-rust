@@ -21,11 +21,20 @@ use super::store::{AdministrationStore, AdministrationStoreFuture};
 #[derive(Clone)]
 pub struct PgAdministrationStore {
     database: Database,
+    location: crate::config::LocationPolicy,
 }
 
 impl PgAdministrationStore {
     pub fn new(database: Database) -> Self {
-        Self { database }
+        Self {
+            database,
+            location: crate::config::LocationPolicy::default(),
+        }
+    }
+
+    pub fn with_location_policy(mut self, location: crate::config::LocationPolicy) -> Self {
+        self.location = location;
+        self
     }
 }
 
@@ -165,6 +174,8 @@ impl AdministrationStore for PgAdministrationStore {
         privacy_version: String,
     ) -> AdministrationStoreFuture<'_, Option<AdminUserDetailRow>> {
         Box::pin(async move {
+            let freshness = self.location.freshness.as_secs() as i64;
+            let retention = self.location.retention.as_secs() as i64;
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
@@ -172,6 +183,8 @@ impl AdministrationStore for PgAdministrationStore {
                             .bind(target_id)
                             .bind(terms_version)
                             .bind(privacy_version)
+                            .bind(freshness)
+                            .bind(retention)
                             .fetch_optional(&mut *connection)
                             .await
                             .map_err(map_sqlx_error)?;
@@ -565,7 +578,12 @@ SELECT account.user_id AS id, account.role, account.is_banned, account.banned_at
   profile.sex, photo.object_key AS photo, COALESCE(subscription.plan, 'free') AS plan,
   preferences.user_id AS preferences_user_id, preferences.min_age, preferences.max_age,
   preferences.max_distance_km, preferences.looking_for,
-  presence.is_location_fresh, presence.updated_at AS presence_updated_at,
+  COALESCE(
+    presence.updated_at > statement_timestamp() - $4::bigint * INTERVAL '1 second'
+    AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180,
+    false
+  ) AS is_location_fresh,
+  presence.updated_at AS presence_updated_at,
   COALESCE((SELECT jsonb_agg(jsonb_build_array(trait.id, trait.name) ORDER BY trait.name, trait.id)
     FROM user_trait JOIN trait ON trait.id = user_trait.trait_id
     WHERE user_trait.user_id = account.user_id), '[]'::jsonb) AS traits,
@@ -589,6 +607,8 @@ FROM user_account AS account
 LEFT JOIN user_profile AS profile ON profile.user_id = account.user_id
 LEFT JOIN user_preferences AS preferences ON preferences.user_id = account.user_id
 LEFT JOIN user_presence AS presence ON presence.user_id = account.user_id
+  AND presence.updated_at <= statement_timestamp()
+  AND presence.updated_at > statement_timestamp() - $5::bigint * INTERVAL '1 second'
 LEFT JOIN user_photo AS photo ON photo.user_id = profile.user_id AND photo.status = 'ready'
 LEFT JOIN effective_user_subscription AS subscription ON subscription.user_id = account.user_id AND (subscription.plan='free' OR subscription.access_granted)
 WHERE account.user_id = $1 AND account.deleted_at IS NULL

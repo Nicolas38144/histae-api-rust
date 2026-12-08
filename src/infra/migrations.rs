@@ -2,7 +2,9 @@ use sqlx::{Acquire, Executor};
 
 use crate::config::PostgresConfig;
 
-use super::postgres::{DatabaseError, connect_pool, map_sqlx_error, verify_schema_compatibility_on};
+use super::postgres::{
+    DatabaseError, connect_pool, map_sqlx_error, verify_schema_compatibility_on,
+};
 
 const MIGRATION_LOCK: i64 = 86_302_003;
 const SCHEMA: &str = include_str!("../../db/001_schema_postgres.sql");
@@ -45,6 +47,27 @@ async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, Databa
 
     if populated {
         verify_schema_compatibility_on(connection).await?;
+        let retention_installed: bool = sqlx::query_scalar(
+            "SELECT to_regprocedure(current_schema() ||
+              '.fct_run_privacy_retention(timestamptz,bigint,integer,integer)') IS NOT NULL",
+        )
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(map_sqlx_error)?;
+        if !retention_installed {
+            let (_, section) = SCHEMA
+                .split_once("-- BEGIN discovery location retention")
+                .ok_or(DatabaseError::SchemaObjectsMissing)?;
+            let (section, _) = section
+                .split_once("-- END discovery location retention")
+                .ok_or(DatabaseError::SchemaObjectsMissing)?;
+            let mut transaction = connection.begin().await.map_err(map_sqlx_error)?;
+            transaction
+                .execute(sqlx::raw_sql(section))
+                .await
+                .map_err(map_sqlx_error)?;
+            transaction.commit().await.map_err(map_sqlx_error)?;
+        }
         // Concurrent index builds must run outside the schema transaction.
         super::query_indexes::apply(connection).await?;
         return Ok(0);

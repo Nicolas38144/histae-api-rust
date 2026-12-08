@@ -2,6 +2,35 @@ use super::validation::trust_proxy;
 use super::*;
 
 #[test]
+fn location_policy_uses_separate_bounded_durations() {
+    let standard = AppConfig::from_source(&base(&[])).unwrap().location;
+    assert_eq!(standard.freshness.as_secs(), 3600);
+    assert_eq!(standard.discovery.as_secs(), 86400);
+    assert_eq!(standard.retention.as_secs(), 86400);
+    let custom = AppConfig::from_source(&base(&[
+        ("LOCATION_FRESHNESS_TTL", "30m"),
+        ("DISCOVERY_LOCATION_TTL", "12h"),
+        ("DISCOVERY_LOCATION_RETENTION_TTL", "18h"),
+    ]))
+    .unwrap()
+    .location;
+    assert_eq!(custom.freshness.as_secs(), 1800);
+    assert_eq!(custom.discovery.as_secs(), 43200);
+    assert_eq!(custom.retention.as_secs(), 64800);
+    for (name, value) in [
+        ("LOCATION_FRESHNESS_TTL", "1ms"),
+        ("LOCATION_FRESHNESS_TTL", "15h"),
+        ("DISCOVERY_LOCATION_TTL", "30m"),
+        ("DISCOVERY_LOCATION_RETENTION_TTL", "25h"),
+        ("DISCOVERY_LOCATION_RETENTION_TTL", "12h"),
+    ] {
+        let result =
+            AppConfig::from_source(&base(&[("DISCOVERY_LOCATION_TTL", "14h"), (name, value)]));
+        assert!(result.is_err(), "{name}={value}");
+    }
+}
+
+#[test]
 fn environment_debug_never_exposes_keys_or_values() {
     let secret = uuid::Uuid::new_v4().to_string();
     let source = EnvironmentSource::from_pairs([("PRIVATE_TEST_KEY", secret.as_str())]);

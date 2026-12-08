@@ -37,7 +37,8 @@ pub async fn run(config: MaintenanceConfig) -> Result<(), &'static str> {
             config.workloads.clone(),
         );
         let privacy = PrivacyMaintenanceService::new(
-            PrivacyMaintenanceRepository::new(database.clone()),
+            PrivacyMaintenanceRepository::new(database.clone())
+                .with_location_policy(config.location),
             tracker.clone(),
         );
         let photos =

@@ -51,11 +51,21 @@ pub struct MetricsSnapshot {
     pub uptime: Duration,
     pub http: Vec<HttpCounters>,
     pub dependencies: Vec<(&'static str, Counters)>,
+    pub discovery: DiscoveryCounters,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DiscoveryCounters {
+    pub pages: u64,
+    pub profiles: u64,
+    pub initial_pages: u64,
+    pub empty_initial_pages: u64,
 }
 
 struct State {
     routes: BTreeMap<(String, String), HttpCounters>,
     dependencies: BTreeMap<&'static str, Counters>,
+    discovery: DiscoveryCounters,
 }
 
 pub struct OperationalMetrics {
@@ -81,7 +91,23 @@ impl OperationalMetrics {
                     .into_iter()
                     .map(|name| (name, Counters::default()))
                     .collect(),
+                discovery: DiscoveryCounters::default(),
             }),
+        }
+    }
+
+    pub fn record_discovery_page(&self, profiles: usize, first_page: bool) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let counts = &mut state.discovery;
+        counts.pages = counts.pages.saturating_add(1);
+        counts.profiles = counts.profiles.saturating_add(profiles as u64);
+        if first_page {
+            counts.initial_pages = counts.initial_pages.saturating_add(1);
+            counts.empty_initial_pages = counts
+                .empty_initial_pages
+                .saturating_add(u64::from(profiles == 0));
         }
     }
 
@@ -153,6 +179,7 @@ impl OperationalMetrics {
                 uptime: self.started.elapsed(),
                 http: Vec::new(),
                 dependencies: Vec::new(),
+                discovery: DiscoveryCounters::default(),
             };
         };
         MetricsSnapshot {
@@ -169,6 +196,7 @@ impl OperationalMetrics {
                         .map(|value| (name, value))
                 })
                 .collect(),
+            discovery: state.discovery,
         }
     }
 }

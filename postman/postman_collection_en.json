@@ -1152,7 +1152,7 @@
                     }
                   ]
                 },
-                "description": "200 { ready, required_actions, presence_expires_at }."
+                "description": "Discoverability and the signed-in account’s location state. presence_expires_at is the discovery deadline. location exposes status, fresh_until and discovery_until."
               },
               "response": []
             },

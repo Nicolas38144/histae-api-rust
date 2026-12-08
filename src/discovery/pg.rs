@@ -6,9 +6,10 @@ use sqlx::Row;
 use uuid::Uuid;
 
 use super::domain::{
-    DiscoveryBatch, DiscoveryCandidateRow, DiscoveryCursor, DiscoveryStatusRow, FeedProfileAnswer,
-    RecordedSwipe, SWIPE_RETENTION_DAYS, SwipeDecision, SwipeRecord,
+    DiscoveryBatch, DiscoveryCandidateRow, DiscoveryCursor, DiscoveryLocation, DiscoveryStatusRow,
+    FeedProfileAnswer, RecordedSwipe, SWIPE_RETENTION_DAYS, SwipeDecision, SwipeRecord,
 };
+use crate::config::{LegalConfig, LocationPolicy};
 use crate::infra::postgres::{Database, map_sqlx_error};
 use crate::infra::postgres_locks::{AccountActivityPool, ActivityLease};
 use crate::profiles::domain::Sex;
@@ -18,11 +19,20 @@ use super::store::{DiscoveryRepository, DiscoveryStoreError, DiscoveryStoreFutur
 #[derive(Clone)]
 pub struct PgDiscoveryRepository {
     database: Database,
+    location: LocationPolicy,
 }
 
 impl PgDiscoveryRepository {
     pub fn new(database: Database) -> Self {
-        Self { database }
+        Self {
+            database,
+            location: LocationPolicy::default(),
+        }
+    }
+
+    pub fn with_location_policy(mut self, location: LocationPolicy) -> Self {
+        self.location = location;
+        self
     }
 
     async fn feed_batch_inner(
@@ -47,6 +57,7 @@ impl PgDiscoveryRepository {
                 .bind(cursor.map(|position| position.id))
                 .bind(i64::from(limit))
                 .bind(Option::<Uuid>::None)
+                .bind(self.location.discovery.as_secs() as i64)
                 .bind(radius_km)
                 .fetch_all(&mut *connection)
                 .await
@@ -144,6 +155,9 @@ impl DiscoveryRepository for PgDiscoveryRepository {
                 .fetch_one(&mut *connection)
                 .await
                 .map_err(map_sqlx_error)?;
+            let has_location_consent = row
+                .try_get("has_location_consent")
+                .map_err(map_sqlx_error)?;
             Ok(DiscoveryStatusRow {
                 paused: row.try_get("paused").map_err(map_sqlx_error)?,
                 has_profile: row.try_get("has_profile").map_err(map_sqlx_error)?,
@@ -153,11 +167,13 @@ impl DiscoveryRepository for PgDiscoveryRepository {
                 has_sensitive_consent: row
                     .try_get("has_sensitive_consent")
                     .map_err(map_sqlx_error)?,
-                has_location_consent: row
-                    .try_get("has_location_consent")
-                    .map_err(map_sqlx_error)?,
-                has_fresh_presence: row.try_get("has_fresh_presence").map_err(map_sqlx_error)?,
-                presence_expires_at: row.try_get("presence_expires_at").map_err(map_sqlx_error)?,
+                has_location_consent,
+                location: DiscoveryLocation::from_observation(
+                    row.try_get("location_updated_at").map_err(map_sqlx_error)?,
+                    row.try_get("checked_at").map_err(map_sqlx_error)?,
+                    has_location_consent,
+                    self.location,
+                ),
             })
         })
     }
@@ -176,6 +192,7 @@ impl DiscoveryRepository for PgDiscoveryRepository {
                 .bind(user_id)
                 .bind(sensitive_version)
                 .bind(location_version)
+                .bind(self.location.discovery.as_secs() as i64)
                 .fetch_one(&mut *connection)
                 .await
                 .map_err(map_sqlx_error)
@@ -223,6 +240,7 @@ impl DiscoveryRepository for PgDiscoveryRepository {
                 .bind(cursor.map(|value| value.id))
                 .bind(i64::from(limit))
                 .bind(target_id)
+                .bind(self.location.discovery.as_secs() as i64)
                 .fetch_all(&mut *connection)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -235,11 +253,21 @@ impl DiscoveryRepository for PgDiscoveryRepository {
 pub struct PgSwipeStore {
     database: Database,
     activity: AccountActivityPool,
+    location: LocationPolicy,
 }
 
 impl PgSwipeStore {
     pub fn new(database: Database, activity: AccountActivityPool) -> Self {
-        Self { database, activity }
+        Self {
+            database,
+            activity,
+            location: LocationPolicy::default(),
+        }
+    }
+
+    pub fn with_location_policy(mut self, location: LocationPolicy) -> Self {
+        self.location = location;
+        self
     }
 
     async fn record_while_active(
@@ -248,10 +276,12 @@ impl PgSwipeStore {
         target_id: Uuid,
         decision: SwipeDecision,
         lease: &ActivityLease,
+        legal: LegalConfig,
     ) -> Result<RecordedSwipe, DiscoveryStoreError> {
         lease.assert_held()?;
         let now = Utc::now();
         let expires_at = now + TimeDelta::days(SWIPE_RETENTION_DAYS);
+        let ttl = self.location.discovery.as_secs() as i64;
         let result = self
             .database
             .transaction(|connection| {
@@ -293,6 +323,34 @@ impl PgSwipeStore {
                                 DiscoveryStoreError::CandidateNotFound
                             });
                         }
+                    }
+                    // Re-read consent and zone after acquiring both account locks.
+                    // Consent changes and presence submissions take the same locks.
+                    let eligible: Vec<Uuid> = sqlx::query_scalar(
+                        "SELECT presence.user_id FROM user_presence presence
+                         WHERE presence.user_id = ANY($1)
+                           AND presence.updated_at <= statement_timestamp()
+                           AND presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
+                           AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
+                           AND EXISTS (SELECT 1 FROM user_consent
+                             WHERE user_id=presence.user_id AND consent_type='location_consent'
+                               AND granted AND withdrawn_at IS NULL AND document_version=$3)
+                           AND EXISTS (SELECT 1 FROM user_consent
+                             WHERE user_id=presence.user_id AND consent_type='sensitive_data_consent'
+                               AND granted AND withdrawn_at IS NULL AND document_version=$4)",
+                    )
+                    .bind(&[actor_id, target_id][..])
+                    .bind(ttl)
+                    .bind(legal.location_consent_version)
+                    .bind(legal.sensitive_data_consent_version)
+                    .fetch_all(&mut *connection)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    if !eligible.contains(&actor_id) {
+                        return Err(DiscoveryStoreError::NotReady);
+                    }
+                    if !eligible.contains(&target_id) {
+                        return Err(DiscoveryStoreError::CandidateNotFound);
                     }
                     if let Some(stored) = sqlx::query_scalar::<_, String>(
                         "INSERT INTO swipe_decision
@@ -365,15 +423,17 @@ impl SwipeStore for PgSwipeStore {
         actor_id: Uuid,
         target_id: Uuid,
         decision: SwipeDecision,
+        legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
         let activity = self.activity.clone();
         let store = self.clone();
+        let legal = legal.clone();
         Box::pin(async move {
             activity
                 .run(&[actor_id, target_id], move |lease| {
                     Box::pin(async move {
                         store
-                            .record_while_active(actor_id, target_id, decision, lease)
+                            .record_while_active(actor_id, target_id, decision, lease, legal)
                             .await
                     })
                 })
@@ -478,9 +538,9 @@ SELECT
   EXISTS (SELECT 1 FROM user_consent WHERE user_id = $1
     AND consent_type = 'location_consent' AND granted = true
     AND withdrawn_at IS NULL AND document_version = $3) AS has_location_consent,
-  EXISTS (SELECT 1 FROM user_presence WHERE user_id = $1 AND is_location_fresh = true
-    AND updated_at > clock_timestamp() - INTERVAL '1 hour') AS has_fresh_presence,
-  (SELECT updated_at + INTERVAL '1 hour' FROM user_presence WHERE user_id = $1) AS presence_expires_at
+  (SELECT updated_at FROM user_presence WHERE user_id = $1
+    AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180) AS location_updated_at,
+  statement_timestamp() AS checked_at
 "#;
 
 const READY_SQL: &str = r#"
@@ -489,8 +549,9 @@ SELECT EXISTS (
   JOIN user_profile AS profile ON profile.user_id = account.user_id AND profile.sex IS NOT NULL
   JOIN user_preferences AS preferences ON preferences.user_id = account.user_id
   JOIN user_presence AS presence ON presence.user_id = account.user_id
-    AND presence.is_location_fresh = true
-    AND presence.updated_at > clock_timestamp() - INTERVAL '1 hour'
+    AND presence.updated_at <= statement_timestamp()
+    AND presence.updated_at > statement_timestamp() - $4::bigint * INTERVAL '1 second'
+    AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
   WHERE account.user_id = $1 AND account.deleted_at IS NULL AND account.is_banned = false AND NOT account.discovery_paused
     AND EXISTS (SELECT 1 FROM user_photo AS photo
       JOIN content_moderation_case AS moderation ON moderation.photo_id = photo.id AND moderation.status = 'approved'
@@ -523,8 +584,9 @@ WITH viewer AS MATERIALIZED (
   JOIN user_preferences AS preferences ON preferences.user_id = account.user_id
   JOIN user_presence AS presence ON presence.user_id = account.user_id
   WHERE account.user_id = $1 AND account.deleted_at IS NULL AND account.is_banned = false AND NOT account.discovery_paused
-    AND presence.is_location_fresh = true
-    AND presence.updated_at > statement_timestamp() - INTERVAL '1 hour'
+    AND presence.updated_at <= statement_timestamp()
+    AND presence.updated_at > statement_timestamp() - $8::bigint * INTERVAL '1 second'
+    AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
     AND EXISTS (SELECT 1 FROM user_photo AS photo
       JOIN content_moderation_case AS moderation ON moderation.photo_id = photo.id AND moderation.status = 'approved'
       WHERE photo.user_id = account.user_id AND photo.status = 'ready')
@@ -562,7 +624,7 @@ const SPATIAL_FILTER_SQL: &str = r#"
   AND public.st_dwithin(
     public.st_setsrid(public.st_makepoint(target_presence.longitude::double precision, target_presence.latitude::double precision), 4326)::public.geography,
     viewer.location,
-    least($8::double precision, viewer.max_distance_km) * 1000.0 * 1.000001 + 1.0,
+    least($9::double precision, viewer.max_distance_km) * 1000.0 * 1.000001 + 1.0,
     false
   )
 "#;
@@ -571,7 +633,7 @@ const FEED_RESULT_SQL_PREFIX: &str = r#"
 SELECT candidate.*, metadata.viewer_ready, metadata.radius_exhausted
 FROM (
   SELECT EXISTS (SELECT 1 FROM viewer) AS viewer_ready,
-    COALESCE((SELECT location IS NULL OR $8::double precision >= max_distance_km FROM viewer), true) AS radius_exhausted
+    COALESCE((SELECT location IS NULL OR $9::double precision >= max_distance_km FROM viewer), true) AS radius_exhausted
 ) AS metadata
 LEFT JOIN LATERAL (
 "#;
@@ -584,7 +646,7 @@ ORDER BY candidate.distance_km, candidate.user_id
 const FEED_PAGE_SQL: &str = r#"
 ), nearby AS MATERIALIZED (
   SELECT user_id, distance_km FROM located
-  WHERE distance_km <= least(viewer_max_distance_km, $8::double precision)
+  WHERE distance_km <= least(viewer_max_distance_km, $9::double precision)
     AND ($4::double precision IS NULL OR (distance_km, user_id) > ($4::double precision, $5::uuid))
   ORDER BY distance_km, user_id
 ), excluded AS MATERIALIZED (
@@ -678,8 +740,8 @@ const CANDIDATE_COLUMNS_SQL: &str = r#"
 const GEO_JOIN_SQL: &str = r#"
 JOIN user_presence AS target_presence
     ON target_presence.user_id <> $1
-    AND target_presence.is_location_fresh = true
-    AND target_presence.updated_at > statement_timestamp() - INTERVAL '1 hour'
+    AND target_presence.updated_at <= statement_timestamp()
+    AND target_presence.updated_at > statement_timestamp() - $8::bigint * INTERVAL '1 second'
     AND target_presence.latitude BETWEEN -90 AND 90
     AND target_presence.longitude BETWEEN -180 AND 180
 "#;

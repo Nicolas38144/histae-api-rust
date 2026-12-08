@@ -29,6 +29,7 @@ BEGIN
       forbidden := forbidden || ARRAY[
         'SET ROLE histae_maintenance',
         'SELECT fct_run_privacy_retention(clock_timestamp(), 1)',
+        'SELECT fct_run_privacy_retention(clock_timestamp(), 1, 3600, 86400)',
         'SELECT fct_schedule_store_reconciliation()',
         'UPDATE data_subject_request SET status = ''completed'' WHERE false',
         'UPDATE match_init SET status = ''confirmed'' WHERE false'

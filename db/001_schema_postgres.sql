@@ -276,6 +276,10 @@ CREATE INDEX idx_user_presence_geography ON user_presence USING gist
   ((public.st_setsrid(public.st_makepoint(longitude::double precision, latitude::double precision), 4326)::public.geography))
   WHERE is_location_fresh AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180;
 
+CREATE INDEX idx_user_presence_discovery_geography ON user_presence USING gist
+  ((public.st_setsrid(public.st_makepoint(longitude::double precision, latitude::double precision), 4326)::public.geography))
+  WHERE latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180;
+
 CREATE TABLE user_consent (
     id uuid DEFAULT uuid_generate_v4() NOT NULL,
     event_sequence bigserial NOT NULL,
@@ -1655,7 +1659,10 @@ FOR EACH ROW EXECUTE FUNCTION fct_save_data_request_reply();
 
 -- The maintenance role runs bounded retention without direct access to secrets
 -- or permission to delete active authentication, billing or privacy records.
-CREATE FUNCTION fct_run_privacy_retention(p_now timestamptz, p_limit bigint)
+-- BEGIN discovery location retention
+CREATE OR REPLACE FUNCTION fct_run_privacy_retention(
+  p_now timestamptz, p_limit bigint, p_fresh_seconds integer, p_retention_seconds integer
+)
 RETURNS bigint[] LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp
 AS $$
@@ -1664,8 +1671,11 @@ DECLARE
   affected bigint;
   counts bigint[] := ARRAY[]::bigint[];
 BEGIN
-  IF p_now IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000 THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid retention batch';
+  IF p_now IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
+    OR p_fresh_seconds IS NULL OR p_retention_seconds IS NULL
+    OR p_retention_seconds NOT BETWEEN 1 AND 86400
+    OR p_fresh_seconds NOT BETWEEN 1 AND p_retention_seconds THEN
+    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid retention policy';
   END IF;
   -- Shared with the privacy maintenance leader and phone blocklist policy, respectively.
   IF NOT pg_try_advisory_xact_lock(61202608) THEN
@@ -1673,11 +1683,11 @@ BEGIN
   END IF;
   PERFORM pg_advisory_xact_lock_shared(86302016);
 
-  -- Stale presences.
+  -- Maintain the legacy freshness flag for a rollback. Discovery uses timestamps.
   WITH stale AS (
     SELECT user_id FROM user_presence
-    WHERE is_location_fresh = true AND updated_at <= cutoff - INTERVAL '1 hour'
-    ORDER BY updated_at LIMIT p_limit
+    WHERE is_location_fresh AND updated_at <= cutoff - make_interval(secs => p_fresh_seconds)
+    ORDER BY updated_at,user_id LIMIT p_limit FOR UPDATE SKIP LOCKED
   ) UPDATE user_presence SET is_location_fresh = false
     WHERE user_id IN (SELECT user_id FROM stale);
   GET DIAGNOSTICS affected = ROW_COUNT;
@@ -1685,8 +1695,9 @@ BEGIN
 
   -- Expired presences.
   DELETE FROM user_presence WHERE user_id IN (
-    SELECT user_id FROM user_presence WHERE updated_at <= cutoff - INTERVAL '24 hours'
-    ORDER BY updated_at LIMIT p_limit);
+    SELECT user_id FROM user_presence
+    WHERE updated_at <= cutoff - make_interval(secs => p_retention_seconds)
+    ORDER BY updated_at,user_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
   GET DIAGNOSTICS affected = ROW_COUNT;
   counts := array_append(counts, affected);
 
@@ -1925,8 +1936,20 @@ BEGIN
   RETURN counts;
 END;
 $$;
+REVOKE EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint, integer, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint, integer, integer)
+  TO histae_app, histae_maintenance;
+
+-- Retain the previous worker entry point and policy for a binary rollback.
+CREATE OR REPLACE FUNCTION fct_run_privacy_retention(p_now timestamptz, p_limit bigint)
+RETURNS bigint[] LANGUAGE sql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+  SELECT public.fct_run_privacy_retention(p_now, p_limit, 3600, 86400)
+$$;
 REVOKE EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint) TO histae_maintenance;
+-- END discovery location retention
 
 -- Narrow row locks preserve synchronization without granting UPDATE on accounts.
 CREATE FUNCTION fct_lock_live_account(p_user_id uuid, p_allow_banned boolean)

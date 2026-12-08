@@ -191,11 +191,20 @@ impl PrivacyMaintenanceResult {
 #[derive(Clone)]
 pub struct PrivacyMaintenanceRepository {
     database: Database,
+    location: crate::config::LocationPolicy,
 }
 
 impl PrivacyMaintenanceRepository {
     pub fn new(database: Database) -> Self {
-        Self { database }
+        Self {
+            database,
+            location: crate::config::LocationPolicy::default(),
+        }
+    }
+
+    pub fn with_location_policy(mut self, location: crate::config::LocationPolicy) -> Self {
+        self.location = location;
+        self
     }
 
     pub async fn run_as_leader(
@@ -204,9 +213,11 @@ impl PrivacyMaintenanceRepository {
         batch_size: u32,
     ) -> Result<Option<PrivacyMaintenanceResult>, DatabaseError> {
         let counts: Option<Vec<i64>> =
-            sqlx::query_scalar("SELECT fct_run_privacy_retention($1, $2)")
+            sqlx::query_scalar("SELECT fct_run_privacy_retention($1, $2, $3, $4)")
                 .bind(now)
                 .bind(i64::from(batch_size))
+                .bind(self.location.freshness.as_secs() as i32)
+                .bind(self.location.retention.as_secs() as i32)
                 .fetch_one(self.database.pool())
                 .await
                 .map_err(map_sqlx_error)?;

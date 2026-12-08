@@ -312,6 +312,7 @@ impl AppConfig {
             object_storage,
             admin_auth,
             legal,
+            location: super::location::load(source)?,
             legal_translations,
             trust_proxy,
             cors_origins,

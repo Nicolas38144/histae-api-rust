@@ -10,12 +10,13 @@ use histae_api_rust::billing::domain::{BillingError, SubscriptionView};
 use histae_api_rust::billing::service::BillingService;
 use histae_api_rust::billing::store::{BillingStore, BillingStoreFuture};
 use histae_api_rust::config::{
-    Environment, JwtConfig, LegalConfig, LimitPolicy, NativeFeedAdsConfig, SecretString, TrustProxy,
+    Environment, JwtConfig, LegalConfig, LimitPolicy, LocationPolicy, NativeFeedAdsConfig,
+    SecretString, TrustProxy,
 };
 use histae_api_rust::discovery::cursor::FeedCursorCodec;
 use histae_api_rust::discovery::domain::{
-    DiscoveryCandidateRow, DiscoveryCursor, DiscoveryStatusRow, RecordedSwipe, SwipeDecision,
-    SwipeRecord,
+    DiscoveryCandidateRow, DiscoveryCursor, DiscoveryLocation, DiscoveryStatusRow, RecordedSwipe,
+    SwipeDecision, SwipeRecord,
 };
 use histae_api_rust::discovery::http::{DiscoveryHttpState, routes};
 use histae_api_rust::discovery::service::{
@@ -165,6 +166,7 @@ impl DiscoveryRepository for FakeRepository {
     ) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
         let ready = self.ready;
         Box::pin(async move {
+            let now = Utc::now();
             Ok(DiscoveryStatusRow {
                 paused: self.paused.load(Ordering::SeqCst),
                 has_profile: ready,
@@ -173,8 +175,12 @@ impl DiscoveryRepository for FakeRepository {
                 has_preferences: ready,
                 has_sensitive_consent: ready,
                 has_location_consent: ready,
-                has_fresh_presence: ready,
-                presence_expires_at: None,
+                location: DiscoveryLocation::from_observation(
+                    ready.then_some(now),
+                    now,
+                    ready,
+                    LocationPolicy::default(),
+                ),
             })
         })
     }
@@ -226,6 +232,7 @@ impl SwipeStore for FakeSwipes {
         actor_id: Uuid,
         target_id: Uuid,
         decision: SwipeDecision,
+        _legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
         Box::pin(async move {
             let mut rows = self

@@ -346,7 +346,7 @@ L’attribution d’un trait existant est idempotente. Une question expose `id, 
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
-| GET | `/api/users/me/discovery-status` | `200 { ready, required_actions, presence_expires_at }`. |
+| GET | `/api/users/me/discovery-status` | `200 { ready, required_actions, presence_expires_at, location }`. |
 | GET | `/api/users/me/discovery-settings` | `200 { paused: boolean }`, visibilité persistée du compte. |
 | PATCH | `/api/users/me/discovery-settings` | `{ paused: boolean }` strict → même état confirmé ; `false` reprend la découverte. |
 | GET | `/api/feed` | `limit, cursor` → `200 { profiles, next_cursor, native_ad? }`. |
@@ -362,7 +362,21 @@ L’attribution d’un trait existant est idempotente. Une question expose `id, 
 | PATCH | `/api/matches/:id/messages/read` | `{ read_through_message_id }` → `200 { updated_count, read_through_message_id }`. |
 | PATCH | `/api/matches/:id/messages/:msgId/read` | Aucun corps → `200 { message: "message marked as read" }`. |
 
-**Découverte.** Demandeur et candidats doivent être actifs, avec sexe, préférences, consentements sensible/localisation courants et position de moins d’une heure. Les actions de préparation possibles sont `profile, sex, preferences, sensitive_data_consent, location_consent, fresh_presence, resume_discovery, photo`. Le demandeur et les candidats doivent également disposer d’une photo actuelle prête et approuvée. Le feed ne renvoie ni photo ni URL. Les critères âge/sexe/distance s’appliquent dans les deux sens. Blocages, matchs existants et profils déjà swipés sont exclus. Le feed expose `user_id`, prénom, âge, sexe, distance approximative par paliers de 5 km (minimum 5), traits, bio et réponses approuvées. Limites : feed 60/min/utilisateur ; swipe 120/min/utilisateur.
+**Découverte.** Demandeur et candidats doivent être actifs, avec sexe, préférences, consentements sensible/localisation courants et zone de découverte encore valide. Les actions de préparation possibles sont `profile, sex, preferences, sensitive_data_consent, location_consent, fresh_presence, resume_discovery, photo`. Le demandeur et les candidats doivent également disposer d’une photo actuelle prête et approuvée. Le feed ne renvoie ni photo ni URL. Les critères âge/sexe/distance s’appliquent dans les deux sens. Blocages, matchs existants et profils déjà swipés sont exclus. Le feed expose `user_id`, prénom, âge, sexe, distance approximative par paliers de 5 km (minimum 5), traits, bio et réponses approuvées. Limites : feed 60/min/utilisateur ; swipe 120/min/utilisateur.
+
+**Échéances de localisation.** Le demandeur et le candidat peuvent utiliser leur dernière zone
+jusqu’à son échéance de découverte, 24 heures après le dernier envoi accepté par défaut. La fraîcheur
+prend fin après une heure par défaut. À la limite exacte, l’état suivant s’applique. Le résultat
+n’indique aucune présence en ligne.
+
+Le statut du compte authentifié ajoute `location: { status, fresh_until, discovery_until }`. Les
+états sont `recent`, `valid_zone`, `expired`, `missing` et `consent_required`. Les deux dates
+sont des dates UTC ou `null`. Les dates d’une ancienne ligne ne sont plus renvoyées après sa purge
+ou en l’absence de consentement courant. `presence_expires_at` reste l’échéance à laquelle le
+client doit demander une actualisation pour la découverte et vaut désormais `location.discovery_until`.
+`fresh_presence` reste le code d’action de compatibilité pour une zone absente ou inutilisable.
+Les deux nouveaux champs temporels ne concernent que le compte qui appelle la route de statut.
+Les candidats ne renvoient ni échéances, ni coordonnées, ni identifiants de zones.
 
 **Publicités natives.** Avec `ADVERTISING_PROVIDER=admob` et au moins une unité native configurée,
 le feed d’un compte Free contient `native_ad` avec `every_profiles: 15` et les identifiants
@@ -375,7 +389,7 @@ ou sans annonce disponible, le client poursuit le feed.
 
 Les coordonnées reçues sont réduites à un centre de zone d’environ 5 km avant stockage. Filtres et tri utilisent ces centres ; `max_distance_km` est donc approximatif aux frontières des zones. Les coordonnées exactes de l’appareil ne sont pas conservées. Le curseur reste chiffré, lié au lecteur, et utilise la distance interne entre centres : deux profils dans le même palier public restent paginés correctement. Le changement de zone est limité à un toutes les cinq minutes, sous verrou transactionnel ; une actualisation dans la même zone reste possible et ne repousse pas cette échéance. Un changement trop rapide renvoie `429 presence_update_limited`, `Retry-After: 300`, sans modifier la présence. Le serveur ne peut pas attester qu’une position déclarée correspond au GPS réel. Voir [Confidentialité et capacité photo](../features/privacy-and-photo-security.md).
 
-**Mode pause.** `paused` vaut `false` à la création du compte et persiste entre sessions/appareils. Avec `true`, le profil est exclu des nouvelles lectures du feed et ne peut plus envoyer ni recevoir de nouveaux swipes ou créer de nouveaux matchs. Les écritures de swipe et de création du match recontrôlent la pause sous verrou de ligne ; une carte chargée avant la pause ne suffit pas à autoriser un nouveau like. Une lecture déjà reçue ne peut pas être effacée à distance. Le diagnostic ajoute `resume_discovery` aux actions requises ; `ready` devient faux. La reprise réévalue les autres prérequis, notamment la fraîcheur de la position. Matchs, conversations, consentements, photo et abonnement existants sont conservés. Le réglage apparaît dans l’export propriétaire sous `account.discovery_paused`.
+**Mode pause.** `paused` vaut `false` à la création du compte et persiste entre sessions/appareils. Avec `true`, le profil est exclu des nouvelles lectures du feed et ne peut plus envoyer ni recevoir de nouveaux swipes ou créer de nouveaux matchs. Les écritures de swipe et de création du match recontrôlent la pause sous verrou de ligne ; une carte chargée avant la pause ne suffit pas à autoriser un nouveau like. Une lecture déjà reçue ne peut pas être effacée à distance. Le diagnostic ajoute `resume_discovery` aux actions requises ; `ready` devient faux. La reprise réévalue les autres prérequis, notamment la validité de la zone de découverte. Matchs, conversations, consentements, photo et abonnement existants sont conservés. Le réglage apparaît dans l’export propriétaire sous `account.discovery_paused`.
 
 Les deux routes de réglage exigent le compte mobile avec onboarding terminé, utilisent le même budget dédié de 60 requêtes/min/utilisateur et n’acceptent aucun identifiant de compte en entrée. Le PATCH est une affectation idempotente, sans rejeu réseau automatique. Erreurs : `400 invalid_discovery_settings`, `429 discovery_settings_rate_limit_exceeded`, erreurs communes de session/base.
 

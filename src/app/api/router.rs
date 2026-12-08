@@ -201,11 +201,14 @@ impl ApiResources {
             Arc::clone(&clock),
         );
         let discovery = DiscoveryService::new(
-            Arc::new(PgDiscoveryRepository::new(self.database.clone())),
-            Arc::new(PgSwipeStore::new(
-                self.database.clone(),
-                self.activity.clone(),
-            )),
+            Arc::new(
+                PgDiscoveryRepository::new(self.database.clone())
+                    .with_location_policy(config.location),
+            ),
+            Arc::new(
+                PgSwipeStore::new(self.database.clone(), self.activity.clone())
+                    .with_location_policy(config.location),
+            ),
             Arc::new(matches.clone()),
             config.legal.clone(),
             FeedCursorCodec::new(&config.jwt.secret, Arc::clone(&clock))
@@ -314,7 +317,10 @@ impl ApiResources {
             operations,
         );
         let administration = AdministrationService::new(
-            Arc::new(PgAdministrationStore::new(self.database.clone())),
+            Arc::new(
+                PgAdministrationStore::new(self.database.clone())
+                    .with_location_policy(config.location),
+            ),
             Arc::clone(&photo_urls),
             config.legal.terms_version.clone(),
             config.legal.privacy_version.clone(),
@@ -420,7 +426,8 @@ impl ApiResources {
                     config.rate_limit.feed.clone(),
                     config.rate_limit.swipe.clone(),
                 )
-                .with_native_ads(Arc::clone(&billing), config.advertising.native_feed.clone()),
+                .with_native_ads(Arc::clone(&billing), config.advertising.native_feed.clone())
+                .with_metrics(Arc::clone(&self.metrics)),
                 mobile_auth.clone(),
             ))
             .merge(notification_routes(

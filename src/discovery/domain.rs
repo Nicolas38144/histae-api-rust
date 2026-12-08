@@ -1,8 +1,8 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::profiles::domain::Sex;
+use crate::{config::LocationPolicy, profiles::domain::Sex};
 
 pub const SWIPE_RETENTION_DAYS: i64 = 30;
 
@@ -115,8 +115,64 @@ pub struct DiscoveryStatusRow {
     pub has_preferences: bool,
     pub has_sensitive_consent: bool,
     pub has_location_consent: bool,
-    pub has_fresh_presence: bool,
-    pub presence_expires_at: Option<DateTime<Utc>>,
+    pub location: DiscoveryLocation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DiscoveryLocationStatus {
+    Recent,
+    ValidZone,
+    Expired,
+    Missing,
+    ConsentRequired,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct DiscoveryLocation {
+    pub status: DiscoveryLocationStatus,
+    pub fresh_until: Option<DateTime<Utc>>,
+    pub discovery_until: Option<DateTime<Utc>>,
+}
+
+impl DiscoveryLocation {
+    pub fn from_observation(
+        updated_at: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+        consent: bool,
+        policy: LocationPolicy,
+    ) -> Self {
+        use DiscoveryLocationStatus::*;
+        if consent && let Some(updated_at) = updated_at.filter(|at| *at <= now) {
+            let fresh_until = updated_at + TimeDelta::seconds(policy.freshness.as_secs() as i64);
+            let discovery_until =
+                updated_at + TimeDelta::seconds(policy.discovery.as_secs() as i64);
+            let status = if now >= discovery_until {
+                Expired
+            } else if now >= fresh_until {
+                ValidZone
+            } else {
+                Recent
+            };
+            return Self {
+                status,
+                fresh_until: Some(fresh_until),
+                discovery_until: Some(discovery_until),
+            };
+        }
+        Self {
+            status: if consent { Missing } else { ConsentRequired },
+            fresh_until: None,
+            discovery_until: None,
+        }
+    }
+
+    fn usable(self) -> bool {
+        matches!(
+            self.status,
+            DiscoveryLocationStatus::Recent | DiscoveryLocationStatus::ValidZone
+        )
+    }
 }
 
 impl DiscoveryStatusRow {
@@ -142,7 +198,7 @@ impl DiscoveryStatusRow {
         if !self.has_location_consent {
             actions.push(DiscoveryRequiredAction::LocationConsent);
         }
-        if !self.has_fresh_presence {
+        if !self.location.usable() {
             actions.push(DiscoveryRequiredAction::FreshPresence);
         }
         actions
@@ -159,6 +215,7 @@ pub struct DiscoveryStatus {
     pub ready: bool,
     pub required_actions: Vec<DiscoveryRequiredAction>,
     pub presence_expires_at: Option<String>,
+    pub location: DiscoveryLocation,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -179,7 +236,47 @@ pub struct RecordedSwipe {
 mod tests {
     use super::*;
 
+    #[test]
+    fn location_boundaries_and_consent_are_checked_independently() {
+        use DiscoveryLocationStatus::*;
+        let updated_at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let policy = LocationPolicy::default();
+        let hour = TimeDelta::hours(1);
+        let day = TimeDelta::hours(24);
+        let tick = TimeDelta::microseconds(1);
+        for (age, expected, usable) in [
+            (TimeDelta::minutes(30), Recent, true),
+            (hour - tick, Recent, true),
+            (hour, ValidZone, true),
+            (hour + tick, ValidZone, true),
+            (TimeDelta::hours(2), ValidZone, true),
+            (day - tick, ValidZone, true),
+            (day, Expired, false),
+            (day + tick, Expired, false),
+        ] {
+            let location = DiscoveryLocation::from_observation(
+                Some(updated_at),
+                updated_at + age,
+                true,
+                policy,
+            );
+            assert_eq!(location.status, expected);
+            assert_eq!(location.usable(), usable);
+            assert_eq!(location.fresh_until, Some(updated_at + hour));
+            assert_eq!(location.discovery_until, Some(updated_at + day));
+        }
+        let revoked =
+            DiscoveryLocation::from_observation(Some(updated_at), updated_at, false, policy);
+        assert_eq!(revoked.status, ConsentRequired);
+        assert_eq!(revoked.discovery_until, None);
+        assert_eq!(
+            DiscoveryLocation::from_observation(None, updated_at, true, policy).status,
+            Missing
+        );
+    }
+
     fn ready_row() -> DiscoveryStatusRow {
+        let now = Utc::now();
         DiscoveryStatusRow {
             paused: false,
             has_profile: true,
@@ -188,8 +285,12 @@ mod tests {
             has_preferences: true,
             has_sensitive_consent: true,
             has_location_consent: true,
-            has_fresh_presence: true,
-            presence_expires_at: None,
+            location: DiscoveryLocation::from_observation(
+                Some(now),
+                now,
+                true,
+                LocationPolicy::default(),
+            ),
         }
     }
 
@@ -203,8 +304,12 @@ mod tests {
             has_preferences: false,
             has_sensitive_consent: false,
             has_location_consent: false,
-            has_fresh_presence: false,
-            presence_expires_at: None,
+            location: DiscoveryLocation::from_observation(
+                None,
+                Utc::now(),
+                false,
+                LocationPolicy::default(),
+            ),
         };
         assert_eq!(
             row.required_actions(),
