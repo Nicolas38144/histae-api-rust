@@ -190,7 +190,7 @@ limites, vérifier le proxy de confiance et bloquer en amont sans journaliser le
 
 ## Limitation de débit
 
-Identifier les routes normalisées concernées et contrôler Redis si le mode distribué est actif. Un `429` attendu
+Identifier les routes normalisées concernées et contrôler Valkey si le mode distribué est actif. Un `429` attendu
 sous attaque prouve que la protection agit ; une hausse sur trafic légitime demande de corriger le client ou de
 mesurer le budget, pas de supprimer immédiatement la limite.
 
@@ -201,10 +201,10 @@ mesurer le budget, pas de supprimer immédiatement la limite.
 
 Le label `dependency` appartient à la liste fermée `postgres`, `redis`, `object_storage`, `sweego`. Vérifier son healthcheck, réseau, TLS, credentials et quotas sans imprimer de secret. Pour S3 et les achats natifs,
 préserver les traces PostgreSQL et laisser l’outbox/réconciliation reprendre ; ne pas relancer un POST dont l’issue
-est incertaine. Pour Redis, contrôler son état et la mémoire du conteneur avant un redémarrage.
-Les commandes de l’application suivent la liste autorisée dans `docker/redis/users.acl`. Une erreur
-d’autorisation peut aussi indiquer que le client et le manifeste Redis proviennent de versions différentes.
-Une panne Redis entraîne un `503` sur les routes qui appliquent un quota.
+est incertaine. Vérifier l’état et la mémoire du conteneur Valkey avant un redémarrage.
+Les commandes de l’application suivent la liste autorisée dans `docker/valkey/users.acl`. Une erreur
+d’autorisation peut aussi indiquer que le client et le manifeste Valkey proviennent de versions différentes.
+Une panne Valkey entraîne un `503` sur les routes qui appliquent un quota.
 
 <a id="postgres-pool"></a>
 
@@ -256,13 +256,13 @@ indisponible, collecte persistante impossible et dead letter. Exécuter `promtoo
 
 Pour vérifier toute la chaîne locale, arrêter volontairement **l’API seulement** pendant plus de deux minutes,
 observer `HistaeMetricsUnavailable` dans Prometheus puis Alertmanager, suivre le runbook ci-dessus, redémarrer l’API
-et vérifier la résolution. Ne jamais arrêter PostgreSQL, Redis ou S3 partagés pour ce test. Archiver seulement
+et vérifier la résolution. Ne jamais arrêter PostgreSQL, Valkey ou S3 partagés pour ce test. Archiver seulement
 le nom de l’alerte et les horodatages, sans capture contenant une configuration ou un secret.
 
 ## Instrumentation des adaptateurs Rust
 
 Les compteurs sont branchés sur les clients utilisés par l’API : envois Sweego,
-opérations S3, commandes Redis, acquisition des connexions PostgreSQL, sondes SQL et commandes de transaction (BEGIN/COMMIT/ROLLBACK).
+opérations S3, commandes Valkey, acquisition des connexions PostgreSQL, sondes SQL et commandes de transaction (BEGIN/COMMIT/ROLLBACK).
 Les durées incluent les reprises internes du client. PostgreSQL compte des opérations d’accès et
 commandes de transaction, pas chaque instruction SQL individuelle. Les refus métier ne sont pas comptés comme des pannes de stockage.
 Le runtime expose son identité Rust, sa durée de fonctionnement et sa mémoire RSS.

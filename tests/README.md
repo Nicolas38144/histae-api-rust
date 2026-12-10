@@ -13,7 +13,7 @@ développement isolée. Les suites d’intégration modifient des données ; ne 
 | Contrat HTTP | `*_contract.rs`, `http_contract.rs` | Statuts, JSON, validation, authentification et permissions |
 | Inventaire | `route_inventory.rs` | Correspondance des routes Axum, du contrat et des collections Postman FR/EN |
 | PostgreSQL | Suites activées par `postgres-integration` | Requêtes, contraintes, migrations, verrous et concurrence |
-| Redis / S3 | `redis_integration`, `media_integration` | Adaptateurs sur services locaux |
+| Valkey / S3 | `redis_integration`, `media_integration` | Adaptateurs sur services locaux |
 | Codec | `photo_codec.rs`, `fixtures/photos/` | Conversion, formats, taille, métadonnées et gestion du processus Node |
 | Comparaison | `contract_harness.rs`, `contract/corpus/` | Corpus explicite contre deux API isolées |
 | Smoke | `scripts/smoke-api.sh` | Santé, authentification, validation et route inexistante sur l’API assemblée |
@@ -82,7 +82,7 @@ et la réparation d’un index invalide.
 
 Pour les privilèges des rôles, suivre [Rôles PostgreSQL](../docs/database/postgres-roles.md#verifier-la-separation).
 
-## Redis, S3 et codec
+## Valkey, S3 et codec
 
 Préparer la [pile dev](../docs/deployment/container-deployment.md#developpement-local), son bucket privé et
 les adresses accessibles depuis l’hôte dans `.env`. Installer les dépendances du codec :
@@ -148,7 +148,7 @@ Les refus d’autorisation sous charge et variantes du feed sont décrits dans
 
 ## Comparaison de deux API
 
-Préparer deux déploiements et namespaces d’état distincts, avec bases, clés Redis et préfixes S3 isolés :
+Préparer deux déploiements et namespaces d’état distincts, avec bases, clés Valkey et préfixes S3 isolés :
 
 ```bash
 cargo run --locked --bin contract-compare -- \

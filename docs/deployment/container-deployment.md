@@ -6,7 +6,7 @@
 | Dev + `compose.proxy.yaml` | Développement avec proxy déjà raccordé aux réseaux externes edge et monitoring. |
 | `compose.yaml` + `compose.production.yaml` | Production. Réseaux externes backend et edge, stockage et dépendances TLS, aucun port hôte publié. |
 | Production + `compose.production-observability.yaml` | Production avec listener métriques privé et outils intégrés. |
-| Dev + `compose.load-test.yaml` | Instance temporaire et Redis séparé pour [la charge de test](../testing/load-testing.md). |
+| Dev + `compose.load-test.yaml` | Instance temporaire et Valkey séparé pour [la charge de test](../testing/load-testing.md). |
 
 Compose utilise `.env` pour l’interpolation. Les valeurs réellement injectées par service sont
 décrites dans [Configuration](../development/configuration.md#chargement-et-priorité).
@@ -18,7 +18,7 @@ Valider avec `config --quiet` pour éviter d’afficher les secrets.
 
 Suivre le [démarrage local](../development/development.md). Dans cette topologie, l’API écoute
 par défaut sur `127.0.0.1:8080`. L’hôte accède à PostgreSQL sur `127.0.0.1:${POSTGRES_PORT:-5433}`,
-à Redis sur `127.0.0.1:6379` et à SeaweedFS sur `127.0.0.1:8333`. Les conteneurs
+à Valkey sur `127.0.0.1:6379` et à SeaweedFS sur `127.0.0.1:8333`. Les conteneurs
 utilisent `postgres:5432`, `redis:6379` et l’alias S3 `storage.histae.localhost`.
 Le mode natif requiert que ce dernier nom résolve vers loopback sur l’hôte.
 
@@ -52,7 +52,7 @@ Routage attendu à la frontière HTTP
   `CORS_ORIGINS`. L’[API documente l’authentification](../api/http-contract.md#conventions-communes).
 - Pour `GET /api/users/me/events`, laisser circuler le flux SSE et vérifier sa réception à travers le proxy.
 - Conserver les protections et l’absence de cache des réponses authentifiées et des photos signées.
-  Garder les ports PostgreSQL, Redis et métriques privés.
+  Garder les ports PostgreSQL, Valkey et métriques privés.
 
 <a id="verifier-caddy-et-le-tunnel"></a>
 
@@ -64,7 +64,7 @@ d’accès et les parcours WebAuthn ou web depuis les origines effectivement ser
 
 Choisir un nom de base et une étiquette d’image API propres au déploiement. Préparer `.env`
 avec les [variables requises](../development/configuration.md) et les [secrets](production-secrets.md).
-Le runtime de production exige notamment Redis TLS avec mot de passe, PostgreSQL TLS, Sweego,
+Le runtime de production exige notamment Valkey TLS avec mot de passe, PostgreSQL TLS, Sweego,
 les clés JWT/téléphone, les documents juridiques HTTPS, l’origine WebAuthn et le socket du codec.
 Le [manifest](../../compose.production.yaml) fixe les paramètres par service.
 
@@ -125,6 +125,39 @@ avant d’ouvrir les envois OTP, puis configurer [les jobs périodiques](../oper
 Conserver les volumes pour une mise à jour normale. Les déploiements livrés ici sont mono-hôte.
 Tester la [restauration](../database/database.md#sauvegarde-et-restauration) et le comportement de la
 livraison réelle avant de s’appuyer sur les données ou fournisseurs de production.
+
+## Basculer de Redis à Valkey
+
+Depuis la racine du dépôt à jour sur l’hôte de production, utiliser les mêmes fichiers Compose et
+le même nom de projet que la pile existante. L’exemple inclut la supervision. Le service Compose
+`redis`, les variables `REDIS_*`, le nom TLS `redis` et le dossier `.secrets/redis/` sont conservés.
+
+Télécharger l’image et vérifier l’accès du compte `valkey` aux fichiers TLS avant le créneau de bascule.
+
+```bash
+PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml -f compose.production-observability.yaml)
+"${PROD[@]}" config --quiet &&
+"${PROD[@]}" pull redis &&
+"${PROD[@]}" run --rm --no-deps -T --user valkey:valkey --entrypoint /bin/sh redis -ec \
+  'test -r /etc/valkey/tls/server.crt && test -r /etc/valkey/tls/server.key && test -r /run/secrets/postgres_ca'
+```
+
+Valkey démarre avec un dossier `/data` en mémoire. Les fenêtres de limitation en cours repartent
+à zéro et les événements SSE pendant la coupure peuvent être manqués. Les budgets SMS
+et les tâches outbox restent en PostgreSQL. Prévoir un créneau court et arrêter les consommateurs
+avant de remplacer le serveur.
+
+```bash
+"${PROD[@]}" stop api outbox-worker &&
+"${PROD[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 120 redis &&
+"${PROD[@]}" up -d --no-deps --wait --wait-timeout 120 api outbox-worker &&
+"${PROD[@]}" ps redis api outbox-worker &&
+"${PROD[@]}" exec -T api node -e 'fetch("http://127.0.0.1:8080/health/ready", { signal: AbortSignal.timeout(10000) }).then(async r => { console.log(await r.text()); if (!r.ok) process.exitCode = 1; }).catch(() => { process.exitCode = 1; })'
+```
+
+Vérifier ensuite `/health/ready` via le proxy, puis la réception d’un événement mobile SSE.
+Pour revenir à Redis, reprendre le précédent manifeste de production et ses fichiers `docker/redis/`,
+précharger son image et rejouer la séquence de bascule sur `redis`, `api` et `outbox-worker`.
 
 ## Validation de la livraison
 

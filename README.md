@@ -1,7 +1,7 @@
 # Histae API Rust
 
 L’API Histae gère l’identité, la découverte, les conversations, les droits Premium et l’administration.
-Elle utilise Axum, Tokio et SQLx. PostgreSQL conserve l’état métier et l’outbox. Redis assure les quotas
+Elle utilise Axum, Tokio et SQLx. PostgreSQL conserve l’état métier et l’outbox. Valkey assure les quotas
 distribués et le relais SSE. Les photos sont stockées dans un bucket S3 privé.
 
 ## Démarrer

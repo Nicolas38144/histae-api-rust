@@ -134,10 +134,11 @@ services:
 
   # Compteurs de rate limiting et relais Pub/Sub SSE ; aucune donnée métier durable.
   redis:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     logging: *infrastructure-logging
+    tmpfs: ["/data:size=1m,mode=0700,noexec,nosuid,nodev"]
     command:
-      - redis-server
+      - valkey-server
       - --save
       - ""
       - --appendonly
@@ -149,7 +150,7 @@ services:
     ports:
       - 127.0.0.1:6379:6379
     healthcheck:
-      test: [CMD, redis-cli, ping]
+      test: [CMD, valkey-cli, ping]
       interval: 5s
       timeout: 3s
       retries: 20

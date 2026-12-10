@@ -1,5 +1,5 @@
 # À combiner uniquement avec compose.yaml. Image compilée, sans montage des sources.
-# Pile initiale sur un serveur de 16 Gio : PostgreSQL à 7 Gio, Redis et S3.
+# Pile initiale sur un serveur de 16 Gio : PostgreSQL à 7 Gio, Valkey et S3.
 # Certificat serveur et CA à préparer selon docs/deployment/container-deployment.md.
 name: histae-api-production
 
@@ -188,32 +188,35 @@ services:
     networks:
       - backend
 
-  # Redis éphémère, TLS et authentification obligatoires, aucune écoute TCP en clair.
+  # Valkey éphémère, TLS et authentification obligatoires. L’alias redis porte le certificat existant.
   redis:
-    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-    entrypoint: [/bin/sh, /etc/redis/histae-entrypoint.sh]
+    image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    entrypoint: [/bin/sh, /etc/valkey/histae-entrypoint.sh]
     command: []
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Define REDIS_PASSWORD in .env}
     volumes:
-      - ./docker/redis/redis.conf:/etc/redis/histae.conf:ro
-      - ./docker/redis/users.acl:/etc/redis/histae-users.acl:ro
+      - ./docker/valkey/valkey.conf:/etc/valkey/histae.conf:ro
+      - ./docker/valkey/users.acl:/etc/valkey/histae-users.acl:ro
       - type: bind
-        source: ./docker/redis/entrypoint.sh
-        target: /etc/redis/histae-entrypoint.sh
+        source: ./docker/valkey/entrypoint.sh
+        target: /etc/valkey/histae-entrypoint.sh
         read_only: true
         bind:
           create_host_path: false
       - type: bind
         source: ./.secrets/redis
-        target: /etc/redis/tls
+        target: /etc/valkey/tls
         read_only: true
         bind:
           create_host_path: false
     secrets: [postgres_ca]
-    tmpfs: ["/run/redis:size=1m,mode=0755,noexec,nosuid,nodev"]
+    tmpfs:
+      # Use an empty in-memory directory even when replacing an older Redis container.
+      - /data:size=1m,mode=0700,noexec,nosuid,nodev
+      - /run/valkey:size=1m,mode=0755,noexec,nosuid,nodev
     healthcheck:
-      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli --tls --cacert /run/secrets/postgres_ca -h redis ping | grep -qx PONG']
+      test: [CMD-SHELL, 'VALKEYCLI_AUTH="$$REDIS_PASSWORD" valkey-cli --tls --cacert /run/secrets/postgres_ca -h redis ping | grep -qx PONG']
       interval: 5s
       timeout: 3s
       retries: 20

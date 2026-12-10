@@ -93,7 +93,7 @@ Le client doit interpréter `error.code`, pas le texte de `message`. Aucune stac
 | 429 | Limite de débit dépassée ; respecter `Retry-After` lorsqu’il est fourni. |
 | 503 | Dépendance ou protection temporairement indisponible. |
 
-Une limite globale par IP s’ajoute aux limites dédiées indiquées ci-dessous ; leurs valeurs sont les valeurs par défaut configurables. Dépassement global : `rate_limit_exceeded` ; protection Redis indisponible : `rate_limit_unavailable`, sans laisser passer la requête. Les webhooks Apple, Google Play, Sweego et AdMob ont chacun leur propre limite à la place de la limite globale.
+Une limite globale par IP s’ajoute aux limites dédiées. Les seuils par défaut indiqués ci-dessous sont configurables. Le dépassement renvoie `rate_limit_exceeded`. Si Valkey est indisponible, la protection bloque les requêtes avec `rate_limit_unavailable`. Les webhooks Apple, Google Play, Sweego et AdMob ont chacun leur propre limite à la place de la limite globale.
 
 ### Pagination
 
@@ -227,7 +227,7 @@ Configuration : [variables OTP](../development/configuration.md#groupes-de-varia
 | GET | `/health/live` | `200 { status: "ok" }` si le processus répond. |
 | GET | `/health/ready` | `200 { status: "ready" }` si les dépendances requises répondent ; sinon `503`. |
 
-La readiness vérifie PostgreSQL, le bucket objet et Redis lorsqu’il est requis. Ces routes n’exigent pas d’authentification.
+La readiness vérifie PostgreSQL, le bucket objet et Valkey lorsqu’il est requis. Ces routes n’exigent pas d’authentification.
 
 <a id="client-mobile"></a>
 

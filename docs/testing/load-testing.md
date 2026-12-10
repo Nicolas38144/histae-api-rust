@@ -18,7 +18,7 @@ install -d -m 700 .load-test
 [compose.load-test.yaml](../../compose.load-test.yaml) ajoute `load-api` et `load-redis` au projet dev.
 L’API est publiée uniquement sur `127.0.0.1:18081`, ses métriques authentifiées sur
 `127.0.0.1:19091`. Elle hérite du durcissement, des limites CPU/RAM et de `nofile` de l’API principale,
-avec un pool de 30. Le Redis, la clé JWT et le jeton de métriques sont distincts.
+avec un pool de 30. L’instance Valkey, la clé JWT et le jeton de métriques sont distincts.
 La base et le stockage dev sont partagés : les outils limitent leurs modifications aux UUID fictifs.
 
 Préparer le fichier privé depuis l’environnement du conteneur dev existant. Ce code refuse une

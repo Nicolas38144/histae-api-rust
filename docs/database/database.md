@@ -150,7 +150,7 @@ La restauration s’arrête au premier échec et conserve les propriétaires dé
 ```
 
 Comparer les tables, les contraintes et les données attendues. Pour tester l’API,
-la raccorder à cette base, à un Redis isolé et à une copie privée du bucket.
+la raccorder à cette base, à un Valkey isolé et à une copie privée du bucket.
 Restaurer les clés correspondant aux données, garder les fournisseurs externes hors du
 parcours et vérifier le migrateur, readiness et une lecture photo autorisée. Les tâches
 outbox du dump restent en attente jusqu’au démarrage d’un worker.

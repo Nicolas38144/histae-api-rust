@@ -84,7 +84,7 @@ notifications ou ressources autorisées selon son parcours.
 "${PROD[@]}" logs --since=10m --tail=100 migrate storage-init api outbox-worker
 ```
 
-`/health/live` teste le serveur HTTP. `/health/ready` interroge PostgreSQL, Redis et le
+`/health/live` teste le serveur HTTP. `/health/ready` interroge PostgreSQL, Valkey et le
 stockage requis par l’instance, avec un cache de trois secondes et un budget de quatre secondes.
 Les échecs renvoient `503 dependency_unavailable`. En développement natif, les dépendances
 facultatives suivent la configuration de l’API.
@@ -92,7 +92,7 @@ facultatives suivent la configuration de l’API.
 | Symptôme | Vérification |
 | --- | --- |
 | `migrate` échoue | Rôle, accès TCP, certificat, schéma compatible et index. Voir [PostgreSQL](../database/database.md). |
-| `redis_connection_failed` ou quotas indisponibles | DNS privé, TLS, authentification, mémoire et délais. Redis sert aux quotas et au relais SSE. |
+| `redis_connection_failed` ou quotas indisponibles | DNS privé, TLS, authentification, mémoire et délais. Valkey sert aux quotas et au relais SSE. |
 | `storage-init` échoue | Nom TLS, identité, bucket existant et accès par `storage-internal`. |
 | API saine côté conteneur, requête proxy en échec | Alias edge, routage, origine et proxy approuvé. Vérifier readiness depuis les deux chemins. |
 | Changement de `.env` sans effet | Fichier réellement interpolé, overrides et recréation du service. |

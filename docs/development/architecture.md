@@ -32,7 +32,7 @@ transactions qu’ils exécutent.
 
 PostgreSQL fait autorité pour l’état des comptes et des transactions métier.
 [Les tables](../database/database-usage.md) et [les rôles](../database/postgres-roles.md) décrivent
-le stockage. Redis porte les quotas de requêtes et le relais des événements SSE entre processus.
+le stockage. Valkey porte les quotas de requêtes et le relais des événements SSE entre processus.
 Les notifications persistantes sont en base. Un client reconnecté relit les ressources concernées.
 
 Les effets différés sont inscrits dans l’outbox dans la transaction qui les déclenche. Le worker
@@ -54,4 +54,4 @@ puis force la terminaison à l’échéance. L’API termine les flux SSE avant 
 sortie inattendue du worker remonte au processus qui le supervise.
 
 Les tests unitaires restent proches des invariants. Les [tests du dépôt](../../tests/README.md)
-exercent séparément les contrats HTTP et les scénarios avec PostgreSQL, Redis ou S3.
+exercent séparément les contrats HTTP et les scénarios avec PostgreSQL, Valkey ou S3.
