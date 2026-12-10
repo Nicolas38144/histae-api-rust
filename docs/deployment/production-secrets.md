@@ -28,6 +28,7 @@ Faire émettre deux certificats serveur par une CA privée, avec les SAN DNS `po
 `redis`. Installer `server.crt` et `server.key` dans `.secrets/postgres/` et
 `.secrets/redis/` respectivement. Placer la CA publique dans `.secrets/postgres/ca.crt`.
 Les clients PostgreSQL et Valkey de production utilisent cette CA et valident le nom du serveur.
+Le service `valkey` utilise l’alias DNS privé `redis` pour cette validation.
 Garder la clé privée de la CA hors de l’hôte de service.
 
 Les dossiers bind-mountés doivent être traversables par l’utilisateur du conteneur. Utiliser

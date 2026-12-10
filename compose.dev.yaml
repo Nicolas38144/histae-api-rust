@@ -21,8 +21,8 @@ x-development-environment: &development-environment
   POSTGRES_PHONE_SYNC_PASSWORD: ""
   HISTAE_BOOTSTRAP_MIGRATE_PASSWORD: ""
   HISTAE_BOOTSTRAP_APP_PASSWORD: ""
-  VALKEY_ADDR: redis:6379
-  # Le Redis de cette pile démarre sans authentification.
+  VALKEY_ADDR: valkey:6379
+  # Le Valkey de cette pile démarre sans authentification.
   VALKEY_PASSWORD: ""
   VALKEY_TLS: "false"
   OBJECT_STORAGE_ENDPOINT: http://storage.histae.localhost:8333
@@ -57,7 +57,7 @@ services:
       - ${HISTAE_API_BIND_IP:-127.0.0.1}:${HISTAE_API_HOST_PORT:-8080}:8080
     depends_on:
       postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
+      valkey: { condition: service_healthy }
       object-storage: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
 
@@ -67,7 +67,7 @@ services:
       MAINTENANCE_MODE: worker
       METRICS_ENABLED: "false"
     depends_on:
-      redis: { condition: service_healthy }
+      valkey: { condition: service_healthy }
       object-storage: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
 
@@ -82,7 +82,7 @@ services:
       MAINTENANCE_MODE: worker
       METRICS_ENABLED: "false"
     depends_on:
-      redis: { condition: service_healthy }
+      valkey: { condition: service_healthy }
       object-storage: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }
 
@@ -133,7 +133,7 @@ services:
       - backend
 
   # Compteurs de rate limiting et relais Pub/Sub SSE ; aucune donnée métier durable.
-  redis:
+  valkey:
     image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     logging: *infrastructure-logging
     tmpfs: ["/data:size=1m,mode=0700,noexec,nosuid,nodev"]

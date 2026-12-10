@@ -188,8 +188,8 @@ services:
     networks:
       - backend
 
-  # Valkey éphémère, TLS et authentification obligatoires. L’alias redis porte le certificat existant.
-  redis:
+  # Valkey éphémère avec TLS et authentification obligatoires.
+  valkey:
     image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     entrypoint: [/bin/sh, /etc/valkey/histae-entrypoint.sh]
     command: []
@@ -225,7 +225,10 @@ services:
     cpus: 0.5
     pids_limit: 128
     logging: *production-logging
-    networks: [redis-private]
+    networks:
+      redis-private:
+        # Match the DNS name in the existing TLS certificate and the client address.
+        aliases: [redis]
 
   # SeaweedFS server (master, volume, filer et S3). Only the S3 HTTP socket is shared.
   object-storage:
@@ -395,7 +398,7 @@ services:
     depends_on:
       <<: *production-dependencies
       photo-codec: { condition: service_healthy }
-      redis: { condition: service_healthy }
+      valkey: { condition: service_healthy }
     environment: !override
       <<: [*production-database-environment, *production-storage-environment, *production-valkey-environment, *production-phone-environment, *production-stores-environment, *production-legal-environment]
       POSTGRES_USER: histae_app
@@ -502,7 +505,7 @@ services:
     entrypoint: [/app/bin/outbox]
     depends_on:
       <<: *production-dependencies
-      redis: { condition: service_healthy }
+      valkey: { condition: service_healthy }
     environment: !override
       <<: [*production-database-environment, *production-storage-environment, *production-valkey-environment, *production-phone-environment, *production-stores-environment, *production-legal-environment]
       POSTGRES_USER: histae_outbox

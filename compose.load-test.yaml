@@ -20,7 +20,7 @@ services:
       HISTAE_BOOTSTRAP_MIGRATE_PASSWORD: ""
       HISTAE_BOOTSTRAP_APP_PASSWORD: ""
       METRICS_PORT: "9091"
-      VALKEY_ADDR: load-redis:6379
+      VALKEY_ADDR: load-valkey:6379
       VALKEY_PASSWORD: ""
       VALKEY_TLS: "false"
       SMS_PROVIDER: disabled
@@ -28,7 +28,7 @@ services:
       GOOGLE_PLAY_ENABLED: "false"
       PUSH_PROVIDER: disabled
     depends_on: !override
-      load-redis: { condition: service_healthy }
+      load-valkey: { condition: service_healthy }
       photo-codec: { condition: service_healthy }
     ports:
       - 127.0.0.1:18081:8080
@@ -41,7 +41,7 @@ services:
       retries: 10
       start_period: 10s
 
-  load-redis:
+  load-valkey:
     image: valkey/valkey:9.2.2-alpine3.25@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
     tmpfs: ["/data:size=1m,mode=0700,noexec,nosuid,nodev"]
     command: [valkey-server, --save, "", --appendonly, "no", --maxmemory, 128mb, --maxmemory-policy, noeviction]

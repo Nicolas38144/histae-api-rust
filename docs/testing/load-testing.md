@@ -15,7 +15,7 @@ Depuis la racine, avec une pile dev saine et les données fictives déjà créé
 install -d -m 700 .load-test
 ```
 
-[compose.load-test.yaml](../../compose.load-test.yaml) ajoute `load-api` et `load-redis` au projet dev.
+[compose.load-test.yaml](../../compose.load-test.yaml) ajoute `load-api` et `load-valkey` au projet dev.
 L’API est publiée uniquement sur `127.0.0.1:18081`, ses métriques authentifiées sur
 `127.0.0.1:19091`. Elle hérite du durcissement, des limites CPU/RAM et de `nofile` de l’API principale,
 avec un pool de 30. L’instance Valkey, la clé JWT et le jeton de métriques sont distincts.
@@ -86,7 +86,7 @@ PY
 sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
   -f compose.load-test.yaml config --quiet
 sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  -f compose.load-test.yaml up -d --no-deps --wait load-redis load-api
+  -f compose.load-test.yaml up -d --no-deps --wait load-valkey load-api
 sudo python3 scripts/prepare-dev-load-test.py 5000 --api-service load-api \
   --compose-file compose.load-test.yaml --fixture .load-test/accounts.json
 sudo chown "$(id -u):$(id -g)" .load-test/accounts.json
@@ -259,7 +259,7 @@ Restaurer d’abord les éventuels snapshots de sécurité/variantes, puis :
 sudo python3 scripts/prepare-dev-load-test.py --cleanup --api-service load-api \
   --compose-file compose.load-test.yaml --fixture .load-test/accounts.json
 sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml \
-  -f compose.load-test.yaml rm --stop --force -v load-api load-redis
+  -f compose.load-test.yaml rm --stop --force -v load-api load-valkey
 rm -f -- .load-test/security-background.json
 sudo rm -- .load-test/runtime.env
 ```

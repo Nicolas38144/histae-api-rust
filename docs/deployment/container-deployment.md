@@ -19,7 +19,7 @@ Valider avec `config --quiet` pour éviter d’afficher les secrets.
 Suivre le [démarrage local](../development/development.md). Dans cette topologie, l’API écoute
 par défaut sur `127.0.0.1:8080`. L’hôte accède à PostgreSQL sur `127.0.0.1:${POSTGRES_PORT:-5433}`,
 à Valkey sur `127.0.0.1:6379` et à SeaweedFS sur `127.0.0.1:8333`. Les conteneurs
-utilisent `postgres:5432`, `redis:6379` et l’alias S3 `storage.histae.localhost`.
+utilisent `postgres:5432`, `valkey:6379` et l’alias S3 `storage.histae.localhost`.
 Le mode natif requiert que ce dernier nom résolve vers loopback sur l’hôte.
 
 <a id="acces-lan"></a>
@@ -126,51 +126,56 @@ Conserver les volumes pour une mise à jour normale. Les déploiements livrés i
 Tester la [restauration](../database/database.md#sauvegarde-et-restauration) et le comportement de la
 livraison réelle avant de s’appuyer sur les données ou fournisseurs de production.
 
-## Basculer de Redis à Valkey
+## Renommer le service Compose en Valkey
 
 Depuis la racine du dépôt à jour sur l’hôte de production, utiliser les mêmes fichiers Compose et
-le même nom de projet que la pile existante. L’exemple inclut la supervision. Le service Compose
-`redis`, le nom TLS `redis` et le dossier `.secrets/redis/` sont conservés. Les paramètres du serveur
-et des clients utilisent le préfixe `VALKEY_`.
+le même nom de projet que la pile existante. L’exemple inclut la supervision. Le conteneur
+`histae-api-production-valkey-1` reçoit l’alias DNS privé `redis`. L’API et le worker continuent
+à utiliser `redis:6379` et vérifient le certificat émis pour `DNS:redis`. Réutiliser le dossier
+`.secrets/redis/`, la CA et `VALKEY_PASSWORD` existants.
 
 Si le `.env` utilise encore `REDIS_*`, renommer les clés en conservant leurs valeurs. Remplacer
-`RATE_LIMIT_STORE=redis` par `RATE_LIMIT_STORE=valkey` si la ligne existe. Le manifeste de production
-fixe déjà cette valeur. Le script de redéploiement reconstruit l’image de l’API avec la nouvelle configuration.
+`RATE_LIMIT_STORE=redis` par `RATE_LIMIT_STORE=valkey` si la ligne existe. Vérifier que l’image API
+déployée lit déjà `VALKEY_*` et accepte `RATE_LIMIT_STORE=valkey`. Si une mise à jour des binaires est
+nécessaire, construire l’image API avant la coupure, avec la même pile Compose.
 
 ```bash
 sed -i -E 's/^([[:blank:]]*(export[[:blank:]]+)?)REDIS_/\1VALKEY_/' .env
 sed -i 's/^RATE_LIMIT_STORE=redis$/RATE_LIMIT_STORE=valkey/' .env
-sudo bash ../histae-scripts/reset-api.sh --production
 ```
 
-Pour une bascule ciblée avec une image API déjà reconstruite, télécharger Valkey et vérifier
-l’accès du compte `valkey` aux fichiers TLS avant le créneau de bascule.
+Télécharger Valkey et vérifier le certificat ainsi que l’accès du compte `valkey` à la clé TLS
+avant le créneau de bascule.
 
 ```bash
 PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml -f compose.production-observability.yaml)
 "${PROD[@]}" config --quiet &&
-"${PROD[@]}" pull redis &&
-"${PROD[@]}" run --rm --no-deps -T --user valkey:valkey --entrypoint /bin/sh redis -ec \
-  'test -r /etc/valkey/tls/server.crt && test -r /etc/valkey/tls/server.key && test -r /run/secrets/postgres_ca'
+"${PROD[@]}" pull valkey &&
+"${PROD[@]}" run --rm --no-deps -T --user valkey:valkey --entrypoint /bin/sh valkey -ec \
+  'test -r /etc/valkey/tls/server.key &&
+   openssl verify -purpose sslserver -verify_hostname redis -CAfile /run/secrets/postgres_ca \
+     -untrusted /etc/valkey/tls/server.crt /etc/valkey/tls/server.crt'
 ```
 
 Valkey démarre avec un dossier `/data` en mémoire. Les fenêtres de limitation en cours repartent
 à zéro et les événements SSE pendant la coupure peuvent être manqués. Les budgets SMS
-et les tâches outbox restent en PostgreSQL. Prévoir un créneau court et arrêter les consommateurs
-avant de remplacer le serveur.
+et les tâches outbox restent en PostgreSQL. Prévoir un créneau court. Arrêter l’ancien conteneur
+avant de démarrer le nouveau pour réserver le nom DNS `redis` à une seule instance.
 
 ```bash
 "${PROD[@]}" stop api outbox-worker &&
-"${PROD[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 120 redis &&
-"${PROD[@]}" up -d --no-deps --wait --wait-timeout 120 api outbox-worker &&
-"${PROD[@]}" ps redis api outbox-worker &&
+sudo docker stop histae-api-production-redis-1 &&
+"${PROD[@]}" up -d --no-deps --wait --wait-timeout 120 valkey &&
+"${PROD[@]}" up -d --no-build --no-deps --wait --wait-timeout 120 api outbox-worker &&
+"${PROD[@]}" ps valkey api outbox-worker &&
 "${PROD[@]}" exec -T api node -e 'fetch("http://127.0.0.1:8080/health/ready", { signal: AbortSignal.timeout(10000) }).then(async r => { console.log(await r.text()); if (!r.ok) process.exitCode = 1; }).catch(() => { process.exitCode = 1; })'
 ```
 
 Vérifier ensuite `/api/legal/documents` via le proxy, puis la réception d’un événement mobile SSE.
-Pour revenir à Redis, reprendre le précédent manifeste de production et ses fichiers `docker/redis/`,
-précharger son image et rétablir les noms de variables attendus par le manifeste et l’image API
-de la version de retour. Relancer `redis`, `api` et `outbox-worker` ensemble.
+Après validation, `sudo docker rm histae-api-production-redis-1` retire l’ancien conteneur arrêté.
+Pour revenir en arrière tant qu’il est conservé, arrêter l’API, le worker et `valkey`. Reprendre le
+manifeste précédent, puis démarrer l’ancien service `redis` avant l’API et le worker. Utiliser les
+binaires et variables attendus par la version de retour.
 
 ## Validation de la livraison
 

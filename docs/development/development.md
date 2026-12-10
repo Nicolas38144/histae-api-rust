@@ -30,6 +30,8 @@ bash scripts/smoke-api.sh
 Le projet Compose s’appelle `histae-rust-dev`. Les services sont compilés dans les images.
 Relancer `up -d --build --wait` après une modification de code. Le smoke test couvre les routes
 de santé, la validation HTTP et les contrôles d’accès sur loopback.
+Lors du passage au service `valkey`, arrêter l’ancien conteneur `histae-rust-dev-redis-1` s’il
+occupe encore le port hôte `6379`.
 Voir [Postman](../../postman/README.md) pour explorer les requêtes.
 
 Si Sweego est activé pour un essai d’OTP, exécuter au préalable le
@@ -40,7 +42,7 @@ Le mode `SMS_PROVIDER=disabled` convient au démarrage et aux tests qui simulent
 
 ```bash
 DEV=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml)
-"${DEV[@]}" up -d --build --wait postgres redis object-storage
+"${DEV[@]}" up -d --build --wait postgres valkey object-storage
 pnpm --dir tools/photo-codec install --frozen-lockfile
 "${DEV[@]}" run --rm --no-deps migrate
 MAINTENANCE_MODE=disabled cargo run --locked --bin api
