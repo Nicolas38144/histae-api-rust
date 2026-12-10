@@ -58,7 +58,7 @@ pub enum PushProvider {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RateLimitStore {
     Memory,
-    Redis,
+    Valkey,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

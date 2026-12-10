@@ -34,7 +34,7 @@ POSTGRES_HOST=127.0.0.1
 POSTGRES_PORT=5433
 POSTGRES_DB=histae-dev
 POSTGRES_SSLMODE=disable
-RATE_LIMIT_STORE=redis
+RATE_LIMIT_STORE=valkey
 VALKEY_ADDR=127.0.0.1:6379
 VALKEY_TLS=false
 SMS_PROVIDER=disabled
@@ -66,7 +66,7 @@ Voir la suite du [démarrage](development.md#démarrer-avec-compose).
 | Rôles PostgreSQL Docker | `POSTGRES_ADMIN_PASSWORD`, `POSTGRES_MIGRATE_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_PHONE_SYNC_PASSWORD`, `POSTGRES_OUTBOX_PASSWORD`, `POSTGRES_MAINTENANCE_PASSWORD` | Six secrets hexadécimaux de 64 caractères distincts en production ; Compose fournit le bon rôle et `POSTGRES_PASSWORD` à chaque service. |
 | Pool API Docker | `HISTAE_API_POSTGRES_POOL_MAX` | Défaut : 30. Compose transmet cette valeur à l’API dans `POSTGRES_POOL_MAX` ; les autres services utilisent leur `POSTGRES_POOL_MAX`. |
 | Timeouts SQL | `POSTGRES_CONNECT_TIMEOUT`, `POSTGRES_IDLE_TIMEOUT`, `POSTGRES_STATEMENT_TIMEOUT`, `POSTGRES_IDLE_TRANSACTION_TIMEOUT` | Défauts : `5s`, `30s`, `15s`, `30s`. |
-| Valkey | `RATE_LIMIT_STORE`, `VALKEY_ADDR`, `VALKEY_PASSWORD`, `VALKEY_DB`, `VALKEY_TLS`, `VALKEY_CONNECT_TIMEOUT`, `VALKEY_COMMAND_TIMEOUT` | En production, `RATE_LIMIT_STORE=redis` sélectionne Valkey avec TLS et mot de passe. Adresse `hôte:port`, sans schéma. |
+| Valkey | `RATE_LIMIT_STORE`, `VALKEY_ADDR`, `VALKEY_PASSWORD`, `VALKEY_DB`, `VALKEY_TLS`, `VALKEY_CONNECT_TIMEOUT`, `VALKEY_COMMAND_TIMEOUT` | En production, `RATE_LIMIT_STORE=valkey` active la limitation distribuée avec TLS et mot de passe. Adresse `hôte:port`, sans schéma. |
 | S3 | `OBJECT_STORAGE_ENDPOINT`, `OBJECT_STORAGE_REGION`, `OBJECT_STORAGE_BUCKET`, `OBJECT_STORAGE_ACCESS_KEY`, `OBJECT_STORAGE_SECRET_KEY`, `OBJECT_STORAGE_FORCE_PATH_STYLE` | HTTPS et clés explicites en production ; nom accessible aux serveurs et clients pour les URLs signées. |
 | OTP | `SMS_PROVIDER`, `SWEEGO_API_KEY`, `SWEEGO_SMS_SENDER_ID`, `SWEEGO_SMS_REGION`, `SWEEGO_API_URL`, `SWEEGO_TIMEOUT`, `OTP_TTL`, `OTP_RESEND_COOLDOWN`, `SWEEGO_WEBHOOK_SECRET` | Sweego obligatoire en production ; région `FR`. Renvoi : 60 s par défaut, entre 60 et 300 s et au plus `OTP_TTL`. Le worker outbox nécessite les mêmes clés téléphone/Sweego que l’API. Secret de webhook fourni par Sweego, distinct de la clé API. |
 | Challenge OTP mobile | `MOBILE_OTP_REQUIRE_CHALLENGE` | Toujours obligatoire en production. En développement et en test, `true` active le contrat de production. La valeur par défaut hors production est `false`. |

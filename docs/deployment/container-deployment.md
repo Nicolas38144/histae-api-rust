@@ -133,13 +133,13 @@ le même nom de projet que la pile existante. L’exemple inclut la supervision.
 `redis`, le nom TLS `redis` et le dossier `.secrets/redis/` sont conservés. Les paramètres du serveur
 et des clients utilisent le préfixe `VALKEY_`.
 
-Si le `.env` utilise encore `REDIS_*`, renommer les clés en conservant leurs valeurs. Avec le dépôt
-`histae-scripts` à jour, la commande de redéploiement reconstruit l’image qui lit `VALKEY_*` et
-recrée Valkey, l’API et le worker avec la nouvelle configuration. `RATE_LIMIT_STORE=redis` est
-le sélecteur du client compatible et garde sa valeur.
+Si le `.env` utilise encore `REDIS_*`, renommer les clés en conservant leurs valeurs. Remplacer
+`RATE_LIMIT_STORE=redis` par `RATE_LIMIT_STORE=valkey` si la ligne existe. Le manifeste de production
+fixe déjà cette valeur. Le script de redéploiement reconstruit l’image de l’API avec la nouvelle configuration.
 
 ```bash
 sed -i -E 's/^([[:blank:]]*(export[[:blank:]]+)?)REDIS_/\1VALKEY_/' .env
+sed -i 's/^RATE_LIMIT_STORE=redis$/RATE_LIMIT_STORE=valkey/' .env
 sudo bash ../histae-scripts/reset-api.sh --production
 ```
 

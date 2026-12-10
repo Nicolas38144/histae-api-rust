@@ -295,7 +295,7 @@ fn accepts_the_complete_production_provider_configuration() {
         ("ENV", "production"),
         ("MOBILE_OTP_REQUIRE_CHALLENGE", "false"),
         ("POSTGRES_SSLMODE", "require"),
-        ("RATE_LIMIT_STORE", "redis"),
+        ("RATE_LIMIT_STORE", "valkey"),
         ("VALKEY_ADDR", "redis.internal:6380"),
         ("VALKEY_TLS", "true"),
         ("VALKEY_PASSWORD", "valkey-password"),
@@ -329,13 +329,20 @@ fn accepts_the_complete_production_provider_configuration() {
     assert!(config.mobile_otp_require_challenge);
     assert!(config.postgres.tls);
     assert_eq!(config.sms.provider, SmsProvider::Sweego);
-    assert_eq!(config.rate_limit.store, RateLimitStore::Redis);
+    assert_eq!(config.rate_limit.store, RateLimitStore::Valkey);
     assert_eq!(config.redis.address, "redis.internal:6380");
     assert!(config.redis.tls);
     assert_eq!(config.redis.db, 5);
     assert_eq!(config.redis.connect_timeout.as_secs(), 3);
     assert_eq!(config.redis.command_timeout.as_millis(), 700);
     assert_eq!(config.admin_auth.cookie_name, "__Host-histae_admin_session");
+}
+
+#[test]
+fn rejects_the_obsolete_redis_rate_limit_store() {
+    let error = AppConfig::from_source(&base(&[("RATE_LIMIT_STORE", "redis")]))
+        .expect_err("the Valkey store uses its new configuration value");
+    assert_eq!(error.variable, "RATE_LIMIT_STORE");
 }
 
 #[test]

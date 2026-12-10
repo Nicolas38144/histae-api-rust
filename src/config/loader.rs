@@ -252,14 +252,14 @@ impl AppConfig {
             .as_str()
         {
             "memory" => RateLimitStore::Memory,
-            "redis" => RateLimitStore::Redis,
+            "valkey" => RateLimitStore::Valkey,
             _ => return Err(ConfigError::invalid("RATE_LIMIT_STORE")),
         };
-        if environment == Environment::Production && rate_store != RateLimitStore::Redis {
+        if environment == Environment::Production && rate_store != RateLimitStore::Valkey {
             return Err(ConfigError::invalid("RATE_LIMIT_STORE"));
         }
         let redis =
-            super::runtime::redis(source, environment, rate_store == RateLimitStore::Redis)?;
+            super::runtime::redis(source, environment, rate_store == RateLimitStore::Valkey)?;
         let push = if delivery {
             super::runtime::push(source)?
         } else {

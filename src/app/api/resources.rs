@@ -35,8 +35,8 @@ impl ApiResources {
         let activity = AccountActivityPool::connect(&config.postgres)
             .await
             .map_err(|_| "account_activity_unavailable")?;
-        let redis_enabled = config.rate_limit.store == RateLimitStore::Redis;
-        let redis = RedisService::connect(&config.redis, redis_enabled)
+        let valkey_enabled = config.rate_limit.store == RateLimitStore::Valkey;
+        let redis = RedisService::connect(&config.redis, valkey_enabled)
             .await
             .map_err(|_| "redis_connection_failed")?
             .with_metrics(Arc::clone(&metrics));

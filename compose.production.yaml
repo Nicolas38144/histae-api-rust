@@ -401,7 +401,7 @@ services:
       POSTGRES_USER: histae_app
       POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:?Define POSTGRES_APP_PASSWORD in .env}
       PORT: "8080"
-      RATE_LIMIT_STORE: redis
+      RATE_LIMIT_STORE: valkey
       MAINTENANCE_MODE: disabled
       METRICS_HOST: 0.0.0.0
       PHOTO_CODEC_SOCKET: /run/histae-photo-codec/codec.sock

@@ -93,7 +93,9 @@ impl ApiResources {
     pub(super) fn router(&self, config: &AppConfig) -> Result<Router, &'static str> {
         let limiter = match config.rate_limit.store {
             RateLimitStore::Memory => RateLimiter::memory(&config.phone.hash_key),
-            RateLimitStore::Redis => RateLimiter::redis(&config.phone.hash_key, self.redis.clone()),
+            RateLimitStore::Valkey => {
+                RateLimiter::redis(&config.phone.hash_key, self.redis.clone())
+            }
         };
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let outbox = PgOutboxRepository::new(self.database.clone());
