@@ -216,7 +216,7 @@ impl AppConfig {
             "PHONE_ENCRYPTION_KEY",
             "PHONE_HASH_KEY",
             "POSTGRES_PASSWORD",
-            "REDIS_PASSWORD",
+            "VALKEY_PASSWORD",
             "OBJECT_STORAGE_SECRET_KEY",
             "SWEEGO_API_KEY",
             "SWEEGO_WEBHOOK_SECRET",

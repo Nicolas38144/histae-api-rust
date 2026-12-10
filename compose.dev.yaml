@@ -21,10 +21,10 @@ x-development-environment: &development-environment
   POSTGRES_PHONE_SYNC_PASSWORD: ""
   HISTAE_BOOTSTRAP_MIGRATE_PASSWORD: ""
   HISTAE_BOOTSTRAP_APP_PASSWORD: ""
-  REDIS_ADDR: redis:6379
+  VALKEY_ADDR: redis:6379
   # Le Redis de cette pile démarre sans authentification.
-  REDIS_PASSWORD: ""
-  REDIS_TLS: "false"
+  VALKEY_PASSWORD: ""
+  VALKEY_TLS: "false"
   OBJECT_STORAGE_ENDPOINT: http://storage.histae.localhost:8333
   METRICS_HOST: 0.0.0.0
   METRICS_PORT: "9091"

@@ -12,10 +12,10 @@ use uuid::Uuid;
 
 fn test_config() -> RedisConfig {
     RedisConfig {
-        address: std::env::var("HISTAE_TEST_REDIS_ADDR")
+        address: std::env::var("HISTAE_TEST_VALKEY_ADDR")
             .unwrap_or_else(|_| "127.0.0.1:6379".to_owned()),
         password: SecretString::new(
-            std::env::var("HISTAE_TEST_REDIS_PASSWORD").unwrap_or_default(),
+            std::env::var("HISTAE_TEST_VALKEY_PASSWORD").unwrap_or_default(),
         ),
         db: 15,
         tls: false,

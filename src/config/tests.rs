@@ -296,9 +296,12 @@ fn accepts_the_complete_production_provider_configuration() {
         ("MOBILE_OTP_REQUIRE_CHALLENGE", "false"),
         ("POSTGRES_SSLMODE", "require"),
         ("RATE_LIMIT_STORE", "redis"),
-        ("REDIS_ADDR", "redis.internal:6379"),
-        ("REDIS_TLS", "true"),
-        ("REDIS_PASSWORD", "redis-password"),
+        ("VALKEY_ADDR", "redis.internal:6380"),
+        ("VALKEY_TLS", "true"),
+        ("VALKEY_PASSWORD", "valkey-password"),
+        ("VALKEY_DB", "5"),
+        ("VALKEY_CONNECT_TIMEOUT", "3s"),
+        ("VALKEY_COMMAND_TIMEOUT", "700ms"),
         ("OBJECT_STORAGE_ENDPOINT", "https://storage.histae.test"),
         ("OBJECT_STORAGE_ACCESS_KEY", "object-access"),
         ("OBJECT_STORAGE_SECRET_KEY", "object-secret"),
@@ -327,6 +330,11 @@ fn accepts_the_complete_production_provider_configuration() {
     assert!(config.postgres.tls);
     assert_eq!(config.sms.provider, SmsProvider::Sweego);
     assert_eq!(config.rate_limit.store, RateLimitStore::Redis);
+    assert_eq!(config.redis.address, "redis.internal:6380");
+    assert!(config.redis.tls);
+    assert_eq!(config.redis.db, 5);
+    assert_eq!(config.redis.connect_timeout.as_secs(), 3);
+    assert_eq!(config.redis.command_timeout.as_millis(), 700);
     assert_eq!(config.admin_auth.cookie_name, "__Host-histae_admin_session");
 }
 
@@ -341,6 +349,15 @@ fn enforces_provider_credentials_and_metrics_secret_independence() {
         ("METRICS_TOKEN", "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"),
     ]))
     .expect_err("metrics token must be independent");
+    assert_eq!(metrics.kind, ConfigErrorKind::Conflict);
+
+    let shared = "valkey-and-metrics-shared-secret";
+    let metrics = AppConfig::from_source(&base(&[
+        ("METRICS_ENABLED", "true"),
+        ("METRICS_TOKEN", shared),
+        ("VALKEY_PASSWORD", shared),
+    ]))
+    .expect_err("metrics token must be independent of the Valkey password");
     assert_eq!(metrics.kind, ConfigErrorKind::Conflict);
 }
 

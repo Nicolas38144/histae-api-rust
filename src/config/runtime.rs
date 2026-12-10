@@ -155,37 +155,37 @@ pub(super) fn redis(
     environment: Environment,
     address_required: bool,
 ) -> Result<RedisConfig, ConfigError> {
-    let configured_redis_address = source.or("REDIS_ADDR", "")?;
+    let configured_redis_address = source.or("VALKEY_ADDR", "")?;
     if address_required && configured_redis_address.is_empty() {
-        return Err(ConfigError::missing("REDIS_ADDR"));
+        return Err(ConfigError::missing("VALKEY_ADDR"));
     }
     let redis_address = if configured_redis_address.is_empty() {
         "localhost:6379".to_owned()
     } else {
         configured_redis_address
     };
-    let redis_regex =
-        Regex::new(r"^[a-zA-Z0-9._-]+:\d{1,5}$").map_err(|_| ConfigError::invalid("REDIS_ADDR"))?;
+    let redis_regex = Regex::new(r"^[a-zA-Z0-9._-]+:\d{1,5}$")
+        .map_err(|_| ConfigError::invalid("VALKEY_ADDR"))?;
     if !redis_regex.is_match(&redis_address) {
-        return Err(ConfigError::invalid("REDIS_ADDR"));
+        return Err(ConfigError::invalid("VALKEY_ADDR"));
     }
-    let redis_password = source.raw_value("REDIS_PASSWORD")?.unwrap_or_default();
-    let redis_tls = boolean(source.value("REDIS_TLS")?.as_deref(), false, "REDIS_TLS")?;
+    let redis_password = source.raw_value("VALKEY_PASSWORD")?.unwrap_or_default();
+    let redis_tls = boolean(source.value("VALKEY_TLS")?.as_deref(), false, "VALKEY_TLS")?;
     if environment == Environment::Production && (!redis_tls || redis_password.is_empty()) {
-        return Err(ConfigError::invalid("REDIS_SECURITY"));
+        return Err(ConfigError::invalid("VALKEY_SECURITY"));
     }
     Ok(RedisConfig {
         address: redis_address,
         password: SecretString::new(redis_password),
-        db: integer(&source.or("REDIS_DB", "0")?, "REDIS_DB", 0, 15)? as u8,
+        db: integer(&source.or("VALKEY_DB", "0")?, "VALKEY_DB", 0, 15)? as u8,
         tls: redis_tls,
         connect_timeout: duration(
-            &source.or("REDIS_CONNECT_TIMEOUT", "5s")?,
-            "REDIS_CONNECT_TIMEOUT",
+            &source.or("VALKEY_CONNECT_TIMEOUT", "5s")?,
+            "VALKEY_CONNECT_TIMEOUT",
         )?,
         command_timeout: duration(
-            &source.or("REDIS_COMMAND_TIMEOUT", "1s")?,
-            "REDIS_COMMAND_TIMEOUT",
+            &source.or("VALKEY_COMMAND_TIMEOUT", "1s")?,
+            "VALKEY_COMMAND_TIMEOUT",
         )?,
         root_certificate: source
             .value("NODE_EXTRA_CA_CERTS")?

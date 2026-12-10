@@ -20,9 +20,9 @@ services:
       HISTAE_BOOTSTRAP_MIGRATE_PASSWORD: ""
       HISTAE_BOOTSTRAP_APP_PASSWORD: ""
       METRICS_PORT: "9091"
-      REDIS_ADDR: load-redis:6379
-      REDIS_PASSWORD: ""
-      REDIS_TLS: "false"
+      VALKEY_ADDR: load-redis:6379
+      VALKEY_PASSWORD: ""
+      VALKEY_TLS: "false"
       SMS_PROVIDER: disabled
       APP_STORE_ENABLED: "false"
       GOOGLE_PLAY_ENABLED: "false"

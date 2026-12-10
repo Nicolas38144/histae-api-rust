@@ -24,13 +24,13 @@ x-production-storage-environment: &production-storage-environment
   OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-}
   OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-}
 
-x-production-redis-environment: &production-redis-environment
-  REDIS_ADDR: redis:6379
-  REDIS_TLS: "true"
-  REDIS_PASSWORD: ${REDIS_PASSWORD:?Define REDIS_PASSWORD in .env}
-  REDIS_DB: ${REDIS_DB:-}
-  REDIS_CONNECT_TIMEOUT: ${REDIS_CONNECT_TIMEOUT:-}
-  REDIS_COMMAND_TIMEOUT: ${REDIS_COMMAND_TIMEOUT:-}
+x-production-valkey-environment: &production-valkey-environment
+  VALKEY_ADDR: redis:6379
+  VALKEY_TLS: "true"
+  VALKEY_PASSWORD: ${VALKEY_PASSWORD:?Define VALKEY_PASSWORD in .env}
+  VALKEY_DB: ${VALKEY_DB:-}
+  VALKEY_CONNECT_TIMEOUT: ${VALKEY_CONNECT_TIMEOUT:-}
+  VALKEY_COMMAND_TIMEOUT: ${VALKEY_COMMAND_TIMEOUT:-}
 
 x-production-phone-environment: &production-phone-environment
   PHONE_HASH_KEY: ${PHONE_HASH_KEY:?Define PHONE_HASH_KEY in .env}
@@ -194,7 +194,7 @@ services:
     entrypoint: [/bin/sh, /etc/valkey/histae-entrypoint.sh]
     command: []
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?Define REDIS_PASSWORD in .env}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?Define VALKEY_PASSWORD in .env}
     volumes:
       - ./docker/valkey/valkey.conf:/etc/valkey/histae.conf:ro
       - ./docker/valkey/users.acl:/etc/valkey/histae-users.acl:ro
@@ -216,7 +216,7 @@ services:
       - /data:size=1m,mode=0700,noexec,nosuid,nodev
       - /run/valkey:size=1m,mode=0755,noexec,nosuid,nodev
     healthcheck:
-      test: [CMD-SHELL, 'VALKEYCLI_AUTH="$$REDIS_PASSWORD" valkey-cli --tls --cacert /run/secrets/postgres_ca -h redis ping | grep -qx PONG']
+      test: [CMD-SHELL, 'VALKEYCLI_AUTH="$$VALKEY_PASSWORD" valkey-cli --tls --cacert /run/secrets/postgres_ca -h redis ping | grep -qx PONG']
       interval: 5s
       timeout: 3s
       retries: 20
@@ -397,7 +397,7 @@ services:
       photo-codec: { condition: service_healthy }
       redis: { condition: service_healthy }
     environment: !override
-      <<: [*production-database-environment, *production-storage-environment, *production-redis-environment, *production-phone-environment, *production-stores-environment, *production-legal-environment]
+      <<: [*production-database-environment, *production-storage-environment, *production-valkey-environment, *production-phone-environment, *production-stores-environment, *production-legal-environment]
       POSTGRES_USER: histae_app
       POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:?Define POSTGRES_APP_PASSWORD in .env}
       PORT: "8080"
@@ -504,7 +504,7 @@ services:
       <<: *production-dependencies
       redis: { condition: service_healthy }
     environment: !override
-      <<: [*production-database-environment, *production-storage-environment, *production-redis-environment, *production-phone-environment, *production-stores-environment, *production-legal-environment]
+      <<: [*production-database-environment, *production-storage-environment, *production-valkey-environment, *production-phone-environment, *production-stores-environment, *production-legal-environment]
       POSTGRES_USER: histae_outbox
       POSTGRES_PASSWORD: ${POSTGRES_OUTBOX_PASSWORD:?Define POSTGRES_OUTBOX_PASSWORD in .env}
       MAINTENANCE_MODE: worker

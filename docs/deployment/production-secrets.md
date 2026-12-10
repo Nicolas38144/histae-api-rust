@@ -9,7 +9,7 @@ Les clés et identifiants réels sont à conserver dans un gestionnaire de secre
 | --- | --- |
 | `JWT_SECRET`, `PHONE_ENCRYPTION_KEY`, `PHONE_HASH_KEY` | Trois secrets distincts. Voir [Configuration](../development/configuration.md#groupes-de-variables). La rotation des clés téléphone demande une migration des données. |
 | `POSTGRES_*_PASSWORD` | Six valeurs indépendantes. [Préparateur et rôles](../database/postgres-roles.md#mots-de-passe-dans-le-fichier-denvironnement). |
-| `REDIS_PASSWORD` | Mot de passe propre à Valkey, commun au serveur et à ses clients autorisés. |
+| `VALKEY_PASSWORD` | Mot de passe propre à Valkey, commun au serveur et à ses clients autorisés. |
 | Clés S3 et `.secrets/seaweedfs/s3.json` | Même identité d’exécution dans `.env` et SeaweedFS. Droits bornés au bucket. |
 | Sweego, FCM, Apple, Google | [SMS](../features/sms-safety.md), [push](../features/push-notifications.md) et [stores](../features/store-billing.md#configuration-et-activation). Les clés privées des stores sont réservées au vérificateur. |
 | Fichiers de supervision | `bash scripts/prepare-observability-secrets.sh` prépare token et mot de passe de secours. [Supervision](../operations/observability.md). |

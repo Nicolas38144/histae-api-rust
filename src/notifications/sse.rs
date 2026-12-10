@@ -30,7 +30,7 @@ use crate::infra::redis::{RedisError, RedisService, RedisSubscription};
 pub const MOBILE_EVENTS_CHANNEL: &str = "histae:mobile-events:v1";
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
 const BROADCAST_CAPACITY: usize = 128;
-const REDIS_RELAY_CAPACITY: usize = 256;
+const VALKEY_RELAY_CAPACITY: usize = 256;
 const MAX_STREAMS_PER_INSTANCE: usize = 512;
 const MAX_STREAMS_PER_USER: usize = 3;
 
@@ -98,7 +98,7 @@ impl RealtimeService {
     pub async fn connect(redis: RedisService) -> Result<Self, RedisError> {
         let (events, _) = broadcast::channel(BROADCAST_CAPACITY);
         let (subscription, relay) = if redis.enabled() {
-            let (sender, mut receiver) = mpsc::channel(REDIS_RELAY_CAPACITY);
+            let (sender, mut receiver) = mpsc::channel(VALKEY_RELAY_CAPACITY);
             let subscription = redis
                 .subscribe(MOBILE_EVENTS_CHANNEL.to_owned(), sender)
                 .await?;

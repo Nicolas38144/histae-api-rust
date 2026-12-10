@@ -56,7 +56,7 @@ Routage attendu à la frontière HTTP
 
 <a id="verifier-caddy-et-le-tunnel"></a>
 
-Vérifier `/health/ready` depuis le réseau edge puis via l’origine externe. Tester les refus
+Vérifier `/health/ready` depuis le réseau edge, puis `/api/legal/documents` via l’origine externe. Tester les refus
 d’accès et les parcours WebAuthn ou web depuis les origines effectivement servies. Voir
 [Supervision](../operations/observability.md) pour le raccordement des outils opérateur.
 
@@ -130,9 +130,21 @@ livraison réelle avant de s’appuyer sur les données ou fournisseurs de produ
 
 Depuis la racine du dépôt à jour sur l’hôte de production, utiliser les mêmes fichiers Compose et
 le même nom de projet que la pile existante. L’exemple inclut la supervision. Le service Compose
-`redis`, les variables `REDIS_*`, le nom TLS `redis` et le dossier `.secrets/redis/` sont conservés.
+`redis`, le nom TLS `redis` et le dossier `.secrets/redis/` sont conservés. Les paramètres du serveur
+et des clients utilisent le préfixe `VALKEY_`.
 
-Télécharger l’image et vérifier l’accès du compte `valkey` aux fichiers TLS avant le créneau de bascule.
+Si le `.env` utilise encore `REDIS_*`, renommer les clés en conservant leurs valeurs. Avec le dépôt
+`histae-scripts` à jour, la commande de redéploiement reconstruit l’image qui lit `VALKEY_*` et
+recrée Valkey, l’API et le worker avec la nouvelle configuration. `RATE_LIMIT_STORE=redis` est
+le sélecteur du client compatible et garde sa valeur.
+
+```bash
+sed -i -E 's/^([[:blank:]]*(export[[:blank:]]+)?)REDIS_/\1VALKEY_/' .env
+sudo bash ../histae-scripts/reset-api.sh --production
+```
+
+Pour une bascule ciblée avec une image API déjà reconstruite, télécharger Valkey et vérifier
+l’accès du compte `valkey` aux fichiers TLS avant le créneau de bascule.
 
 ```bash
 PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml -f compose.production-observability.yaml)
@@ -155,9 +167,10 @@ avant de remplacer le serveur.
 "${PROD[@]}" exec -T api node -e 'fetch("http://127.0.0.1:8080/health/ready", { signal: AbortSignal.timeout(10000) }).then(async r => { console.log(await r.text()); if (!r.ok) process.exitCode = 1; }).catch(() => { process.exitCode = 1; })'
 ```
 
-Vérifier ensuite `/health/ready` via le proxy, puis la réception d’un événement mobile SSE.
+Vérifier ensuite `/api/legal/documents` via le proxy, puis la réception d’un événement mobile SSE.
 Pour revenir à Redis, reprendre le précédent manifeste de production et ses fichiers `docker/redis/`,
-précharger son image et rejouer la séquence de bascule sur `redis`, `api` et `outbox-worker`.
+précharger son image et rétablir les noms de variables attendus par le manifeste et l’image API
+de la version de retour. Relancer `redis`, `api` et `outbox-worker` ensemble.
 
 ## Validation de la livraison
 
