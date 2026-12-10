@@ -1,0 +1,24 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+	log default {
+		level ERROR
+		exclude http.log.access http.log.error
+	}
+}
+
+:8333 {
+	handle /health/live {
+		respond 200
+	}
+	@read method GET HEAD
+	handle @read {
+		reverse_proxy unix//run/migration/s3.sock {
+			header_up Host {hostport}
+		}
+	}
+	handle {
+		respond 405
+	}
+}

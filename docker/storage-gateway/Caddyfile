@@ -9,12 +9,12 @@ https://:443 {
 	}
 	@presigned_object {
 		method GET HEAD
-		path_regexp ^/[^/]+/[^/].*
+		path /{$OBJECT_STORAGE_BUCKET:histae-photos}/profile-photos/*
 		query X-Amz-Algorithm=AWS4-HMAC-SHA256 X-Amz-Signature=*
 		not header Authorization *
 	}
 	handle @presigned_object {
-		import seaweed_s3
+		import s3_backend
 	}
 	handle {
 		respond 403

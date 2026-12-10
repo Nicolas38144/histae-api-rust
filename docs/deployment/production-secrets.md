@@ -10,7 +10,8 @@ Les clés et identifiants réels sont à conserver dans un gestionnaire de secre
 | `JWT_SECRET`, `PHONE_ENCRYPTION_KEY`, `PHONE_HASH_KEY` | Trois secrets distincts. Voir [Configuration](../development/configuration.md#groupes-de-variables). La rotation des clés téléphone demande une migration des données. |
 | `POSTGRES_*_PASSWORD` | Six valeurs indépendantes. [Préparateur et rôles](../database/postgres-roles.md#mots-de-passe-dans-le-fichier-denvironnement). |
 | `VALKEY_PASSWORD` | Mot de passe propre à Valkey, commun au serveur et à ses clients autorisés. |
-| Clés S3 et `.secrets/seaweedfs/s3.json` | Même identité d’exécution dans `.env` et SeaweedFS. Droits bornés au bucket. |
+| Clés S3 `OBJECT_STORAGE_ACCESS_KEY` et `OBJECT_STORAGE_SECRET_KEY` | Identité applicative RustFS avec droits bornés au bucket. Conserver les valeurs du `.env` pendant la migration. |
+| `.secrets/rustfs/root-access-key` et `root-secret-key` | Identité racine distincte, lue par RustFS et le bootstrap uniquement. |
 | Sweego, FCM, Apple, Google | [SMS](../features/sms-safety.md), [push](../features/push-notifications.md) et [stores](../features/store-billing.md#configuration-et-activation). Les clés privées des stores sont réservées au vérificateur. |
 | Fichiers de supervision | `bash scripts/prepare-observability-secrets.sh` prépare token et mot de passe de secours. [Supervision](../operations/observability.md). |
 
@@ -65,49 +66,23 @@ Les deux passerelles Caddy lisent ces fichiers. Leur UID/GID est `101:101`. Util
 `root:101` en `0640` pour la clé et `0644` pour la chaîne publique. Prévoir le
 renouvellement et le rechargement des deux passerelles.
 
-Configurer l’identité d’exécution dans `.secrets/seaweedfs/s3.json`. Remplacer les clés
-d’exemple et le nom du bucket par les valeurs de `.env`.
-
-```json
-{
-  "identities": [{
-    "name": "histae",
-    "credentials": [{
-      "accessKey": "REPLACE_OBJECT_STORAGE_ACCESS_KEY",
-      "secretKey": "REPLACE_OBJECT_STORAGE_SECRET_KEY"
-    }],
-    "actions": ["Read:histae-photos", "Write:histae-photos"]
-  }]
-}
-```
-
-Le JSON doit être lisible par SeaweedFS sous son montage de secret. Le fichier sur l’hôte peut
-être en `0444` sous les dossiers privés `.secrets/` et `.secrets/seaweedfs/` en `0700`.
-Pour changer les clés, coordonner le JSON de SeaweedFS et l’environnement des consommateurs.
+Les deux passerelles Caddy joignent RustFS sur le réseau interne `storage-backend`.
+La passerelle publique accepte les lectures présignées de `profile-photos/`. La passerelle
+interne transmet les opérations `HEAD`, `PUT` et `DELETE` du bucket configuré.
 
 ## Initialiser le bucket privé
 
-Sur un volume neuf, ajouter temporairement une seconde identité dans `s3.json` avec des clés
-distinctes et `Read:<bucket>`, `Admin:<bucket>`. Démarrer le stockage après avoir
-préparé les réseaux et images du [déploiement](container-deployment.md#production).
-Injecter les clés temporaires par l’environnement, à partir du terminal Docker autorisé.
+La pile prépare le bucket avec `rustfs-init`, qui applique une politique privée et une identité
+applicative bornée au bucket. La vérification `storage-init` utilise cette identité via la
+passerelle interne HTTPS. La console RustFS est désactivée et son port S3 reste privé.
+
+Les clés racine sont générées une seule fois sous `.secrets/rustfs/`. Préserver et sauvegarder
+ce couple avec le volume RustFS. Le script refuse un couple partiel. Le compte applicatif
+conserve les valeurs `OBJECT_STORAGE_ACCESS_KEY` et `OBJECT_STORAGE_SECRET_KEY` du `.env`.
 
 ```bash
-PROD=(docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
-"${PROD[@]}" build api
-"${PROD[@]}" up -d --wait --force-recreate object-storage storage-internal
-(
-  read -rs -p 'Clé d’accès S3 temporaire : ' OBJECT_STORAGE_ACCESS_KEY && printf '\n' &&
-  read -rs -p 'Clé secrète S3 temporaire : ' OBJECT_STORAGE_SECRET_KEY && printf '\n' &&
-  export OBJECT_STORAGE_ACCESS_KEY OBJECT_STORAGE_SECRET_KEY &&
-  "${PROD[@]}" run --rm --no-deps -e OBJECT_STORAGE_ACCESS_KEY -e OBJECT_STORAGE_SECRET_KEY storage-init --create
-)
+sudo python3 scripts/prepare-rustfs-secrets.py .secrets
 ```
 
-Retirer l’identité temporaire dès la fin de la tentative, y compris en cas d’échec.
-Recréer SeaweedFS puis vérifier le bucket avec l’identité d’exécution.
-
-```bash
-"${PROD[@]}" up -d --wait --force-recreate object-storage
-"${PROD[@]}" run --rm --no-deps storage-init
-```
+Sur une installation neuve, le démarrage ordinaire exécute les deux services d’initialisation.
+Pour réutiliser un bucket SeaweedFS existant, suivre le [guide de migration](rustfs-migration.md).

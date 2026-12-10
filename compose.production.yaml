@@ -230,65 +230,31 @@ services:
         # Match the DNS name in the existing TLS certificate and the client address.
         aliases: [redis]
 
-  # SeaweedFS server (master, volume, filer et S3). Only the S3 HTTP socket is shared.
-  object-storage:
-    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
-    network_mode: none
-    # The socket inherits the gateways' group before the upstream entrypoint drops root.
-    entrypoint:
-      - /bin/sh
-      - -ec
-      - |
-        chown seaweed:101 /run/seaweedfs
-        chmod 2750 /run/seaweedfs
-        umask 0007
-        exec /entrypoint.sh "$$@"
-      - --
-    command:
-      - server
-      - -dir=/data
-      - -ip=127.0.0.1
-      - -ip.bind=127.0.0.1
-      - -master.telemetry=false
-      - -master.volumeSizeLimitMB=1024
-      - -volume.max=0
-      - -volume.index=leveldb
-      - -filer
-      - -filer.exposeDirectoryData=false
-      - -iam=false
-      - -sftp=false
-      - -s3
-      - -s3.config=/run/secrets/s3_identity
-      - -s3.iam=false
-      - -s3.localSocket=/run/seaweedfs/s3.sock
-      - -s3.port.iceberg=0
-      - -s3.port.lance=0
-      - -s3.allowDeleteBucketNotEmpty=false
-      - -s3.autoCreateBucket=false
-      - -s3.concurrentUploadLimitMB=32
+  rustfs:
+    extends: { file: docker-compose.rustfs.yml, service: rustfs }
+    environment:
+      RUSTFS_ACCESS_KEY_FILE: /run/secrets/rustfs_root_access_key
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/rustfs_root_secret_key
+    secrets: [rustfs_root_access_key, rustfs_root_secret_key]
     volumes:
-      - histae-object-storage-production-data:/data
-      - ./docker/seaweedfs/filer.toml:/etc/seaweedfs/filer.toml:ro
-      - storage-s3-socket:/run/seaweedfs
-    secrets: [s3_identity]
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - >-
-          test -S /run/seaweedfs/s3.sock
-          && wget -q --spider http://127.0.0.1:9333/readyz
-          && wget -q --spider http://127.0.0.1:8333/healthz
-      interval: 10s
-      timeout: 5s
-      retries: 20
-      start_period: 30s
-      start_interval: 2s
-    restart: unless-stopped
-    stop_grace_period: 1m
-    mem_limit: 1g
-    cpus: 1.0
-    pids_limit: 256
+      - histae-rustfs-production-data:/data
     logging: *production-logging
+    networks: [storage-backend]
+
+  rustfs-init:
+    extends: { file: docker-compose.rustfs.yml, service: rustfs-init }
+    environment:
+      RUSTFS_ACCESS_KEY_FILE: /run/secrets/rustfs_root_access_key
+      RUSTFS_SECRET_KEY_FILE: /run/secrets/rustfs_root_secret_key
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-histae-photos}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:?Define OBJECT_STORAGE_ACCESS_KEY in .env}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:?Define OBJECT_STORAGE_SECRET_KEY in .env}
+    secrets: [rustfs_root_access_key, rustfs_root_secret_key]
+    depends_on:
+      rustfs: { condition: service_healthy }
+    logging: *production-logging
+    networks: [storage-backend]
 
   # Signed downloads from the edge proxy. Writers use a different network and gateway.
   storage-gateway: &storage-gateway
@@ -298,6 +264,7 @@ services:
     environment:
       XDG_CONFIG_HOME: /tmp/config
       XDG_DATA_HOME: /tmp/data
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-histae-photos}
     user: "101:101"
     read_only: true
     tmpfs: ["/tmp:size=32m,noexec,nosuid,nodev"]
@@ -320,21 +287,20 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - &storage-gateway-socket storage-s3-socket:/run/seaweedfs:ro
     healthcheck:
       test: [CMD, wget, -q, --spider, http://127.0.0.1:8080/health/live]
       interval: 10s
       timeout: 3s
       retries: 10
     depends_on:
-      object-storage:
-        condition: service_healthy
+      rustfs-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     mem_limit: 128m
     cpus: 0.5
     pids_limit: 64
     logging: *production-logging
-    networks: [edge]
+    networks: [edge, storage-backend]
 
   storage-internal:
     <<: *storage-gateway
@@ -342,13 +308,13 @@ services:
       - ./docker/storage-gateway/internal.Caddyfile:/etc/caddy/Caddyfile:ro
       - *storage-gateway-common
       - *storage-gateway-tls
-      - *storage-gateway-socket
     networks:
+      storage-backend:
       storage-clients:
         aliases:
           - ${HISTAE_STORAGE_HOST:?Define HISTAE_STORAGE_HOST}
 
-  # Vérifie le bucket avec les droits d'exécution. La création est une opération manuelle.
+  # Vérifie le bucket derrière la passerelle TLS avec les droits d'exécution.
   storage-init:
     image: ${HISTAE_API_IMAGE:-histae-api-rust:local}
     entrypoint: [/app/bin/storage-init]
@@ -558,15 +524,16 @@ services:
 
 volumes:
   histae-postgres-production-data:
-  histae-object-storage-production-data:
-  storage-s3-socket:
+  histae-rustfs-production-data:
 
 secrets:
   # Certificat public de l'autorité, jamais sa clé privée.
   postgres_ca:
     file: ./.secrets/postgres/ca.crt
-  s3_identity:
-    file: ./.secrets/seaweedfs/s3.json
+  rustfs_root_access_key:
+    file: ./.secrets/rustfs/root-access-key
+  rustfs_root_secret_key:
+    file: ./.secrets/rustfs/root-secret-key
   store_verifier_ca:
     file: ./.secrets/store-verifier/ca.crt
   store_verifier_cert:
@@ -575,6 +542,8 @@ secrets:
     file: ./.secrets/store-verifier/server.key
 
 networks:
+  storage-backend:
+    internal: true
   storage-clients:
     internal: true
   redis-private:

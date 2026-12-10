@@ -110,7 +110,7 @@ tué à l’expiration du délai. Le lancement natif de développement filtre l�
 
 Les nouvelles URL S3 expirent après soixante secondes. Chaque URL signe aussi la surcharge
 `response-cache-control=private, no-store`, appliquée aux objets anciens et nouveaux. Ce mécanisme de
-surcharge est pris en charge dans [SeaweedFS](https://github.com/seaweedfs/seaweedfs/blob/master/weed/server/common.go).
+surcharge est vérifié avec la version RustFS du manifeste de production.
 Les nouveaux objets portent également cette politique dans leurs métadonnées.
 
 Après blocage, fin d’accès ou retrait d’une photo, une URL déjà obtenue peut encore fonctionner jusqu’à

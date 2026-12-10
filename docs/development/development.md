@@ -42,7 +42,8 @@ Le mode `SMS_PROVIDER=disabled` convient au démarrage et aux tests qui simulent
 
 ```bash
 DEV=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml)
-"${DEV[@]}" up -d --build --wait postgres valkey object-storage
+"${DEV[@]}" up -d --build --wait postgres valkey rustfs
+"${DEV[@]}" run --rm --no-deps rustfs-init
 pnpm --dir tools/photo-codec install --frozen-lockfile
 "${DEV[@]}" run --rm --no-deps migrate
 MAINTENANCE_MODE=disabled cargo run --locked --bin api
@@ -53,6 +54,9 @@ Arrêter les conteneurs `api` et `outbox-worker` s’ils tournent déjà. Démar
 les effets asynchrones. Le binaire `maintenance` utilise le même mode pour une passe.
 L’API native lit les coordonnées hôte de `.env`, par exemple `POSTGRES_PORT=5433` si la pile
 expose ce port. L’API conteneurisée utilise `postgres:5432`.
+Lors d’une mise à jour depuis SeaweedFS en dev, arrêter l’ancien conteneur
+`histae-rust-dev-object-storage-1` pour libérer le port `8333`. RustFS utilise un nouveau volume.
+Les anciennes données de test restent dans le volume SeaweedFS.
 Les [tests](../../tests/README.md) détaillent isolation et dépendances par suite.
 
 <a id="charger-des-donnees-fictives"></a>

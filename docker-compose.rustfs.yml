@@ -1,0 +1,43 @@
+services:
+  rustfs:
+    image: &image rustfs/rustfs:1.0.7@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    command: [/data]
+    environment:
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_OBS_LOGGER_LEVEL: error
+      RUSTFS_OBS_LOG_DIRECTORY: /tmp
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=32m,noexec,nosuid,nodev,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --output, /dev/null, http://127.0.0.1:9000/health/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    stop_grace_period: 1m
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+
+  rustfs-init:
+    image: *image
+    entrypoint: [/bin/sh, /etc/histae/init-rustfs.sh]
+    command: []
+    environment:
+      HOME: /tmp
+      XDG_CONFIG_HOME: /tmp
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./docker/rustfs/init.sh:/etc/histae/init-rustfs.sh:ro
+    restart: "no"
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64

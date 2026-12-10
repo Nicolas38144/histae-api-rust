@@ -2,9 +2,12 @@ import common.caddy
 
 https://:443 {
 	import storage_https
-	@s3_operation method HEAD PUT DELETE
+	@s3_operation {
+		method HEAD PUT DELETE
+		path /{$OBJECT_STORAGE_BUCKET:histae-photos} /{$OBJECT_STORAGE_BUCKET:histae-photos}/*
+	}
 	handle @s3_operation {
-		import seaweed_s3
+		import s3_backend
 	}
 	handle {
 		header Allow "HEAD, PUT, DELETE"

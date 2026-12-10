@@ -29,9 +29,9 @@ http://:8080 {
 	}
 }
 
-(seaweed_s3) {
-	# SeaweedFS verifies SigV4 against the original Host, path and query.
-	reverse_proxy unix//run/seaweedfs/s3.sock {
+(s3_backend) {
+	# RustFS verifies SigV4 against the original Host, path and query.
+	reverse_proxy rustfs:9000 {
 		header_up Host {hostport}
 		transport http {
 			versions 1.1

@@ -58,7 +58,7 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       valkey: { condition: service_healthy }
-      object-storage: { condition: service_healthy }
+      rustfs-init: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
 
   outbox-worker:
@@ -68,7 +68,7 @@ services:
       METRICS_ENABLED: "false"
     depends_on:
       valkey: { condition: service_healthy }
-      object-storage: { condition: service_healthy }
+      rustfs-init: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
 
   phone-blocklist-sync:
@@ -83,7 +83,7 @@ services:
       METRICS_ENABLED: "false"
     depends_on:
       valkey: { condition: service_healthy }
-      object-storage: { condition: service_healthy }
+      rustfs-init: { condition: service_completed_successfully }
       migrate: { condition: service_completed_successfully }
 
   postgres:
@@ -163,34 +163,39 @@ services:
     networks:
       - backend
 
-  object-storage:
-    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+  rustfs:
+    extends: { file: docker-compose.rustfs.yml, service: rustfs }
     logging: *infrastructure-logging
-    command: [mini, -dir=/data]
-    environment:
-      AWS_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:-histae-dev}
-      AWS_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:-histae-dev-secret-change-me}
-      S3_BUCKET: ${OBJECT_STORAGE_BUCKET:-histae-photos}
+    environment: &dev-rustfs-root
+      # Loopback-only test credentials. Production supplies separate secret files.
+      RUSTFS_ACCESS_KEY: histae-dev-rustfs-admin
+      RUSTFS_SECRET_KEY: histae-local-rustfs-admin-only-for-dev
+      RUSTFS_ADDRESS: ":8333"
     ports:
       - 127.0.0.1:8333:8333
     volumes:
-      - histae-rust-object-storage-data:/data
-    healthcheck:
-      test: [CMD, wget, -q, --spider, http://127.0.0.1:8333/healthz]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 30s
-      start_interval: 2s
-    restart: unless-stopped
-    stop_grace_period: 30s
-    pids_limit: 256
+      - histae-rustfs-dev-data:/data
     mem_limit: 512m
-    cpus: 1.0
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --output, /dev/null, http://127.0.0.1:8333/health/ready]
     networks:
       backend:
         aliases:
           - storage.histae.localhost
+
+  rustfs-init:
+    extends: { file: docker-compose.rustfs.yml, service: rustfs-init }
+    logging: *infrastructure-logging
+    environment:
+      <<: *dev-rustfs-root
+      RUSTFS_BOOTSTRAP_ENDPOINT: http://rustfs:8333
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-histae-photos}
+      OBJECT_STORAGE_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-histae-dev}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-histae-dev-secret-change-me}
+    depends_on:
+      rustfs: { condition: service_healthy }
+    networks: [backend]
 
   prometheus:
     extends: { file: docker-compose.observability.yml, service: prometheus }
@@ -247,7 +252,7 @@ volumes:
   histae-alertmanager-data:
   histae-grafana-data:
   histae-rust-postgres-data:
-  histae-rust-object-storage-data:
+  histae-rustfs-dev-data:
 
 networks:
   observability:

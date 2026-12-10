@@ -26,7 +26,8 @@ Container images are separate third-party software, not proprietary Histae code.
 The configured Valkey 9.2 server uses BSD-3-Clause. Grafana 13.2.1 uses AGPLv3. PostGIS 3.7.0 has GPL
 terms. Caddy 2.11.7 uses Apache-2.0. Actual deployed images, modifications, distribution and
 network-service obligations require review for the selected license and deployment.
-Cloudflared, SeaweedFS, PostgreSQL, Prometheus, Alertmanager and base-image packages also
+RustFS uses Apache-2.0. The optional storage migration uses rclone (MIT). Cloudflared,
+PostgreSQL, Prometheus, Alertmanager and base-image packages also
 retain their own terms; this package inventory does not cover their complete contents.
 
 References: [Valkey licensing](https://valkey.io/topics/introduction/),

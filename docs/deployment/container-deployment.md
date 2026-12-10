@@ -18,7 +18,7 @@ Valider avec `config --quiet` pour éviter d’afficher les secrets.
 
 Suivre le [démarrage local](../development/development.md). Dans cette topologie, l’API écoute
 par défaut sur `127.0.0.1:8080`. L’hôte accède à PostgreSQL sur `127.0.0.1:${POSTGRES_PORT:-5433}`,
-à Valkey sur `127.0.0.1:6379` et à SeaweedFS sur `127.0.0.1:8333`. Les conteneurs
+à Valkey sur `127.0.0.1:6379` et à RustFS sur `127.0.0.1:8333`. Les conteneurs
 utilisent `postgres:5432`, `valkey:6379` et l’alias S3 `storage.histae.localhost`.
 Le mode natif requiert que ce dernier nom résolve vers loopback sur l’hôte.
 
@@ -88,10 +88,15 @@ Dans Compose, il résout vers `storage-internal` pour l’API et les workers. C�
 l’ingress doit transmettre ce domaine et la requête signée vers `storage-gateway:443` sur
 edge, avec validation du certificat pour ce nom. La passerelle publique accepte les
 `GET` et `HEAD` présignés d’objets. Les écritures passent par la passerelle interne.
-Les deux utilisent le socket S3 SeaweedFS. Voir [certificats et création du bucket](production-secrets.md).
+Les deux joignent RustFS via le réseau backend S3 interne. Le service RustFS et son administration
+restent sur ce réseau privé. Voir [certificats et initialisation du bucket](production-secrets.md).
+
+Pour une base existante avec SeaweedFS, suivre la [migration du bucket vers RustFS](rustfs-migration.md)
+avant de relancer la pile sur la nouvelle configuration.
 
 ```bash
 PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
+sudo python3 scripts/prepare-rustfs-secrets.py .secrets
 "${PROD[@]}" config --quiet
 "${PROD[@]}" build api postgres store-verifier
 "${PROD[@]}" up -d --wait
@@ -99,8 +104,8 @@ PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.
 "${PROD[@]}" exec -T api node -e "fetch('http://127.0.0.1:8080/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"
 ```
 
-Au premier démarrage, [initialiser le bucket privé](production-secrets.md#initialiser-le-bucket-privé)
-avant d’exécuter `up -d --wait` sur la pile complète.
+Au premier démarrage, `rustfs-init` initialise le bucket et l’identité applicative. Ensuite,
+`storage-init` vérifie le bucket à travers la passerelle TLS avec cette identité.
 `migrate` et `storage-init` doivent sortir avec succès pour que l’API puisse démarrer.
 Ces services ponctuels peuvent apparaître en état `Exited (0)`. Le healthcheck de l’API
 sonde liveness. Readiness vérifie les dépendances requises par le runtime. Exécuter un

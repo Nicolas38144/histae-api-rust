@@ -1,0 +1,112 @@
+# Temporary reader for the existing production SeaweedFS filer.
+services:
+  legacy-s3-reader:
+    profiles: [storage-migration]
+    image: ${HISTAE_LEGACY_STORAGE_IMAGE:?Set the image of the SeaweedFS source}
+    network_mode: container:${HISTAE_LEGACY_STORAGE_CONTAINER:?Set the SeaweedFS source container}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        chown 1000:101 /run/migration
+        chmod 0750 /run/migration
+        umask 0007
+        exec su-exec 1000:101 /entrypoint.sh "$$@"
+      - --
+    command:
+      - s3
+      - -filer=127.0.0.1:8888
+      - -ip.bind=127.0.0.1
+      - -port=28333
+      - -port.iceberg=0
+      - -port.lance=0
+      - -localSocket=/run/migration/s3.sock
+      - -config=/run/secrets/migration_identity
+      - -iam=false
+      - -autoCreateBucket=false
+    user: "0:0"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER, SETUID, SETGID]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - rustfs-migration-socket:/run/migration
+    secrets: [migration_identity]
+    healthcheck:
+      test: [CMD, su-exec, "1000:101", /bin/sh, -ec, "test -S /run/migration/s3.sock && wget -q --spider http://127.0.0.1:28333/healthz"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    logging:
+      driver: none
+    mem_limit: 256m
+    restart: "no"
+
+  legacy-s3:
+    profiles: [storage-migration]
+    image: caddy:2.11.7-alpine@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f
+    entrypoint: [caddy]
+    command: [run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+    environment:
+      XDG_CONFIG_HOME: /tmp/config
+      XDG_DATA_HOME: /tmp/data
+    user: "101:101"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./docker/rustfs/legacy-reader.Caddyfile:/etc/caddy/Caddyfile:ro
+      - rustfs-migration-socket:/run/migration:ro
+    healthcheck:
+      test: [CMD, wget, -q, --spider, http://127.0.0.1:8333/health/live]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+    networks: [storage-backend]
+    restart: "no"
+
+  rustfs-copy:
+    profiles: [storage-migration]
+    image: rclone/rclone:1.76.1@sha256:62dae32d3bf7a5d665b6bdb184ae8a154f94a4ef3481de0172d9f25768166134
+    entrypoint: [/bin/sh, /etc/histae/copy-rustfs.sh]
+    command: []
+    environment:
+      OBJECT_STORAGE_BUCKET: ${OBJECT_STORAGE_BUCKET:-histae-photos}
+      RCLONE_CONFIG: /tmp/rclone.conf
+      RCLONE_CONFIG_LEGACY_TYPE: s3
+      RCLONE_CONFIG_LEGACY_PROVIDER: Other
+      RCLONE_CONFIG_LEGACY_ENDPOINT: http://legacy-s3:8333
+      RCLONE_CONFIG_LEGACY_ACCESS_KEY_ID: ${HISTAE_LEGACY_READER_ACCESS_KEY:?Set the temporary SeaweedFS access key}
+      RCLONE_CONFIG_LEGACY_SECRET_ACCESS_KEY: ${HISTAE_LEGACY_READER_SECRET_KEY:?Set the temporary SeaweedFS secret key}
+      RCLONE_CONFIG_LEGACY_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      RCLONE_CONFIG_LEGACY_FORCE_PATH_STYLE: "true"
+      RCLONE_CONFIG_LEGACY_NO_CHECK_BUCKET: "true"
+      RCLONE_CONFIG_TARGET_TYPE: s3
+      RCLONE_CONFIG_TARGET_PROVIDER: Other
+      RCLONE_CONFIG_TARGET_ENDPOINT: http://rustfs:9000
+      RCLONE_CONFIG_TARGET_ACCESS_KEY_ID: ${OBJECT_STORAGE_ACCESS_KEY:?Define OBJECT_STORAGE_ACCESS_KEY in .env}
+      RCLONE_CONFIG_TARGET_SECRET_ACCESS_KEY: ${OBJECT_STORAGE_SECRET_KEY:?Define OBJECT_STORAGE_SECRET_KEY in .env}
+      RCLONE_CONFIG_TARGET_REGION: ${OBJECT_STORAGE_REGION:-us-east-1}
+      RCLONE_CONFIG_TARGET_FORCE_PATH_STYLE: "true"
+      RCLONE_CONFIG_TARGET_NO_CHECK_BUCKET: "true"
+    user: "1000:1000"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,noexec,nosuid,nodev,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - ./docker/rustfs/copy.sh:/etc/histae/copy-rustfs.sh:ro
+    networks: [storage-backend]
+    mem_limit: 512m
+    restart: "no"
+
+volumes:
+  rustfs-migration-socket:
+    name: ${HISTAE_LEGACY_READER_SOCKET_VOLUME:?Set the temporary SeaweedFS socket volume}
+
+secrets:
+  migration_identity:
+    file: ${HISTAE_LEGACY_READER_IDENTITY:?Set the temporary SeaweedFS identity file}
