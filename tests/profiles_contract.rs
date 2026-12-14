@@ -723,6 +723,28 @@ async fn profile_projection_preserves_identity_when_updating_biography() {
 }
 
 #[tokio::test]
+async fn biography_limits_match_flutter_unicode_and_utf8_budgets() {
+    let (app, tokens) = app(FakeProfileStore::new(), true);
+    for (bio, expected) in [
+        ("é".repeat(1_000), StatusCode::OK),
+        ("a".repeat(1_001), StatusCode::BAD_REQUEST),
+        ("🦀".repeat(501), StatusCode::BAD_REQUEST),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "PATCH",
+                "/api/users/me/profile",
+                Some(&tokens.access_token),
+                &json!({ "firstname": "Alice", "birthdate": "1995-04-12", "bio": bio }).to_string(),
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), expected);
+    }
+}
+
+#[tokio::test]
 async fn validation_keeps_dto_and_business_error_codes_distinct() {
     let store = FakeProfileStore::new();
     let (app, tokens) = app(store, true);

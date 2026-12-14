@@ -4,7 +4,7 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::extract::Path;
 use axum::http::{Method, Request, StatusCode, header};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use histae_api_rust::config::{Environment, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::extract::{ApiDto, ValidatedJson, ValidatedPath, ValidatedQuery};
@@ -194,6 +194,67 @@ async fn response_json(response: axum::response::Response) -> Value {
         .await
         .expect("response body");
     serde_json::from_slice(&bytes).expect("JSON response")
+}
+
+#[tokio::test]
+async fn photo_upload_and_store_verification_return_retryable_errors_before_client_timeout() {
+    let (readiness, _) = readiness(None);
+    let state = HttpState::new(
+        readiness,
+        Environment::Test,
+        &TrustProxy::Disabled,
+        &[],
+        RateLimiter::memory(&hash_key()),
+        policy(100),
+    )
+    .expect("valid HTTP test state");
+    let pending = || std::future::pending::<StatusCode>();
+    let app = build_router(
+        Router::new()
+            .route("/api/users/me/photo", put(pending))
+            .route("/api/users/me/subscription/apple/verify", post(pending))
+            .route(
+                "/api/users/me/subscription/google-play/verify",
+                post(pending),
+            ),
+        state,
+    );
+    let check = |method, path, code| {
+        let app = app.clone();
+        async move {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(Body::empty())
+                .expect("request");
+            let response = tokio::time::timeout(Duration::from_secs(15), app.oneshot(request))
+                .await
+                .expect("reply before Flutter times out")
+                .expect("response");
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+            assert!(response.headers().contains_key("x-request-id"));
+            assert_eq!(response_json(response).await["error"]["code"], code);
+        }
+    };
+    tokio::join!(
+        check(
+            Method::PUT,
+            "/api/users/me/photo",
+            "photo_processing_unavailable"
+        ),
+        check(
+            Method::POST,
+            "/api/users/me/subscription/apple/verify",
+            "store_unavailable"
+        ),
+        check(
+            Method::POST,
+            "/api/users/me/subscription/google-play/verify",
+            "store_unavailable"
+        ),
+    );
 }
 
 #[tokio::test]

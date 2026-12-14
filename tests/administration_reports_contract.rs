@@ -373,6 +373,36 @@ async fn creates_reports_with_the_exact_optional_field_contract() {
 }
 
 #[tokio::test]
+async fn report_description_limits_match_flutter_unicode_and_utf8_budgets() {
+    let reports = FakeReportStore::default();
+    let observed = reports.clone();
+    let (app, token) = fixture(FakePrivacyStore::default(), reports, true);
+    for (description, expected) in [
+        ("é".repeat(1_000), StatusCode::CREATED),
+        ("a".repeat(1_001), StatusCode::BAD_REQUEST),
+        ("🦀".repeat(501), StatusCode::BAD_REQUEST),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "POST",
+                "/api/reports",
+                Some(&token),
+                &serde_json::json!({
+                    "reported_user_id": target_id(),
+                    "reason": "spam",
+                    "description": description,
+                })
+                .to_string(),
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), expected);
+    }
+    assert!(observed.0.lock().is_ok_and(|items| items.len() == 1));
+}
+
+#[tokio::test]
 async fn rejects_unknown_report_fields_before_storage() {
     let reports = FakeReportStore::default();
     let observed = reports.clone();

@@ -2,7 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::body::{Body, BodyDataStream, Bytes};
 use axum::extract::{ConnectInfo, MatchedPath, Request, State};
@@ -24,6 +24,8 @@ use super::rate_limit::RateLimiter;
 const MAX_ACTIVE_REQUESTS: usize = 256;
 const MAX_ACTIVE_CALLBACKS_PER_STORE: usize = 6;
 const MAX_ACTIVE_OTHER_CALLBACKS: usize = 12;
+// Flutter allows 15 seconds for the entire request, including the network.
+const MOBILE_WRITE_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone)]
 pub struct LifecycleState {
@@ -272,12 +274,24 @@ pub async fn middleware(
     let admission = callback.map_or(state.requests.as_ref(), |callback| {
         state.callbacks.for_callback(callback)
     });
-    let mut response = match admission.try_acquire() {
-        Err(_) => ApiError::busy("request_capacity_reached").into_response(),
-        Ok(_slot) => match state.enforce_rate_limit(callback, client_ip).await {
-            Ok(()) => next.run(request).await,
-            Err(error) => error.into_response(),
-        },
+    let timeout_error = route
+        .as_ref()
+        .and_then(|path| mobile_write_timeout_error(request.method(), path.as_str()));
+    let handle = async {
+        match admission.try_acquire() {
+            Err(_) => ApiError::busy("request_capacity_reached").into_response(),
+            Ok(_slot) => match state.enforce_rate_limit(callback, client_ip).await {
+                Ok(()) => next.run(request).await,
+                Err(error) => error.into_response(),
+            },
+        }
+    };
+    let mut response = if let Some(error) = timeout_error {
+        tokio::time::timeout_at((started_at + MOBILE_WRITE_TIMEOUT).into(), handle)
+            .await
+            .unwrap_or_else(|_| error.into_response())
+    } else {
+        handle.await
     };
     apply_security_headers(response.headers_mut(), state.environment);
     if response
@@ -313,6 +327,19 @@ pub async fn middleware(
         pending.record();
     }
     response
+}
+
+fn mobile_write_timeout_error(method: &Method, route: &str) -> Option<ApiError> {
+    let code = match (method, route) {
+        (&Method::PUT, "/api/users/me/photo") => "photo_processing_unavailable",
+        (
+            &Method::POST,
+            "/api/users/me/subscription/apple/verify"
+            | "/api/users/me/subscription/google-play/verify",
+        ) => "store_unavailable",
+        _ => return None,
+    };
+    Some(ApiError::busy(code).with_retry_after(5))
 }
 
 fn is_streaming_response(response: &Response) -> bool {

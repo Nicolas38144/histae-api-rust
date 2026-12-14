@@ -11,6 +11,8 @@ use crate::identity::admin_role::AdminRole;
 use crate::infra::postgres::{ConstraintKind, DatabaseError};
 use crate::shared::text::{FREE_TEXT_MAX_CHARS, javascript_trim};
 
+const DESCRIPTION_MAX_BYTES: usize = 2_000;
+
 #[derive(Clone, Debug)]
 pub struct CreateReportInput {
     pub reported_user_id: Uuid,
@@ -57,11 +59,11 @@ impl ReportService {
         reporter_id: Uuid,
         input: CreateReportInput,
     ) -> Result<PublicReport, ReportError> {
+        let description = input.description.as_deref().map(javascript_trim);
         if reporter_id == input.reported_user_id
-            || input
-                .description
-                .as_ref()
-                .is_some_and(|value| value.chars().count() > FREE_TEXT_MAX_CHARS)
+            || description.is_some_and(|value| {
+                value.len() > DESCRIPTION_MAX_BYTES || value.chars().count() > FREE_TEXT_MAX_CHARS
+            })
         {
             return Err(ReportError::InvalidRequest);
         }
@@ -83,10 +85,9 @@ impl ReportService {
             reported_id: input.reported_user_id,
             match_id: input.match_id,
             reason: input.reason,
-            description: input.description.and_then(|value| {
-                let trimmed = javascript_trim(&value);
-                (!trimmed.is_empty()).then(|| trimmed.to_owned())
-            }),
+            description: description
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned),
             status: ReportStatus::Pending,
             created_at: Utc::now(),
             resolved_at: None,

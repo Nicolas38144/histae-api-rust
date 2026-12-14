@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use axum::extract::{Extension, FromRequest, Multipart, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::put;
 use axum::{Json, Router};
 use serde::Serialize;
+use tokio::sync::Semaphore;
 use uuid::{Uuid, Variant, Version};
 
 use super::domain::{UploadPhoto, UploadResult};
@@ -12,13 +15,14 @@ use crate::http::error::ApiError;
 use crate::http::rate_limit::RateLimiter;
 use crate::http::router::HttpState;
 use crate::identity::mobile::http::{MobileAuthState, OnboardedMobile};
-use crate::media::codec::MAX_PHOTO_UPLOAD_BYTES;
+use crate::media::codec::{MAX_CODEC_PENDING_REQUESTS, MAX_PHOTO_UPLOAD_BYTES};
 
 #[derive(Clone)]
 pub struct PhotoHttpState {
     service: PhotoService,
     limiter: RateLimiter,
     policy: LimitPolicy,
+    uploads: Arc<Semaphore>,
 }
 
 impl PhotoHttpState {
@@ -27,6 +31,7 @@ impl PhotoHttpState {
             service,
             limiter,
             policy,
+            uploads: Arc::new(Semaphore::new(1 + MAX_CODEC_PENDING_REQUESTS)),
         }
     }
 }
@@ -112,19 +117,23 @@ async fn upload(
     {
         return Err(single_photo_error());
     }
-    let result = state
-        .service
-        .upload(
-            user_id,
-            UploadPhoto {
-                filename: filename.unwrap_or_default(),
-                mime_type,
-                body: body.to_vec(),
-            },
-            idempotency_key,
-        )
-        .await
-        .map_err(photo_error)?;
+    let slot = Arc::clone(&state.uploads)
+        .try_acquire_owned()
+        .map_err(|_| photo_error(PhotoError::ProcessorUnavailable))?;
+    let photo = UploadPhoto {
+        filename: filename.unwrap_or_default(),
+        mime_type,
+        body: body.to_vec(),
+    };
+    // Let admitted uploads finish or clean up even when the response expires.
+    // The slot stays with the upload, including after a client disconnect.
+    let result = tokio::spawn(async move {
+        let _slot = slot;
+        state.service.upload(user_id, photo, idempotency_key).await
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(photo_error)?;
     Ok(Json(UploadResponse {
         message: "photo updated",
         result,

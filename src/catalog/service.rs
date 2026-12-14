@@ -347,12 +347,18 @@ fn normalize_question_prompt(value: &str) -> Result<String, CatalogError> {
     Ok(normalized)
 }
 
+pub(super) fn valid_answer_length(value: &str) -> bool {
+    value.len() <= 1_000 && (10..=300).contains(&value.chars().count())
+}
+
 fn normalize_answer(value: &str) -> Result<String, CatalogError> {
+    let value = javascript_trim(value);
+    if !valid_answer_length(value) || has_control_character(value) {
+        return Err(CatalogError::InvalidAnswers);
+    }
     let normalized = value.nfkc().collect::<String>();
     let normalized = javascript_trim(&normalized).to_owned();
-    if !(10..=FREE_TEXT_MAX_CHARS).contains(&normalized.chars().count())
-        || has_control_character(&normalized)
-    {
+    if !valid_answer_length(&normalized) || has_control_character(&normalized) {
         return Err(CatalogError::InvalidAnswers);
     }
     Ok(normalized)
@@ -410,9 +416,14 @@ mod tests {
             normalize_answer("tropcourt"),
             Err(CatalogError::InvalidAnswers)
         );
-        assert_eq!(normalize_answer(&"é".repeat(1_000)), Ok("é".repeat(1_000)));
+        assert_eq!(normalize_answer(&"é".repeat(300)), Ok("é".repeat(300)));
+        assert_eq!(normalize_answer(&"🦀".repeat(250)), Ok("🦀".repeat(250)));
         assert_eq!(
-            normalize_answer(&"🦀".repeat(1_001)),
+            normalize_answer(&"a".repeat(301)),
+            Err(CatalogError::InvalidAnswers)
+        );
+        assert_eq!(
+            normalize_answer(&"🦀".repeat(251)),
             Err(CatalogError::InvalidAnswers)
         );
         assert_eq!(

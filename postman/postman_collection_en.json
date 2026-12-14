@@ -681,7 +681,7 @@
                     }
                   }
                 },
-                "description": "Initially sets first name, birthdate (18+), optional sex and biography. Existing profiles may update biography only; send the current identity values, otherwise 409 profile_identity_locked. Omitting bio clears it. Identity corrections use the administrator profile-identity endpoint. Free text is limited to 1,000 Unicode characters per field."
+                "description": "Initially sets first name, birthdate (18+), optional sex and biography. Existing profiles may update biography only; send the current identity values, otherwise 409 profile_identity_locked. Omitting bio clears it. Identity corrections use the administrator profile-identity endpoint. The biography accepts up to 1,000 Unicode characters and 2,000 UTF-8 bytes."
               },
               "response": []
             },
@@ -846,7 +846,7 @@
                     }
                   ]
                 },
-                "description": "Multipart photo + idempotency key → 200 with the owner’s photo URL and moderation state. URL valid for 60 seconds, Cache-Control: private, no-store. A busy or unavailable codec returns 503 photo_processing_unavailable with Retry-After: 5.\n\nPostman generates a new UUID v4 for each upload. If the response is lost, resend the same file with the original key shown in the Postman Console.\n\nChoose a local file for the photo multipart field; maximum size: 500,000 bytes."
+                "description": "Multipart photo + idempotency key → 200 with the owner’s photo URL and moderation state. URL valid for 60 seconds, Cache-Control: private, no-store. A busy or unavailable codec returns 503 photo_processing_unavailable with Retry-After: 5. After 12 seconds the API returns that same 503. An admitted upload can still finish. Read the profile or retry the same file with the same key.\n\nPostman generates a new UUID v4 for each upload. If the response is lost, resend the same file with the original key shown in the Postman Console.\n\nChoose a local file for the photo multipart field; maximum size: 500,000 bytes."
               },
               "response": []
             },
@@ -1117,7 +1117,7 @@
                     }
                   }
                 },
-                "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ answers: [{ question_id, answer }] } → the replacement collection. Free text is limited to 1,000 Unicode characters per field."
+                "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ answers: [{ question_id, answer }] } → the replacement collection. Each answer must contain 10–300 Unicode characters and fit within 1,000 UTF-8 bytes."
               },
               "response": []
             }
@@ -2252,7 +2252,7 @@
                     }
                   }
                 },
-                "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ reported_user_id, match_id?, reason, description? } → 201 with the report. Free text is limited to 1,000 Unicode characters per field."
+                "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ reported_user_id, match_id?, reason, description? } → 201 with the report. The description accepts up to 1,000 Unicode characters and 2,000 UTF-8 bytes."
               },
               "response": []
             }
@@ -4777,7 +4777,7 @@
                 }
               ]
             },
-            "description": "⚠️ Server verification of a real Apple transaction bound to this account. Returns 204; reread subscription. Fabricated IDs never grant Premium.",
+            "description": "⚠️ Server verification of a real Apple transaction bound to this account. Returns 204; reread subscription. Fabricated IDs never grant Premium. A temporary failure or a 12-second deadline returns 503 store_unavailable with Retry-After: 5. Retry with the same reference.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reference\": \"{{appleTransactionId}}\"\n}",
@@ -4819,7 +4819,7 @@
                 }
               ]
             },
-            "description": "⚠️ Server verification of a real Google purchaseToken bound to this account. Returns 204; reread subscription. Sensitive token: never export.",
+            "description": "⚠️ Server verification of a real Google purchaseToken bound to this account. Returns 204; reread subscription. Sensitive token: never export. A temporary failure or a 12-second deadline returns 503 store_unavailable with Retry-After: 5. Retry with the same reference.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"reference\": \"{{googlePurchaseToken}}\"\n}",

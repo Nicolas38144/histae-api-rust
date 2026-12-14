@@ -4,8 +4,10 @@ use crate::infra::tls::read_certificate_bundle;
 use futures_util::StreamExt;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::time::Duration;
 
 const MAX_CA_BYTES: u64 = 64 * 1024;
+const PURCHASE_VERIFIER_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VerificationSource {
@@ -47,7 +49,7 @@ impl StoreVerifier {
         let mut builder = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(std::time::Duration::from_secs(20));
+            .timeout(Duration::from_secs(20));
         if let Some(path) = config.verifier_ca_file.as_ref().filter(|_| enabled) {
             let pem =
                 read_certificate_bundle(path, MAX_CA_BYTES).map_err(|_| StoreError::Unavailable)?;
@@ -65,8 +67,9 @@ impl StoreVerifier {
         &self,
         path: &str,
         body: impl Serialize,
+        timeout: Option<Duration>,
     ) -> Result<T, StoreError> {
-        let response = self
+        let mut request = self
             .client
             .post(
                 self.config
@@ -75,10 +78,11 @@ impl StoreVerifier {
                     .map_err(|_| StoreError::Unavailable)?,
             )
             .bearer_auth(self.config.verifier_token.expose_secret())
-            .json(&body)
-            .send()
-            .await
-            .map_err(|_| StoreError::Unavailable)?;
+            .json(&body);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let response = request.send().await.map_err(|_| StoreError::Unavailable)?;
         if response.status().as_u16() == 422 {
             return Err(StoreError::Invalid);
         }
@@ -109,12 +113,18 @@ impl StoreGateway for StoreVerifier {
             match source {
                 // The worker chooses this only for persisted, authenticated events.
                 VerificationSource::Notification => {
-                    self.call(&format!("verify-notification/{}", provider.as_str()), body)
+                    self.call(
+                        &format!("verify-notification/{}", provider.as_str()),
+                        body,
+                        None,
+                    )
+                    .await
+                }
+                VerificationSource::Purchase => {
+                    self.call("verify", body, Some(PURCHASE_VERIFIER_TIMEOUT))
                         .await
                 }
-                VerificationSource::Purchase | VerificationSource::Reconciliation => {
-                    self.call("verify", body).await
-                }
+                VerificationSource::Reconciliation => self.call("verify", body, None).await,
             }
         })
     }
@@ -128,6 +138,7 @@ impl StoreGateway for StoreVerifier {
             self.call(
                 &format!("notification/{}", provider.as_str()),
                 json!({"body":body,"authorization":authorization}),
+                None,
             )
             .await
         })
@@ -138,6 +149,7 @@ impl StoreGateway for StoreVerifier {
                 .call(
                     "acknowledge",
                     json!({"provider":"google_play","reference":reference}),
+                    None,
                 )
                 .await?;
             Ok(())

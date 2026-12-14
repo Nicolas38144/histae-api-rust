@@ -282,7 +282,7 @@ Les CGU et la notice ne peuvent pas être retirées via cette route : on peut re
 
 Le profil expose `user_id, firstname, birthdate, profile_answers, moderation`, et `sex, bio, photo` lorsqu’ils existent. Le propriétaire voit son contenu même non approuvé. `moderation.bio` et `moderation.photo` contiennent `status, reasons` ; les réponses ont `moderation_status, moderation_reasons`. Une URL photo propriétaire n’est fournie que si la photo est techniquement prête.
 
-Pour le profil, prénom et naissance sont requis même avec PATCH ; prénom limité à 100 octets, âge minimal 18 ans. `sex` accepte `male | female | other | null`, `bio` accepte du texte ou `null` et au plus 1 000 caractères Unicode. Le prénom, la date de naissance et le sexe sont figés dès la première création du profil.
+Le prénom et la date de naissance sont requis même pour un PATCH. Le prénom est limité à 100 octets et l’âge minimal est de 18 ans. `sex` accepte `male | female | other | null`. Après suppression des espaces extérieurs, `bio` accepte jusqu’à 1 000 caractères Unicode et 2 000 octets UTF-8, ou `null`. Le prénom, la date de naissance et le sexe sont figés dès la première création du profil.
 Le mobile continue d’envoyer les valeurs courantes avec la bio ; toute différence renvoie
 `409 profile_identity_locked` sans modifier la bio ni sa modération. Une session mobile
 administrateur ne contourne pas cette règle. La correction utilise la route admin dédiée.
@@ -316,7 +316,9 @@ Exemple de réponse (URL illustrative) :
 
 **Rejouer.** Pendant 24 heures, garder la même clé et les mêmes nom/MIME/octets : pas de nouvelle conversion ni écriture objet. Contenu différent : `409 idempotency_key_conflict` ; résultat remplacé/supprimé : `409 idempotency_key_consumed` ; traitement actif : `409 photo_update_in_progress`. L’URL signée expire après 60 secondes et impose `Cache-Control: private, no-store`, y compris pour les anciens objets ; ce n’est pas un identifiant durable. Recharger la ressource autorisée pour obtenir une nouvelle URL.
 
-**Capacité de conversion.** Par instance : une conversion active, quatre requêtes en attente au maximum, cinq secondes d’attente et trente-cinq secondes de traitement au maximum. Saturation, délai dépassé ou convertisseur indisponible : `503 photo_processing_unavailable`, `Retry-After: 5`. Une photo réellement invalide reste un `400 invalid_photo`.
+**Délai de réponse.** L’API rend un `503 photo_processing_unavailable` avec `Retry-After: 5` si la requête atteint 12 secondes, lecture du corps comprise. Un traitement déjà admis peut se terminer après ce délai. Relire le profil ou renvoyer le même fichier avec la même clé d’idempotence. Une photo réellement invalide reste un `400 invalid_photo`.
+
+**Capacité de conversion.** Une instance admet au plus cinq uploads simultanés, dont une conversion active. Le convertisseur admet jusqu’à quatre requêtes en attente, pendant cinq secondes au maximum, et borne le traitement à trente-cinq secondes. Saturation et indisponibilité renvoient le même `503`.
 
 **Retirer.** Le `204` rend la photo immédiatement invisible dans les nouvelles lectures ; l’objet est supprimé en arrière-plan. Une panne ultérieure ne rétablit pas la photo. Les URL déjà émises restent soumises à leur expiration ou à la suppression de l’objet.
 
@@ -338,7 +340,7 @@ Autres erreurs : `400 invalid_idempotency_key`, `400 invalid_photo`, `413 photo_
 
 L’attribution d’un trait existant est idempotente. Une question expose `id, code, prompt, category, display_order` ; ordre par `display_order` puis UUID. Une réponse propriétaire expose `question_id, code, question, answer, position, moderation_status, moderation_reasons`.
 
-**Enregistrer les réponses.** Envoyer toute la liste, de zéro à trois questions distinctes ; l’ordre du tableau définit l’ordre d’affichage. Chaque texte est normalisé sur une ligne, sans caractère de contrôle, entre 10 et 1 000 caractères Unicode. Un tableau vide efface les réponses. Le remplacement est atomique et relance leur modération. Erreurs : `404 profile_not_found`, `404 profile_question_not_found`. Si une question est supprimée par l’administration, ses réponses sont supprimées aussi : recharger le catalogue et l’état propriétaire.
+**Enregistrer les réponses.** Envoyer toute la liste, de zéro à trois questions distinctes, dans l’ordre d’affichage voulu. Après suppression des espaces extérieurs, chaque réponse doit contenir 10 à 300 caractères Unicode et tenir dans 1 000 octets UTF-8. Ces limites s’appliquent aussi au texte normalisé, sur une ligne et sans caractère de contrôle. Un tableau vide efface les réponses. Le remplacement est atomique et relance leur modération. Un profil ou une question absents renvoient respectivement `404 profile_not_found` ou `404 profile_question_not_found`. Si l’administration supprime une question et ses réponses, recharger le catalogue et l’état propriétaire.
 
 <a id="decouverte-matchs-et-messages"></a>
 
@@ -539,6 +541,9 @@ Un compte de revue Google Play actif dispose de Premium offert sans expiration :
 `provider: null` et `current_period_ends_at: null`, sauf si un abonnement fournisseur actif est prioritaire.
 Ce droit est réservé au marqueur serveur de revue ; aucune route utilisateur ne peut le définir.
 Un achat possède un compte immuable ; un reçu d’un autre compte renvoie `409 store_purchase_account_conflict`.
+Les deux routes mobiles de vérification ont un délai de réponse de 12 secondes côté API, dont
+10 secondes au plus pour l’appel au vérificateur. En cas de dépassement, l’API renvoie
+`503 store_unavailable` avec `Retry-After: 5`. Une reprise utilise la même référence.
 Autres erreurs : `503 store_unavailable`, `422 invalid_store_purchase`, `409 subscription_already_active`.
 Voir [achats stores](../features/store-billing.md) pour les états, acquittements, restauration et notifications.
 
@@ -633,7 +638,7 @@ Le `202` désactive immédiatement le compte ; fermer la session mobile. **Ne pa
 
 **Droits.** Types de nouvelle demande : `access | erasure | portability | rectification` ; une seule demande ouverte par type/utilisateur. L’export contient profil/réponses, messages et réponses des demandes de données (sans les notes admin), abonnement/factures liés, métadonnées des sessions sans secrets et uniquement les décisions de swipe sortantes. Il n’expose jamais les décisions entrantes d’autrui. Le JSON est préparé par pages dans un fichier temporaire privé, transmis comme flux puis supprimé. Toutes ses données PostgreSQL, swipes compris, partagent un instantané `REPEATABLE READ`. Limite 5/h/utilisateur : `429 data_export_rate_limit_exceeded` ; export au-delà de la borne configurée : `413 data_export_too_large` ; toutes les places de préparation occupées : `503 data_export_busy` avec `Retry-After` ; source indisponible avant envoi : `503 data_export_unavailable`. L’accès réussi est journalisé.
 
-**Signalements.** `reason = inappropriate_content | fake_profile | harassment | spam | other` ; description au plus 1 000 caractères Unicode ; `match_id` et description peuvent être nuls. Auto-signalement interdit, cible existante et match éventuel reliant les deux comptes. Limite 5/h/utilisateur.
+**Signalements.** `reason = inappropriate_content | fake_profile | harassment | spam | other`. La description accepte jusqu’à 1 000 caractères Unicode et 2 000 octets UTF-8 après suppression des espaces extérieurs. `match_id` et la description peuvent être nuls. Auto-signalement interdit, cible existante et match éventuel reliant les deux comptes. Limite 5/h/utilisateur.
 
 ### Suivi des demandes
 

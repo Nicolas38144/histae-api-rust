@@ -121,7 +121,10 @@ async fn verify(
         .service
         .verify(Some(identity.account.user_id), provider, body.reference)
         .await
-        .map_err(error)?;
+        .map_err(|failure| match failure {
+            StoreError::Unavailable => error(failure).with_retry_after(5),
+            failure => error(failure),
+        })?;
     Ok(StatusCode::NO_CONTENT)
 }
 #[derive(Deserialize)]

@@ -98,10 +98,13 @@ l’application de suppression des comptes reste cohérente avec les procédures
 
 ## Conversion des photos
 
-Chaque instance admet une conversion active et au plus quatre requêtes en attente. L’attente est limitée
-à cinq secondes, puis le traitement à trente-cinq secondes. Saturation, indisponibilité et timeout du
-processus donnent un `503 photo_processing_unavailable` avec `Retry-After: 5`. Les permis sont libérés
-sur erreur et annulation. Une erreur du convertisseur fait retirer sa réservation sans remplacer la photo courante.
+Chaque instance admet au plus cinq uploads actifs. Le convertisseur exécute une conversion à la fois
+et admet au plus quatre demandes en attente. L’attente est limitée à cinq secondes, puis le traitement
+à trente-cinq secondes. La réponse HTTP a un budget de douze secondes. À l’échéance, l’API renvoie
+`503 photo_processing_unavailable` avec `Retry-After: 5` et laisse l’upload admis terminer ou nettoyer
+sa réservation. Son créneau reste occupé jusqu’à la fin du traitement. Relire le profil ou reprendre
+avec la même clé et le même fichier. Une erreur du convertisseur fait retirer sa réservation sans
+remplacer la photo courante.
 Compose lance le codec dans un conteneur sans réseau ni secrets. L’API lui transmet les octets via un
 socket Unix monté en lecture seule. Le processus de décodage a sa propre limite de mémoire et peut être
 tué à l’expiration du délai. Le lancement natif de développement filtre l’environnement du processus enfant.

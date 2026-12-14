@@ -21,6 +21,8 @@ use crate::moderation::text::TextModerator;
 use crate::shared::clock::Clock;
 use crate::shared::text::{FREE_TEXT_MAX_CHARS, javascript_trim};
 
+const BIOGRAPHY_MAX_BYTES: usize = 2_000;
+
 pub type ProfilePhotoUrlFuture<'provider> =
     Pin<Box<dyn Future<Output = Result<Option<String>, ()>> + Send + 'provider>>;
 
@@ -130,10 +132,9 @@ impl ProfileService {
             return Err(ProfileError::InvalidProfile);
         }
         let bio = bio.map(|value| javascript_trim(&value).to_owned());
-        if bio
-            .as_ref()
-            .is_some_and(|value| value.chars().count() > FREE_TEXT_MAX_CHARS)
-        {
+        if bio.as_ref().is_some_and(|value| {
+            value.len() > BIOGRAPHY_MAX_BYTES || value.chars().count() > FREE_TEXT_MAX_CHARS
+        }) {
             return Err(ProfileError::InvalidProfile);
         }
         let bio_moderation = bio

@@ -2,6 +2,7 @@ use crate::localization::catalog::TranslationPatch;
 use crate::localization::http::Locale;
 #[cfg(feature = "webauthn-probe")]
 use crate::shared::text::FREE_TEXT_MAX_CHARS;
+use crate::shared::text::javascript_trim;
 #[cfg(feature = "webauthn-probe")]
 use std::fmt;
 
@@ -21,7 +22,7 @@ use super::domain::{
     AdminProfileQuestion, ProfileQuestionCategory, ProfileQuestionInput, ProfileQuestionPatch,
 };
 use super::domain::{PlanCatalog, ProfileAnswer, ProfileAnswerInput, ProfileQuestion, Trait};
-use super::service::{CatalogError, CatalogService};
+use super::service::{CatalogError, CatalogService, valid_answer_length};
 use crate::http::error::ApiError;
 use crate::http::extract::{ApiDto, ValidatedJson, ValidatedPath};
 use crate::http::router::HttpState;
@@ -454,7 +455,7 @@ impl ApiDto for ReplaceAnswersBody {
         self.answers.len() <= 3
             && self.answers.iter().all(|answer| {
                 valid_uuid_all(answer.question_id)
-                    && (10..=FREE_TEXT_MAX_CHARS).contains(&answer.answer.chars().count())
+                    && valid_answer_length(javascript_trim(&answer.answer))
             })
     }
 }
