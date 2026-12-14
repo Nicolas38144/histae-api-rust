@@ -91,9 +91,6 @@ edge, avec validation du certificat pour ce nom. La passerelle publique accepte 
 Les deux joignent RustFS via le réseau backend S3 interne. Le service RustFS et son administration
 restent sur ce réseau privé. Voir [certificats et initialisation du bucket](production-secrets.md).
 
-Pour une base existante avec SeaweedFS, suivre la [migration du bucket vers RustFS](rustfs-migration.md)
-avant de relancer la pile sur la nouvelle configuration.
-
 ```bash
 PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
 sudo python3 scripts/prepare-rustfs-secrets.py .secrets

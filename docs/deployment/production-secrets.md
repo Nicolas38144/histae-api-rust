@@ -85,4 +85,3 @@ sudo python3 scripts/prepare-rustfs-secrets.py .secrets
 ```
 
 Sur une installation neuve, le démarrage ordinaire exécute les deux services d’initialisation.
-Pour réutiliser un bucket SeaweedFS existant, suivre le [guide de migration](rustfs-migration.md).

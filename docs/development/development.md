@@ -54,9 +54,6 @@ Arrêter les conteneurs `api` et `outbox-worker` s’ils tournent déjà. Démar
 les effets asynchrones. Le binaire `maintenance` utilise le même mode pour une passe.
 L’API native lit les coordonnées hôte de `.env`, par exemple `POSTGRES_PORT=5433` si la pile
 expose ce port. L’API conteneurisée utilise `postgres:5432`.
-Lors d’une mise à jour depuis SeaweedFS en dev, arrêter l’ancien conteneur
-`histae-rust-dev-object-storage-1` pour libérer le port `8333`. RustFS utilise un nouveau volume.
-Les anciennes données de test restent dans le volume SeaweedFS.
 Les [tests](../../tests/README.md) détaillent isolation et dépendances par suite.
 
 <a id="charger-des-donnees-fictives"></a>
