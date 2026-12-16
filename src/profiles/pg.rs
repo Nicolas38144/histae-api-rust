@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use chrono::NaiveDate;
 use serde_json::Value;
 use sqlx::{PgConnection, Row as _};
@@ -74,16 +75,17 @@ impl ProfileStore for PgProfileRepository {
 
     fn upsert_profile(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         input: ProfileInput,
         legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
+        let user_id = actor.user_id;
         Box::pin(async move {
             self.database
                 .transaction(move |connection| {
                     Box::pin(async move {
                         let sensitive = input.sex.map(|_| ConsentType::SensitiveDataConsent);
-                        let lock = lock_legal_choices(connection, user_id, sensitive, &legal).await?;
+                        let lock = lock_legal_choices(connection, actor, sensitive, &legal).await?;
                         if lock != WriteOutcome::Updated {
                             return Ok(lock);
                         }
@@ -209,17 +211,18 @@ impl ProfileStore for PgProfileRepository {
 
     fn upsert_preferences(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         input: PreferencesInput,
         legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
+        let user_id = actor.user_id;
         Box::pin(async move {
             self.database
                 .transaction(move |connection| {
                     Box::pin(async move {
                         let lock = lock_legal_choices(
                             connection,
-                            user_id,
+                            actor,
                             Some(ConsentType::SensitiveDataConsent),
                             &legal,
                         )
@@ -256,10 +259,11 @@ impl ProfileStore for PgProfileRepository {
 
     fn upsert_presence(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         input: PresenceInput,
         legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
+        let user_id = actor.user_id;
         Box::pin(async move {
             let (latitude, longitude) =
                 super::location::coarse_coordinates(input.latitude, input.longitude);
@@ -268,7 +272,7 @@ impl ProfileStore for PgProfileRepository {
                     Box::pin(async move {
                         let lock = lock_legal_choices(
                             connection,
-                            user_id,
+                            actor,
                             Some(ConsentType::LocationConsent),
                             &legal,
                         )
@@ -362,11 +366,12 @@ impl ProfileStore for PgProfileRepository {
 
     fn record_consents(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::AccountActor,
         changes: Vec<VersionedConsentChange>,
         ip_address: String,
         user_agent: String,
     ) -> ProfileStoreFuture<'_, bool> {
+        let user_id = actor.user_id();
         Box::pin(async move {
             self.database
                 .transaction(move |connection| {
@@ -385,11 +390,18 @@ impl ProfileStore for PgProfileRepository {
                         if account.is_none() {
                             return Ok(false);
                         }
+                        crate::identity::pg_guards::lock_account_session(connection, &actor).await?;
                         for change in changes.iter().filter(|item| item.granted) {
-                            let current:bool=sqlx::query_scalar("SELECT fct_confirm_publication($1,$2,$3)")
-                                .bind(change.consent_type.as_str()).bind(&change.document_version).bind(change.document_confirmed)
-                                .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
-                            if !current {return Err(DatabaseError::LegalDocumentConflict);}
+                            let current: bool = sqlx::query_scalar("SELECT fct_confirm_publication($1,$2,$3)")
+                                .bind(change.consent_type.as_str())
+                                .bind(&change.document_version)
+                                .bind(change.document_confirmed)
+                                .fetch_one(&mut *connection)
+                                .await
+                                .map_err(map_sqlx_error)?;
+                            if !current {
+                                return Err(DatabaseError::LegalDocumentConflict);
+                            }
                         }
                         for change in changes {
                             let current = sqlx::query(
@@ -486,14 +498,15 @@ impl ProfileStore for PgProfileRepository {
 
 async fn lock_legal_choices(
     connection: &mut PgConnection,
-    user_id: Uuid,
+    actor: MobileActor,
     sensitive: Option<ConsentType>,
     legal: &LegalConfig,
 ) -> Result<WriteOutcome, DatabaseError> {
+    let user_id = actor.user_id;
     let account: Option<Uuid> = sqlx::query_scalar(
         r#"
         SELECT user_id FROM user_account
-        WHERE user_id = $1 AND deleted_at IS NULL
+        WHERE user_id = $1 AND deleted_at IS NULL AND NOT is_banned
         FOR UPDATE
         "#,
     )
@@ -504,6 +517,7 @@ async fn lock_legal_choices(
     if account.is_none() {
         return Ok(WriteOutcome::AccountNotFound);
     }
+    crate::identity::pg_guards::lock_session(connection, actor).await?;
     let mut required = ConsentType::ONBOARDING.to_vec();
     if let Some(sensitive) = sensitive {
         required.push(sensitive);

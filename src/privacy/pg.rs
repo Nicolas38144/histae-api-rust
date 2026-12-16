@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use sqlx::Row as _;
 use uuid::Uuid;
 
@@ -20,8 +21,9 @@ impl PgPrivacyStore {
 }
 
 impl PrivacyStore for PgPrivacyStore {
-    fn block(&self, blocker_id: Uuid, blocked_id: Uuid) -> PrivacyStoreFuture<'_, bool> {
+    fn block(&self, actor: MobileActor, blocked_id: Uuid) -> PrivacyStoreFuture<'_, bool> {
         Box::pin(async move {
+            let blocker_id = actor.user_id;
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
@@ -29,6 +31,10 @@ impl PrivacyStore for PgPrivacyStore {
                             connection, blocker_id, blocked_id,
                         )
                         .await?;
+                        // Match commands take this row before the account and session.
+                        sqlx::query("SELECT id FROM match_init WHERE user1_id=least($1::uuid,$2::uuid) AND user2_id=greatest($1::uuid,$2::uuid) FOR UPDATE")
+                            .bind(blocker_id).bind(blocked_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
+                        crate::identity::pg_guards::lock_actor(connection,actor).await?;
                         let target: Option<Uuid> = sqlx::query_scalar(
                             "SELECT user_id FROM user_account
                              WHERE user_id = $1 AND deleted_at IS NULL",
@@ -70,15 +76,30 @@ impl PrivacyStore for PgPrivacyStore {
         })
     }
 
-    fn unblock(&self, blocker_id: Uuid, blocked_id: Uuid) -> PrivacyStoreFuture<'_, ()> {
+    fn unblock(&self, actor: MobileActor, blocked_id: Uuid) -> PrivacyStoreFuture<'_, ()> {
         Box::pin(async move {
-            sqlx::query("DELETE FROM user_block WHERE blocker_id = $1 AND blocked_id = $2")
-                .bind(blocker_id)
-                .bind(blocked_id)
-                .execute(self.database.pool())
+            self.database
+                .transaction(|connection| {
+                    Box::pin(async move {
+                        crate::identity::pg_guards::lock_user_pair(
+                            connection,
+                            actor.user_id,
+                            blocked_id,
+                        )
+                        .await?;
+                        crate::identity::pg_guards::lock_actor(connection, actor).await?;
+                        sqlx::query(
+                            "DELETE FROM user_block WHERE blocker_id = $1 AND blocked_id = $2",
+                        )
+                        .bind(actor.user_id)
+                        .bind(blocked_id)
+                        .execute(connection)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                        Ok(())
+                    })
+                })
                 .await
-                .map_err(map_sqlx_error)?;
-            Ok(())
         })
     }
 

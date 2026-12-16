@@ -603,7 +603,7 @@
                     }
                   }
                 },
-                "description": "{ consents: [{ consent_type, granted }] } → the same enriched state."
+                "description": "Send the displayed document_version and document_language for each acceptance. Publication is required. On 409 legal_document_version_conflict, reload and ask again. Withdrawal of optional consent requires no proof."
               },
               "response": []
             }
@@ -2154,7 +2154,7 @@
                     }
                   ]
                 },
-                "description": "200 { blocks: [...] }, always with photo: null."
+                "description": "200 with blocks and optional next_cursor. Photo is always null. Limit from 1 to 100. Add the encoded cursor parameter for the next page."
               },
               "response": []
             },

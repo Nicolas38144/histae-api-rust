@@ -18,8 +18,12 @@ pub trait PhotoStore: Send + Sync {
         user_id: Uuid,
         photo: &'a ProcessedPhoto,
     ) -> PhotoStoreFuture<'a, bool>;
-    fn activate(&self, photo_id: Uuid, user_id: Uuid) -> PhotoStoreFuture<'_, bool>;
-    fn begin_delete(&self, user_id: Uuid) -> PhotoStoreFuture<'_, bool>;
+    fn activate(
+        &self,
+        photo_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
+    ) -> PhotoStoreFuture<'_, bool>;
+    fn begin_delete(&self, actor: crate::identity::AccountActor) -> PhotoStoreFuture<'_, bool>;
     fn begin_account_deletion(
         &self,
         user_id: Uuid,

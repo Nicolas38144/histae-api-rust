@@ -3,6 +3,10 @@
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -226,10 +230,14 @@ async fn token_acceptance_and_checkpointed_erasure_are_atomic_and_resumable()
             Duration::from_secs(600),
             Arc::new(FixedClock(now)),
         );
-        let replaced = deletion.issue(user_id).await?;
-        let active = deletion.issue(user_id).await?;
+        match_session::open_session(database.acquire().await?.as_mut(), user_id).await?;
+        let actor = histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(user_id));
+        let replaced = deletion.issue(actor.clone()).await?;
+        let active = deletion.issue(actor.clone()).await?;
         assert_eq!(
-            deletion.accept(user_id, &replaced.confirmation_token).await,
+            deletion
+                .accept(actor.clone(), &replaced.confirmation_token)
+                .await,
             Err(AccountDeletionError::InvalidOrExpiredToken)
         );
 
@@ -280,7 +288,9 @@ async fn token_acceptance_and_checkpointed_erasure_are_atomic_and_resumable()
         .execute(&mut *connection)
         .await?;
 
-        let accepted = deletion.accept(user_id, &active.confirmation_token).await?;
+        let accepted = deletion
+            .accept(actor.clone(), &active.confirmation_token)
+            .await?;
         let event_id: Uuid = sqlx::query_scalar(
             "SELECT id FROM outbox_event
              WHERE event_type = 'account.erase' AND aggregate_id = $1",

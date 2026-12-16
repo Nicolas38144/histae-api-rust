@@ -71,8 +71,16 @@ complètement demanderait de migrer les contrats d’erreur de tous les domaines
 | Envoi | Après les gardes HTTP, le dépôt verrouille le match, les deux comptes puis la famille de session de l’expéditeur. Contrôle du JWT, de la famille et de l’échéance après attente. Même garde pour les rejeux avant la recherche de la clé. |
 | Continuation | Le match, les comptes et la famille précèdent la lecture des accords requis, des abonnements et des portefeuilles. La pause de découverte ne retire aucun droit sur une conversation existante. |
 | Clôture | Verrou du match, puis du compte et de la famille de la personne qui clôture. Un partenaire banni ne peut pas empêcher la clôture. |
-| Accord | Verrou de compte puis éditions dans l’ordre des types. La preuve, le retrait de l’ancienne décision et les effacements associés sont atomiques. |
+| Accord | Verrou du compte, de la session puis verrou partagé de publication avant toute écriture positive. La preuve, le retrait de l’ancienne décision et les effacements associés sont atomiques. |
 | Intention d’achat | Une opération du port `purchase_account` sérialise la vérification des droits et la création ou récupération de l’identifiant sur le compte. La validation distante demeure hors transaction. |
+
+Les extracteurs transmettent l’acteur issu de la session authentifiée.
+Les [mutations sensibles](backend-audit.md#seconde-consolidation-sur-f4a23c52)
+ne font confiance à aucun identifiant de session fourni dans le corps.
+Le verrou partagé sur la famille compare propriétaire, révocation, échéance
+et validité du JWT à l’horloge SQL après attente. Sur les routes web communes,
+la session correspondante est verrouillée par propriétaire et empreinte.
+Aucun verrou SQL ne couvre un échange avec un store ou RustFS.
 
 Pour ces opérations de conversation, une révocation déjà validée lors de la
 prise du verrou entraîne un refus. Sinon, l’opération concurrente attend
@@ -100,7 +108,7 @@ effectués doivent rester réconciliables même pendant un ban.
 | Expiration, blocage ou déblocage, ban ou déban, suppression logique et retrait d’un consentement | Même outbox, `matches.invalidated` sans indication du motif ni de l’autre compte | Éviction des données privées et relecture |
 | Création du match, révélation positive, accord de continuation | Signal direct après commit | Relecture des droits avant affichage |
 | Création et lecture de messages | Signal direct et état canonique PostgreSQL. Les notifications push suivent leur propre file | Relire les pages, dédupliquer par identifiant |
-| Abonnement | `subscription.updated` opportuniste. Vérification et réconciliation des transactions persistantes indépendantes du SSE | Relire les droits et le quota |
+| Abonnement | `subscription.updated` via l’outbox transactionnelle sur changement de l’état présenté. Réconciliation indépendante du SSE | Relire les droits et le quota |
 
 L’assemblage API active la livraison différée des invalidations pour éviter
 l’ancien envoi direct concurrent. Le worker publie sans s’abonner lui-même.
@@ -109,6 +117,30 @@ charges ne contiennent ni texte privé, ni numéro, ni URL. Une publication
 reçue par une instance ne garantit aucune livraison au téléphone, ni à
 toutes les autres instances. Une publication sans abonné est réessayable.
 L’échec ultérieur de l’acquittement peut produire un doublon.
+
+Les trois triggers d’abonnement couvrent les achats vérifiés, le plan interne
+et les cadeaux. Changement de statut, échéance, renouvellement automatique,
+remplacement ou retrait déclenchent une relecture. Une nouvelle vérification
+identique, une planification ou un acquittement technique seuls ne la déclenchent
+pas. Une clé par transaction et destinataire évite les doublons lors d’un
+remplacement. Aucun signal direct supplémentaire. PostgreSQL décide des droits.
+
+Le relais de lecture peut rester sain alors que le worker ne peut plus publier.
+Le passage terminal d’une invalidation en `dead_letter` remplace alors un UUID
+dans `realtime_loss` pour le destinataire encore actif, dans le même commit.
+Cette table conserve au plus une ligne par compte, sans contenu métier. Une
+suppression physique du compte la supprime aussi. La purge de la file ne
+réinitialise pas le marqueur. Une enveloppe sans destinataire valide ne peut
+pas être ciblée et requiert un diagnostic opérateur.
+
+Après admission et avant `connected`, le serveur lit la session, ce marqueur
+et le droit effectif. Il compare ce dernier et le marqueur à chaque contrôle
+de session (25 secondes en fonctionnement normal). Un changement, une
+révocation ou un contrôle en erreur ferment le flux. Une échéance naturelle
+peut ainsi provoquer une relecture sans callback du store. Le client relit à
+chaque connexion, y compris si la perte précède la prise de référence.
+Le marqueur ne détecte pas la perte silencieuse d’un événement publié avec
+succès. Les délais de retry, de reconnexion et de relecture restent à ajouter.
 
 Le relais d’API réabonne la connexion dédiée après fin de flux, expiration
 de la sonde, saturation ou message invalide. Un jeton annulable par génération

@@ -128,7 +128,7 @@ async fn update_consents(
     state
         .service
         .update_consents_in(
-            identity.account.user_id,
+            crate::identity::AccountActor::Mobile(identity.actor()),
             body.consents,
             client_ip.to_string(),
             user_agent,
@@ -177,7 +177,7 @@ async fn update_profile(
     state
         .service
         .update_profile(
-            identity.account.user_id,
+            identity.actor(),
             body.firstname,
             body.birthdate,
             body.sex,
@@ -224,7 +224,7 @@ async fn update_preferences(
     state
         .service
         .update_preferences(
-            identity.account.user_id,
+            identity.actor(),
             body.min_age,
             body.max_age,
             body.max_distance_km,
@@ -256,7 +256,7 @@ async fn update_presence(
 ) -> Result<Json<MessageResponse>, ApiError> {
     state
         .service
-        .update_presence(identity.account.user_id, body.latitude, body.longitude)
+        .update_presence(identity.actor(), body.latitude, body.longitude)
         .await
         .map_err(profile_error)?;
     Ok(Json(MessageResponse {

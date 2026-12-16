@@ -54,6 +54,7 @@ résolues avant l’envoi. Après les essais, supprimer les tokens/cookies/jeton
 
 ### Éditions et blocages
 
+Pour les accords explicites, [publier les éditions](../docs/database/adoption.md) côté serveur avant le test.
 Dans chaque collection, remplir les variables `<consent_type>Version` et
 `<consent_type>Language` à partir de `required_document_version` et
 `document_language` du GET. Exemple pour la localisation, `location_consentVersion`

@@ -26,17 +26,18 @@ impl AccountDeletionStore for PgErasureRepository {
                     Box::pin(async move {
                         let account = sqlx::query_scalar::<_, Uuid>(
                             "SELECT user_id FROM user_account
-                             WHERE user_id = $1 AND deleted_at IS NULL FOR UPDATE",
+                             WHERE user_id = $1 AND deleted_at IS NULL AND NOT is_banned FOR UPDATE",
                         )
-                        .bind(token.user_id)
+                        .bind(token.actor.user_id())
                         .fetch_optional(&mut *connection)
                         .await
                         .map_err(map_sqlx_error)?;
                         if account.is_none() {
                             return Ok(false);
                         }
+                        crate::identity::pg_guards::lock_account_session(connection,&token.actor).await?;
                         sqlx::query("DELETE FROM account_deletion_token WHERE user_id = $1")
-                            .bind(token.user_id)
+                            .bind(token.actor.user_id())
                             .execute(&mut *connection)
                             .await
                             .map_err(map_sqlx_error)?;
@@ -46,7 +47,7 @@ impl AccountDeletionStore for PgErasureRepository {
                              VALUES ($1, $2, $3, $4)",
                         )
                         .bind(token.id)
-                        .bind(token.user_id)
+                        .bind(token.actor.user_id())
                         .bind(token.token_hash)
                         .bind(token.expires_at)
                         .execute(&mut *connection)
@@ -61,18 +62,19 @@ impl AccountDeletionStore for PgErasureRepository {
 
     fn accept(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::AccountActor,
         token_id: Uuid,
         token_hash: String,
         now: chrono::DateTime<chrono::Utc>,
     ) -> AccountDeletionFuture<'_, Option<AcceptedErasure>> {
+        let user_id = actor.user_id();
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
                         let account = sqlx::query_scalar::<_, Uuid>(
                             "SELECT user_id FROM user_account
-                             WHERE user_id = $1 AND deleted_at IS NULL FOR UPDATE",
+                             WHERE user_id = $1 AND deleted_at IS NULL AND NOT is_banned FOR UPDATE",
                         )
                         .bind(user_id)
                         .fetch_optional(&mut *connection)
@@ -81,10 +83,11 @@ impl AccountDeletionStore for PgErasureRepository {
                         if account.is_none() {
                             return Ok(None);
                         }
+                        crate::identity::pg_guards::lock_account_session(connection,&actor).await?;
                         let consumed = sqlx::query(
                             "DELETE FROM account_deletion_token
                              WHERE id = $1 AND user_id = $2 AND token_hash = $3
-                               AND expires_at > $4",
+                               AND expires_at > GREATEST($4,clock_timestamp())",
                         )
                         .bind(token_id)
                         .bind(user_id)

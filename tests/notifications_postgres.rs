@@ -75,6 +75,13 @@ fn local_config() -> Result<PostgresConfig, FixtureError> {
     })
 }
 
+fn device_actor(user_id: Uuid, session_id: Uuid) -> histae_api_rust::identity::mobile::MobileActor {
+    histae_api_rust::identity::mobile::MobileActor {
+        user_id,
+        session_id,
+        access_expires_at_seconds: u64::MAX,
+    }
+}
 async fn fixture(
     database: &Database,
     user_id: Uuid,
@@ -155,8 +162,7 @@ async fn devices_and_notification_jobs_preserve_transactions_deduplication_and_e
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
         let first = repository
             .register(
-                user_id,
-                sessions[0],
+                device_actor(user_id, sessions[0]),
                 DeviceRegistration {
                     language: None,
                     token: format!("provider-token-{user_id}"),
@@ -168,8 +174,7 @@ async fn devices_and_notification_jobs_preserve_transactions_deduplication_and_e
             .ok_or(FixtureError("first_device"))?;
         let reassigned = repository
             .register(
-                user_id,
-                sessions[0],
+                device_actor(user_id, sessions[0]),
                 DeviceRegistration {
                     language: None,
                     token: format!("provider-token-{user_id}"),
@@ -186,8 +191,7 @@ async fn devices_and_notification_jobs_preserve_transactions_deduplication_and_e
 
         let revoked_device = repository
             .register(
-                user_id,
-                sessions[1],
+                device_actor(user_id, sessions[1]),
                 DeviceRegistration {
                     language: None,
                     token: format!("provider-revoked-{user_id}"),
@@ -222,8 +226,7 @@ async fn devices_and_notification_jobs_preserve_transactions_deduplication_and_e
         assert!(
             repository
                 .register(
-                    user_id,
-                    sessions[1],
+                    device_actor(user_id, sessions[1]),
                     DeviceRegistration {
                         language: None,
                         token: format!("provider-rejected-{user_id}"),
@@ -234,8 +237,17 @@ async fn devices_and_notification_jobs_preserve_transactions_deduplication_and_e
                 .await?
                 .is_none()
         );
-        assert!(!repository.remove(Uuid::new_v4(), first.id).await?);
-        assert!(!repository.remove(user_id, Uuid::new_v4()).await?);
+        assert!(matches!(
+            repository
+                .remove(device_actor(Uuid::new_v4(), sessions[0]), first.id)
+                .await,
+            Err(DatabaseError::AccountUnavailable)
+        ));
+        assert!(
+            !repository
+                .remove(device_actor(user_id, sessions[0]), Uuid::new_v4())
+                .await?
+        );
 
         let source_id = Uuid::new_v4().hyphenated().to_string();
         let intent = NotificationIntent::NewMessage {
@@ -356,7 +368,11 @@ async fn devices_and_notification_jobs_preserve_transactions_deduplication_and_e
         assert_eq!(created_outbox_ids.len(), 4);
         drop(query_connection);
 
-        assert!(repository.remove(user_id, first.id).await?);
+        assert!(
+            repository
+                .remove(device_actor(user_id, sessions[0]), first.id)
+                .await?
+        );
         let mut query_connection = database.acquire().await?;
         let remaining_deliveries: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM notification_push_delivery delivery
@@ -405,12 +421,12 @@ async fn push_device_limits_and_binding_changes_apply_to_queued_deliveries()
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let mut initial = Vec::new();
         for (index, session_id) in sessions[..2].iter().copied().enumerate() {
-            initial.push(devices.register(user_id, session_id, registration(index)).await?
+            initial.push(devices.register(device_actor(user_id,session_id), registration(index)).await?
                 .ok_or(FixtureError("initial_device"))?);
         }
         let (left, right) = tokio::join!(
-            devices.register(user_id, sessions[2], registration(2)),
-            devices.register(user_id, sessions[3], registration(3)),
+            devices.register(device_actor(user_id,sessions[2]), registration(2)),
+            devices.register(device_actor(user_id,sessions[3]), registration(3)),
         );
         let (empty_slot, third_device) = match (left, right) {
             (Ok(Some(device)), Err(DeviceError::AccountLimitReached)) => (3, device),
@@ -449,7 +465,7 @@ async fn push_device_limits_and_binding_changes_apply_to_queued_deliveries()
             (*device == device_id).then_some(*job)).ok_or(FixtureError("device_job"));
 
         let replaced_job = job_for(initial[1].id)?;
-        let replacement = devices.register(user_id, sessions[1], registration(4)).await?
+        let replacement = devices.register(device_actor(user_id,sessions[1]), registration(4)).await?
             .ok_or(FixtureError("replacement_device"))?;
         assert_ne!(replacement.id, initial[1].id);
         assert_eq!(devices.list(user_id).await?.len(), 3);
@@ -458,27 +474,27 @@ async fn push_device_limits_and_binding_changes_apply_to_queued_deliveries()
         let transferred_job = job_for(initial[0].id)?;
         let previous = delivery.find_deliverable(transferred_job).await?
             .ok_or(FixtureError("original_delivery"))?;
-        let other_device = devices.register(other_user, other_session, registration(5)).await?
+        let other_device = devices.register(device_actor(other_user,other_session), registration(5)).await?
             .ok_or(FixtureError("other_device"))?;
-        assert_eq!(devices.register(other_user, other_session, registration(0)).await,
+        assert_eq!(devices.register(device_actor(other_user,other_session), registration(0)).await,
             Err(DeviceError::TokenConflict));
         assert_eq!(devices.list(other_user).await?[0].id, other_device.id);
         assert!(delivery.find_deliverable(transferred_job).await?.is_some());
-        assert!(!devices.remove(other_user, previous.device_id).await?);
+        assert!(!devices.remove(device_actor(other_user,other_session), previous.device_id).await?);
 
-        let moved = devices.register(user_id, opened_session, registration(0)).await?
+        let moved = devices.register(device_actor(user_id,opened_session), registration(0)).await?
             .ok_or(FixtureError("same_account_device"))?;
         assert_ne!(moved.id, previous.device_id);
         assert!(delivery.find_deliverable(transferred_job).await?.is_none());
-        assert!(devices.remove(user_id, moved.id).await?);
-        let transferred = devices.register(other_user, other_session, registration(0)).await?
+        assert!(devices.remove(device_actor(user_id,opened_session), moved.id).await?);
+        let transferred = devices.register(device_actor(other_user,other_session), registration(0)).await?
             .ok_or(FixtureError("transferred_device"))?;
         assert_ne!(transferred.id, previous.device_id);
         assert!(delivery.find_deliverable(transferred_job).await?.is_none());
         delivery.remove_registration(previous.device_id, &previous.token).await?;
         assert_eq!(devices.list(other_user).await?[0].id, transferred.id);
-        assert!(devices.remove(other_user, transferred.id).await?);
-        let returned = devices.register(user_id, sessions[0], registration(0)).await?
+        assert!(devices.remove(device_actor(other_user,other_session), transferred.id).await?);
+        let returned = devices.register(device_actor(user_id,sessions[0]), registration(0)).await?
             .ok_or(FixtureError("returned_device"))?;
         assert_ne!(returned.id, previous.device_id);
         assert!(delivery.find_deliverable(transferred_job).await?.is_none());
@@ -490,14 +506,14 @@ async fn push_device_limits_and_binding_changes_apply_to_queued_deliveries()
             .bind(third_device.session_id).execute(&mut *connection).await?;
         drop(connection);
         assert!(delivery.find_deliverable(revoked_job).await?.is_none());
-        assert!(devices.register(user_id, opened_session, registration(empty_slot)).await?.is_some());
+        assert!(devices.register(device_actor(user_id,opened_session), registration(empty_slot)).await?.is_some());
         let active_devices = devices.list(user_id).await?;
         assert_eq!(active_devices.len(), 3);
         assert!(active_devices.iter().all(|device| device.id != third_device.id));
 
         let (first_claim, other_claim) = tokio::join!(
-            devices.register(user_id, sessions[0], registration(6)),
-            devices.register(other_user, other_session, registration(6)),
+            devices.register(device_actor(user_id,sessions[0]), registration(6)),
+            devices.register(device_actor(other_user,other_session), registration(6)),
         );
         assert!(matches!((first_claim, other_claim),
             (Ok(Some(_)), Err(DeviceError::TokenConflict)) |

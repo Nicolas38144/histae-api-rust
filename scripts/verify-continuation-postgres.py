@@ -143,24 +143,24 @@ def main():
                            "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                            "--entrypoint", "/app/bin/db-migrate", args.api_image,
                            failure_message=f"Migration with local API image {args.api_image} failed")
+            def owner_sql(statement):
+                return docker(
+                    "exec", "-i", name, "sh", "-ec",
+                    'export PGPASSWORD="$HISTAE_BOOTSTRAP_MIGRATE_PASSWORD"; '
+                    'exec psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U histae_migrate -d histae-dev',
+                    input_text=statement,
+                    failure_message="Isolated migration owner SQL failed",
+                )
+
             if not args.verify_discovery_location_upgrade:
                 migrate()
             else:
-                def location_sql(statement):
-                    return docker(
-                        "exec", "-i", name, "sh", "-ec",
-                        'export PGPASSWORD="$HISTAE_BOOTSTRAP_MIGRATE_PASSWORD"; '
-                        'exec psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U histae_migrate -d histae-dev',
-                        input_text=statement,
-                        failure_message="Discovery location upgrade verification failed",
-                    )
-
                 # Install the historical schema before introducing the ledger.
-                location_sql("BEGIN; SET LOCAL histae.seed_fake_users='off';\n"
+                owner_sql("BEGIN; SET LOCAL histae.seed_fake_users='off';\n"
                              + (ROOT / "db/001_schema_postgres.sql").read_text()
                              + (ROOT / "db/002_insert_postgres.sql").read_text() + "\nCOMMIT;")
                 user = uuid.uuid4()
-                location_sql(f"""
+                owner_sql(f"""
                     INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
                         VALUES('{user}','location-fixture-{user}',''::bytea);
                     INSERT INTO user_presence(user_id,latitude,longitude,is_location_fresh,updated_at,location_changed_at)
@@ -171,12 +171,12 @@ def main():
                 """)
                 snapshot = ("SELECT row_to_json(p) FROM user_presence p "
                             f"WHERE user_id='{user}'")
-                before = location_sql(snapshot)
+                before = owner_sql(snapshot)
                 migrate()
                 migrate()
-                if not before or before != location_sql(snapshot):
+                if not before or before != owner_sql(snapshot):
                     raise VerificationError("Location upgrade rewrote the original zone or timestamps")
-                location_sql("""
+                owner_sql("""
                     INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
                         SELECT uuidv7(),'location-plan-' || n,''::bytea FROM generate_series(1, 5000) n;
                     INSERT INTO user_presence(user_id,latitude,longitude,is_location_fresh,updated_at)
@@ -201,7 +201,7 @@ def main():
                 old = spatial_plan("1 hour", "is_location_fresh AND")
                 new = spatial_plan("24 hours")
                 # Alternate treatments on one connection and omit the first pair from the median.
-                plans = location_sql((old + new) * 6)
+                plans = owner_sql((old + new) * 6)
                 plan_checks = [
                     ("1-hour policy", "idx_user_presence_geography"),
                     ("24-hour policy", "idx_user_presence_discovery_geography"),
@@ -214,12 +214,12 @@ def main():
                         raise VerificationError(f"Spatial prefilter did not use the expected GiST index for the {label}")
                     median = statistics.median(map(float, executions[offset + 2::2]))
                     print(f"{label} on 5,001 synthetic zones: {index}, warm median {median:.3f} ms.", flush=True)
-                location_sql("DELETE FROM user_account WHERE phone_number_hash LIKE 'location-plan-%'")
-                if location_sql("SELECT (fct_run_privacy_retention(clock_timestamp(), 1, 60, 3600))[2]") != "1":
+                owner_sql("DELETE FROM user_account WHERE phone_number_hash LIKE 'location-plan-%'")
+                if owner_sql("SELECT (fct_run_privacy_retention(clock_timestamp(), 1, 60, 3600))[2]") != "1":
                     raise VerificationError("Configured zone retention did not remove the two-hour-old fixture")
-                if location_sql(snapshot):
+                if owner_sql(snapshot):
                     raise VerificationError("Expired zone was not removed")
-                location_sql(f"DELETE FROM user_account WHERE user_id='{user}'")
+                owner_sql(f"DELETE FROM user_account WHERE user_id='{user}'")
                 print("Discovery upgrade retained the original row and timestamps.", flush=True)
 
             for job in ("outbox", "maintenance"):
@@ -263,6 +263,9 @@ def main():
             )
             environment.setdefault("CARGO_BUILD_JOBS", "2")
             selected = args.test or (TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS))
+            if "localization_postgres" in selected:
+                # The application role never publishes an edition.
+                owner_sql("INSERT INTO legal_publication(consent_type,document_version) VALUES ('location_consent','location-v1')")
             for administrator_fixture in (False, True):
                 targets = [target for target in selected if target not in POSTGRES_FILTERS and (target in ADMIN_TESTS) == administrator_fixture]
                 if not targets:

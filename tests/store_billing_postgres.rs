@@ -1,4 +1,8 @@
 #![cfg(feature = "postgres-integration")]
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
 
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
@@ -84,6 +88,9 @@ async fn insert_user(database: &Database, user_id: Uuid) -> Result<(), DatabaseE
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
+    match_session::open_session(&mut connection, user_id)
+        .await
+        .map_err(map_sqlx_error)?;
     Ok(())
 }
 
@@ -153,7 +160,11 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
     let event = Uuid::new_v4();
     let snapshot = snapshot(
         provider,
-        stores.purchase_account(user_id).await?.id.to_string(),
+        stores
+            .purchase_account(match_actor::actor(user_id))
+            .await?
+            .id
+            .to_string(),
         "100".into(),
     );
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -281,8 +292,8 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     insert_user(&db, second).await?;
     let stores = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
     let (account, parallel) = tokio::try_join!(
-        stores.purchase_account(first),
-        stores.purchase_account(first)
+        stores.purchase_account(match_actor::actor(first)),
+        stores.purchase_account(match_actor::actor(first))
     )?;
     assert_eq!(account.id, parallel.id);
     assert_eq!(account.google_id, parallel.google_id);
@@ -322,7 +333,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
         .unwrap();
     assert!(subscription.access_granted);
     assert!(matches!(
-        stores.purchase_account(first).await,
+        stores.purchase_account(match_actor::actor(first)).await,
         Err(StoreError::AlreadySubscribed)
     ));
     assert_eq!(subscription.provider, Some(SubscriptionProvider::AppStore));
@@ -659,7 +670,7 @@ async fn native_entitlement_does_not_start_before_the_paid_period()
     let user = Uuid::new_v4();
     insert_user(&db, user).await?;
     let repo = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
-    let account = repo.purchase_account(user).await?;
+    let account = repo.purchase_account(match_actor::actor(user)).await?;
     let now = repo.observed_at().await?;
     let mut future = snapshot(
         StoreProvider::AppStore,
@@ -823,5 +834,52 @@ async fn website_service_keeps_identity_otp_and_session_authorization_together()
         .bind(hash)
         .execute(&mut *db.acquire().await?)
         .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscription_invalidation_tracks_state_changes_without_provider_details()
+-> Result<(), Box<dyn std::error::Error>> {
+    let db = Database::connect(&postgres_config()?).await?;
+    let user = Uuid::new_v4();
+    insert_user(&db, user).await?;
+    let repo = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
+    let account = repo.purchase_account(match_actor::actor(user)).await?;
+    let active = snapshot(
+        StoreProvider::AppStore,
+        account.id.to_string(),
+        Uuid::new_v4().to_string(),
+    );
+    let mut renewal = active.clone();
+    renewal.expires_at += TimeDelta::days(30);
+    let mut canceled = renewal.clone();
+    canceled.auto_renew = false;
+    let mut revoked = canceled.clone();
+    revoked.status = "revoked".into();
+    let at = repo.observed_at().await?;
+    for (snapshot, seconds, expected) in [
+        (active.clone(), 0, 1),
+        (active.clone(), 1, 1),
+        (renewal, 2, 2),
+        (canceled, 3, 3),
+        (revoked, 4, 4),
+        (active, 0, 4),
+    ] {
+        repo.apply(
+            snapshot,
+            "synthetic-apple".into(),
+            Some(user),
+            at + TimeDelta::seconds(seconds),
+        )
+        .await?;
+        let (count, minimal): (i64, bool) = sqlx::query_as(
+            "SELECT count(*), coalesce(bool_and(payload - ARRAY['subscription','user_id','occurred_at'] = '{}'::jsonb),false)
+             FROM outbox_event WHERE event_type='realtime.invalidate'
+             AND payload->>'user_id'=$1 AND payload->'subscription'='true'::jsonb"
+        ).bind(user.to_string()).fetch_one(&mut *db.acquire().await?).await?;
+        assert_eq!(count, expected);
+        assert!(minimal);
+    }
+    cleanup(&db, &[user]).await?;
     Ok(())
 }

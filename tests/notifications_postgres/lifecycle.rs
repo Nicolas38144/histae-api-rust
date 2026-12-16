@@ -11,7 +11,7 @@ async fn push_deadlines_follow_match_and_recipient_session_and_replies_expire_wi
     fixture(&database, users[1], &[]).await?;
     let result: Result<(), Box<dyn std::error::Error>> = async {
         PgNotificationRepository::new(database.clone())
-            .register(users[0], session_id, DeviceRegistration {
+            .register(device_actor(users[0],session_id), DeviceRegistration {
                 language: None,
                 token: format!("deadline-{}", users[0]),
                 platform: DevicePlatform::Android,
@@ -88,7 +88,7 @@ async fn lifecycle_notifications_recheck_names_choices_reveals_replies_and_sessi
     let delivery = PgNotificationDeliveryStore::new(database.clone());
     let result: Result<(), Box<dyn std::error::Error>> = async {
         for (index, session) in sessions.into_iter().enumerate() {
-            devices.register(users[0], session, DeviceRegistration { language: Some(histae_api_rust::localization::Language::Fr),
+            devices.register(device_actor(users[0],session), DeviceRegistration { language: Some(histae_api_rust::localization::Language::Fr),
                 token: format!("lifecycle-{index}-{}",users[0]), platform: DevicePlatform::Android, app_version: None }).await?;
         }
         let match_id = Uuid::new_v4();

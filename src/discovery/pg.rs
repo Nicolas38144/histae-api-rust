@@ -99,20 +99,31 @@ impl DiscoveryRepository for PgDiscoveryRepository {
         })
     }
 
-    fn set_paused(&self, user_id: Uuid, paused: bool) -> DiscoveryStoreFuture<'_, bool> {
+    fn set_paused(
+        &self,
+        actor: crate::identity::mobile::MobileActor,
+        paused: bool,
+    ) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async move {
-            let mut connection = self.database.acquire().await?;
-            sqlx::query_scalar::<_, bool>(
-                "UPDATE user_account SET discovery_paused=$2
-                 WHERE user_id=$1 AND deleted_at IS NULL AND NOT is_banned
-                 RETURNING discovery_paused",
-            )
-            .bind(user_id)
-            .bind(paused)
-            .fetch_optional(&mut *connection)
-            .await
-            .map_err(map_sqlx_error)?
-            .ok_or_else(|| crate::infra::postgres::DatabaseError::AccountUnavailable.into())
+            self.database
+                .transaction(|connection| {
+                    Box::pin(async move {
+                        crate::identity::pg_guards::lock_active_owner(connection, actor.user_id)
+                            .await?;
+                        crate::identity::pg_guards::lock_session(connection, actor).await?;
+                        sqlx::query_scalar(
+                            "UPDATE user_account SET discovery_paused=$2 WHERE user_id=$1
+                         RETURNING discovery_paused",
+                        )
+                        .bind(actor.user_id)
+                        .bind(paused)
+                        .fetch_one(connection)
+                        .await
+                        .map_err(map_sqlx_error)
+                        .map_err(Into::into)
+                    })
+                })
+                .await
         })
     }
 
@@ -272,12 +283,13 @@ impl PgSwipeStore {
 
     async fn record_while_active(
         &self,
-        actor_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
         lease: &ActivityLease,
         legal: LegalConfig,
     ) -> Result<RecordedSwipe, DiscoveryStoreError> {
+        let actor_id = actor.user_id;
         lease.assert_held()?;
         let now = Utc::now();
         let expires_at = now + TimeDelta::days(SWIPE_RETENTION_DAYS);
@@ -352,6 +364,7 @@ impl PgSwipeStore {
                     if !eligible.contains(&target_id) {
                         return Err(DiscoveryStoreError::CandidateNotFound);
                     }
+                    crate::identity::pg_guards::lock_session(connection,actor).await?;
                     if let Some(stored) = sqlx::query_scalar::<_, String>(
                         "INSERT INTO swipe_decision
                          (actor_id, target_id, decision, swiped_at, expires_at)
@@ -420,11 +433,12 @@ impl PgSwipeStore {
 impl SwipeStore for PgSwipeStore {
     fn record(
         &self,
-        actor_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
         legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
+        let actor_id = actor.user_id;
         let activity = self.activity.clone();
         let store = self.clone();
         let legal = legal.clone();
@@ -433,7 +447,7 @@ impl SwipeStore for PgSwipeStore {
                 .run(&[actor_id, target_id], move |lease| {
                     Box::pin(async move {
                         store
-                            .record_while_active(actor_id, target_id, decision, lease, legal)
+                            .record_while_active(actor, target_id, decision, lease, legal)
                             .await
                     })
                 })

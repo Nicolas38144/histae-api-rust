@@ -1,6 +1,11 @@
 # Consolidation backend
 
-La vérification finale porte sur main, `911e9c6f7e2d593735cfeb9b7d9d66d893bfd125`,
+L’état courant, les huit chantiers et les résultats de la version 005 figurent
+dans la [seconde consolidation](#seconde-consolidation-sur-f4a23c52).
+
+## Première consolidation et matrice historique
+
+La première vérification porte sur main, `911e9c6f7e2d593735cfeb9b7d9d66d893bfd125`,
 avec les modifications locales décrites ici, crate 0.1.0, Rust 1.88.0.
 L’examen a commencé sur `12b8df0`. La mise à jour vers la référence demandée
 a retiré les anciens outils de migration SeaweedFS et actualisé les notices.
@@ -251,3 +256,138 @@ Les tests npm utilisent des serveurs simulés. L’installation hors ligne a
 signalé deux dépendances dépréciées, `node-domexception` et `jsrsasign`.
 Elle ne constitue pas un audit des avis publiés. Les contrôles npm et pnpm
 en ligne restent à exécuter dans la CI. `cargo-audit` était absent du poste.
+
+## Seconde consolidation sur f4a23c52
+
+État initial propre, crate 0.1.0, socle 001 + 002 et migrations 003 et 004 déjà versionnés.
+Les constats ci-dessous complètent la matrice historique.
+
+| Mutation | Autorisation initiale | Point d’autorisation transactionnel | Risque concurrent | Garantie |
+|---|---|---|---|---|
+| Profil, position, préférences | Identifiant puis compte et consentements | Compte verrouillé puis famille | Révocation, ban | Contrôle propriétaire, dates et consentements sous verrou |
+| Consentements | Compte actif | Compte puis famille et publications du lot | Révocation, édition divergente | Retrait sans condition de version, transaction indivisible |
+| Blocage, déblocage | Identifiant, paire pour le blocage | Paire puis match éventuel, compte et famille | Révocation, création de match | Sérialiser les deux sens, préserver le déblocage après suppression de la cible |
+| Messages et continuation | MatchActor | Match, comptes ordonnés, famille | Révocation | Conserver la garde existante |
+| Déconnexion globale ou ciblée | Identité et famille | Compte puis famille courante dans mobile/pg.rs | Rejeu concurrent | Maintenir le verrou et la vérification du propriétaire |
+| Découverte, pause et swipe | Identité et éligibilité | Après verrouillage métier, contrôle de la famille avant décision | Pause, session révoquée | Le match issu de deux décisions valides reste un effet autorisé |
+| Appareils et notifications | Famille déjà vérifiée à l’enregistrement, UUID ailleurs | Match pour le silence, compte puis famille | Recréation de jeton ou réglage après déconnexion | Respecter propriétaire, expiration et participation |
+| Langue et demandes de droits | UUID connecté | Compte puis famille | Écriture après révocation | Pas de nouvelle obligation d’onboarding ou d’accord |
+| Photos | Identité et profil | Compte et session à la réservation, à l’activation et au retrait | Révocation pendant le stockage | Objet provisoire non publiable après refus, nettoyage différé |
+| Effacement et retraits web | Identité et jeton propre à l’action | Compte, famille mobile ou session web, jeton si nécessaire | Déconnexion avant validation | Une suppression acceptée continue indépendamment de la session |
+| Intention d’achat | Compte et droits | Compte puis famille avant attribution de l’identifiant | Intention après révocation | Conserver la sérialisation des intentions et refuser une session invalide |
+| Vérification, callbacks et réconciliation | Preuve fournisseur et rattachement | Écriture conditionnelle sur propriétaire, référence et observation | Paiement déjà effectué pendant une déconnexion | Conserver la projection légitime et refuser une observation plus ancienne |
+
+La décision d’autorisation a lieu après acquisition des verrous nécessaires au
+contrôle d’identité et lecture de l’horloge SQL. Toute révocation déjà validée
+à ce point empêche la mutation. Une révocation qui arrive ensuite attend la fin
+de la transaction. L’expiration ne défait pas rétroactivement une commande
+autorisée. Les critères métier restent propres aux dépôts. Les retraits
+facultatifs n’exigent pas de nouvelle édition. Les lectures ordinaires,
+notifications système, exports déjà demandés et réconciliations ne prennent
+pas systématiquement un verrou de famille. Les URL déjà signées restent
+utilisables jusqu’à 60 secondes.
+
+### Résultats de la seconde mission
+
+Les lignes 01 à 20 ci-dessus décrivent la première livraison. Pour le
+comportement courant, les lignes suivantes et la [procédure 005](../database/adoption.md)
+remplacent notamment les anciennes observations sur l’épinglage du premier
+accord et l’absence d’audit RustSec.
+
+| Identifiant | Diagnostic | Preuves | Correction | Fichiers | Tests | Statut |
+|---|---|---|---|---|---|---|
+| FIX-01 | Des écritures ne recevaient que l’UUID après le contrôle HTTP | Attentes PostgreSQL observées avec `pg_blocking_pids` puis révocation, expiration, ban ou suppression | Acteur issu de l’extracteur, contrôle sous verrou, ordre paire et match avant compte et session | `identity/pg_guards.rs`, `identity/mobile/mod.rs`, dépôts et services de la matrice | `profiles_postgres/identity.rs`, `matches_postgres`, `discovery_postgres`, `account_erasure_postgres`, `notifications_postgres`, `media_integration`, `privacy_rights_postgres` | Vérifié localement sur les scénarios indiqués |
+| FIX-02 | Une panne du producteur peut laisser une connexion de lecture saine | Trois échecs définitifs sans coupure du lecteur et retour au droit initial | Marqueur durable par compte, comparaison au contrôle de session, fermeture ciblée et reprise sur connected | `db/005_consistency.sql`, `identity/mobile/pg.rs`, `notifications/sse.rs` | `outbox_postgres::assert_stream_recovery`, `sse_contract`, `redis_integration` | Fermeture et reconnexion vérifiées, relecture sur appareil à valider |
+| FIX-03 | Signal direct après commit et absence de signal à l’expiration naturelle | L’ancien service abandonnait le résultat de publication | Outbox par transaction et compte, contrôle du droit effectif à chaque contrôle SSE, suppression du second émetteur | 005, `billing/stores`, `notifications/delivery.rs`, `app/outbox.rs` | `store_billing_postgres`, `outbox_postgres`, `complimentary_premium_postgres`, Node | Projections et pannes simulées vérifiées, stores externes à valider |
+| FIX-04 | La fonction 003 autorisait le premier client explicite à créer la publication | Une édition absente pouvait être insérée par la fonction de validation | 005 remplace la fonction par une lecture sous verrou partagé, y compris table vide. Accord explicite absent ou divergent refusé en 409 | 005, `profiles/pg.rs`, `infra/migrations.rs` | `outbox_postgres::assert_publication_barrier`, `localization_postgres`, `profiles_contract` | Vérifié localement, approbation des textes externe |
+| FIX-05 | La fin du format historique n’avait pas de commande explicite | Preuve historique distincte déjà présente en 003 | Mode compatible par défaut, option propriétaire par type, contrôle avant écriture du lot | 005, `docs/api/mobile-transition.md`, `docs/database/adoption.md` | `localization_postgres`, `profiles_contract`, `outbox_postgres` | Vérifié, mode strict non activé |
+| OPS-01 | Aucune veille automatisée de Cargo.lock | Audit brut initial de 367 paquets, 10 avis de vulnérabilité et 5 versions retirées | Verrous ciblés, audit sur push, PR, lancement manuel et chaque jour à 05 h 37 UTC | `.github/workflows/rustsec.yml`, `scripts/audit-rust.sh`, verrous et notices | Audit brut et contrôle conditionnel, deux audits Node, Rust 1.88 | Contrôle local réussi avec réserves ci-dessous, exécution hébergée à vérifier |
+| COMPAT-01 | Exemples Postman incomplets et risque de divergence mobile | Formats HTTP et SSE inchangés, refus tardif possible | Test des codes 401 et 409, exemples FR/EN et consignes de relecture | `tests/profiles_contract.rs`, `tests/support/sse.rs`, `postman`, `docs/api` | `route_inventory`, `profiles_contract`, `sse_contract`, blocages paginés, messages idempotents | Contrats serveur vérifiés, Flutter non modifié |
+| MIG-01 | La répétition refusait toute archive avec registre | Une installation déjà en 004 a un registre et peut avoir des preuves explicites | Ajout 005 au manifeste, répétition depuis le socle, 004 ou 005 et comparaison des preuves et anciennes empreintes | `infra/migrations.rs`, `scripts/verify-migration-copy.sh`, `tests/postgres_roles.sql` | `outbox_postgres`, `verify-postgres-roles.sh`, archives synthétiques sans registre et 004 | Succès local, restauration d’une vraie sauvegarde en staging à faire |
+
+### Portée des garanties
+
+- Les essais de concurrence utilisent des transactions distinctes. Les
+  blocages opposés se terminent dans le délai du test. Aucun interblocage
+  reproduit dans ces scénarios. La contention en charge reste à mesurer.
+- Le test de panne utilise PostgreSQL, le vrai dispatcher et un relais de
+  publication arrêté volontairement. Deux tentatives par événement, trois
+  passages en échec définitif, une seule ligne de reprise. Après recréation
+  du worker, aucune reprise automatique illimitée. L’ancien flux se ferme,
+  un nouveau routeur émet `connected` puis `heartbeat`. Le transport Valkey
+  est testé séparément avec déconnexion TCP, saturation et message invalide.
+  Ces tests ne reproduisent pas une panne coordonnée de toute l’infrastructure.
+- Une transaction modifiant plan et cadeau donne un seul signal sans reçu.
+  L’état vérifié des stores couvre activation, renouvellement, arrêt du
+  renouvellement, révocation, expiration et remplacement. Un remboursement
+  n’altère l’accès que si l’état vérifié par le store le demande. L’import
+  financier seul ne décide pas des droits. Les dates de vérification et
+  acquittements techniques seuls ne créent pas d’invalidation.
+- Les limites SSE de 512 flux par instance et 3 par compte et par instance,
+  le bannissement réversible et la relecture des pages utiles sont conservés.
+  Aucun journal différentiel supplémentaire. Les tests de lease, de reprise
+  après saturation, de libération des permis et de propriété des achats
+  n’ont pas justifié de second superviseur, de nouveau verrou distribué
+  ou de changement des règles produit. Deux stores ne partagent pas de
+  transaction globale. Un signal reçu en double reste possible.
+- Le suivi ajoute une jointure par clé et un calcul du droit effectif au
+  contrôle des flux, sans minuteur supplémentaire. Les erreurs utilisent
+  des codes fixes. Pas de nouvel identifiant dans les dimensions Prometheus.
+  La protection d’un cache Flutter contre une ancienne réponse reste une
+  responsabilité du client.
+
+### Dépendances et politique d’audit
+
+`cargo-audit` 0.23.0 est installé avec son verrou et Rust 1.99.0 dans un
+répertoire temporaire dédié. Le projet reste compilé avec Rust 1.88.
+Le workflow ne reçoit aucun secret de déploiement, utilise uniquement
+`contents: read` et échoue pour toute vulnérabilité non exemptée, version
+retirée, alerte de non-sûreté ou erreur de contrôle. Les alertes de maintenance
+restent visibles. Exécuter `bash scripts/audit-rust.sh` avec cet outil dans
+le PATH. Pour lire tous les avis sans filtre, utiliser `cargo audit --file Cargo.lock`.
+
+Les mises à jour ciblées portent sur `serde_json` 1.0.157 et `url` 2.5.9
+utilisés par l’application, `cookie` 0.18.4 pour le client de contrats,
+`quinn-proto` 0.11.19 et `quinn-udp` 0.5.16 pour le chemin optionnel HTTP/3.
+Les ajustements associés concernent `form_urlencoded`, la famille `serde`,
+`pin-project-lite` et `yoke-derive`. Aucun changement global de versions.
+Les deux verrous Node passent à `semver` 7.8.6. Notices synchronisées.
+
+L’audit brut après correction échoue encore sur deux entrées du verrou.
+SQLx 0.8.6 référence des pilotes optionnels. Le script contrôle le graphe
+de toutes les cibles et fonctionnalités par `cargo tree`. Pour chaque avis
+ci-dessous, l’exception n’est appliquée que si le paquet est absent de ce
+graphe et si une seule version exacte figure dans le verrou. Elle est
+affichée dans les logs. Une activation ou un changement de version retire
+l’exception automatiquement. Réévaluer et supprimer les exceptions lors de
+la prochaine mise à niveau SQLx compatible avec le compilateur.
+
+| Avis | Paquet inactif | Correctif minimal annoncé par l’audit |
+|---|---|---|
+| RUSTSEC-2026-0459 | `libsqlite3-sys` 0.30.1 via SQLite | 0.39.0 |
+| RUSTSEC-2023-0071 | `rsa` 0.9.10 via MySQL | 0.10.0 |
+
+L’avertissement RUSTSEC-2026-0543 sur `chrono` 0.4.45 reste visible, sans
+version corrigée proposée par l’audit. Réévaluer sa maintenance et le coût
+d’une migration des dates SQLx, JWT et contrats avant remplacement.
+
+### Validations locales de la seconde mission
+
+| Commande ou cible | Résultat observé |
+|---|---|
+| `cargo fmt --all -- --check`, `cargo check --locked --all-targets` avec et sans `--no-default-features`, `cargo clippy --locked --all-targets --all-features -- -D warnings` | Succès |
+| `cargo test --locked --lib --test http_contract --test route_inventory` | 263 réussites. Le premier lancement a été bloqué par l’interdiction d’ouvrir un socket local. Rejoué avec le droit d’écoute local. |
+| `cargo test --locked --all-targets` | 382 réussites, dont les 263 précédentes. Aucun échec ni test ignoré. |
+| `cargo build --locked --bin db-migrate`, `python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate` | 116 tests sur PostgreSQL/PostGIS isolé. Rejeu additionnel de la mise à niveau de localisation avec `--verify-discovery-location-upgrade --test outbox_postgres`. Après extension du cas mixte, les 8 tests des profils et langues ont aussi été rejoués. |
+| `bash scripts/verify-local-services.sh` | Compose dev et production avec paramètres fictifs, quatre configurations Prometheus, 28 règles et scénarios d’alerte, quatre tests Valkey et un RustFS réussis. |
+| `docker build` et `bash scripts/verify-postgres-roles.sh` | Images API, PostgreSQL et vérificateur construites. L’ancien test attendait EXECUTE sur les nouveaux triggers. Après correction il impose l’interdiction et passe sur installation, réexécution et remise à zéro jetable. |
+| `bash scripts/verify-migration-copy.sh` avec `--fixture` puis `--fixture-v4` | Deux archives fictives restaurées avec leurs rôles, deux passages chacune. Versions 1, 3, 4 et 5, dates, empreintes et comptages stables. Aucun fichier 001 à 004 modifié. |
+| `npm ci --ignore-scripts`, `npm test`, installation pnpm figée et audits de production npm et pnpm | Six tests réussis, deux audits sans avis après correction. npm signale encore les dépréciations de node-domexception et jsrsasign. |
+| `bash scripts/audit-rust.sh` et audit brut séparé | Contrôle conditionnel réussi. Deux avis hors graphe et un avertissement de maintenance détaillés ci-dessus. |
+
+Aucun déploiement, envoi réel, transaction financière réelle ou accès à une
+base de production. Les deux exécutions hébergées signalées pour la première
+mission ne couvrent pas ces changements. Restent à valider sur cette révision
+la CI hébergée, une sauvegarde réelle en staging, la charge représentative,
+les stores de test et la reprise sur appareils Flutter. La décision de publier
+les textes et celle de retirer le format historique restent au propriétaire.

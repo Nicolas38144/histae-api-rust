@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use crate::shared::text::FREE_TEXT_MAX_CHARS;
 use std::future::Future;
 use std::pin::Pin;
@@ -168,7 +169,7 @@ pub type DataRightsFuture<'a, T> =
 pub trait DataRightsStore: Send + Sync {
     fn create_request(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         request_type: DataRequestType,
         details: Option<String>,
     ) -> DataRightsFuture<'_, Option<DataRequestRow>>;
@@ -228,7 +229,7 @@ impl DataRightsService {
 
     pub async fn create_request(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         request_type: DataRequestType,
         details: Option<String>,
     ) -> Result<DataRequest, DataRightsError> {
@@ -237,7 +238,7 @@ impl DataRightsService {
         }
         let details = normalized_request_text(details.as_deref()).map(str::to_owned);
         self.store
-            .create_request(user_id, request_type, details)
+            .create_request(actor, request_type, details)
             .await?
             .map(DataRequest::from)
             .ok_or(DataRightsError::AlreadyOpen)
@@ -417,10 +418,17 @@ mod tests {
         last_update: Mutex<Option<UpdateRequestInput>>,
     }
 
+    fn mobile_actor(user_id: Uuid) -> MobileActor {
+        MobileActor {
+            user_id,
+            session_id: Uuid::new_v4(),
+            access_expires_at_seconds: u64::MAX,
+        }
+    }
     impl DataRightsStore for Store {
         fn create_request(
             &self,
-            user_id: Uuid,
+            actor: MobileActor,
             request_type: DataRequestType,
             details: Option<String>,
         ) -> DataRightsFuture<'_, Option<DataRequestRow>> {
@@ -429,7 +437,7 @@ mod tests {
                 if rows.iter().any(|row| row.request_type == request_type) {
                     return Ok(None);
                 }
-                let mut row = data_request(user_id, request_type);
+                let mut row = data_request(actor.user_id, request_type);
                 row.details = details;
                 rows.push(row.clone());
                 Ok(Some(row))
@@ -506,14 +514,14 @@ mod tests {
         let service = DataRightsService::new(store);
         let user_id = Uuid::new_v4();
         let created = service
-            .create_request(user_id, DataRequestType::Access, None)
+            .create_request(mobile_actor(user_id), DataRequestType::Access, None)
             .await
             .unwrap_or_else(|_| unreachable!());
         assert_eq!(created.user_id, user_id);
         assert_eq!(created.request_type, DataRequestType::Access);
         assert_eq!(
             service
-                .create_request(user_id, DataRequestType::Access, None)
+                .create_request(mobile_actor(user_id), DataRequestType::Access, None)
                 .await,
             Err(DataRightsError::AlreadyOpen)
         );
@@ -567,7 +575,7 @@ mod tests {
         ] {
             assert_eq!(
                 service
-                    .create_request(user, DataRequestType::Rectification, details)
+                    .create_request(mobile_actor(user), DataRequestType::Rectification, details)
                     .await,
                 Err(DataRightsError::InvalidRequest)
             );
@@ -575,7 +583,7 @@ mod tests {
         let message = "Please correct this historical information.\nI cannot edit it in the app.";
         let created = service
             .create_request(
-                user,
+                mobile_actor(user),
                 DataRequestType::Rectification,
                 Some(format!("  {message}  ")),
             )

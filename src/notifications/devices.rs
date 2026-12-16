@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use crate::localization::Language;
 use std::fmt;
 use std::future::Future;
@@ -20,14 +21,13 @@ pub type DeviceStoreFuture<'a, T, E = DatabaseError> =
 pub trait DeviceStore: Send + Sync {
     fn register(
         &self,
-        user_id: Uuid,
-        session_id: Uuid,
+        actor: MobileActor,
         registration: DeviceRegistration,
     ) -> DeviceStoreFuture<'_, Option<DeviceRecord>, DeviceError>;
 
     fn list(&self, user_id: Uuid) -> DeviceStoreFuture<'_, Vec<DeviceRecord>>;
 
-    fn remove(&self, user_id: Uuid, device_id: Uuid) -> DeviceStoreFuture<'_, bool>;
+    fn remove(&self, actor: MobileActor, device_id: Uuid) -> DeviceStoreFuture<'_, bool>;
 }
 
 #[derive(Clone)]
@@ -42,27 +42,18 @@ impl DeviceService {
 
     pub async fn register(
         &self,
-        user_id: Uuid,
-        session_id: Uuid,
+        actor: MobileActor,
         raw_token: String,
         platform: DevicePlatform,
         raw_app_version: Option<String>,
     ) -> Result<PublicDevice, DeviceError> {
-        self.register_in(
-            user_id,
-            session_id,
-            raw_token,
-            platform,
-            raw_app_version,
-            None,
-        )
-        .await
+        self.register_in(actor, raw_token, platform, raw_app_version, None)
+            .await
     }
 
     pub async fn register_in(
         &self,
-        user_id: Uuid,
-        session_id: Uuid,
+        actor: MobileActor,
         raw_token: String,
         platform: DevicePlatform,
         raw_app_version: Option<String>,
@@ -83,8 +74,7 @@ impl DeviceService {
         let device = self
             .store
             .register(
-                user_id,
-                session_id,
+                actor,
                 DeviceRegistration {
                     token,
                     platform,
@@ -105,8 +95,8 @@ impl DeviceService {
             .map_err(DeviceError::from)
     }
 
-    pub async fn remove(&self, user_id: Uuid, device_id: Uuid) -> Result<(), DeviceError> {
-        if self.store.remove(user_id, device_id).await? {
+    pub async fn remove(&self, actor: MobileActor, device_id: Uuid) -> Result<(), DeviceError> {
+        if self.store.remove(actor, device_id).await? {
             Ok(())
         } else {
             Err(DeviceError::NotFound)
@@ -163,8 +153,7 @@ mod tests {
     impl DeviceStore for FakeStore {
         fn register(
             &self,
-            _user_id: Uuid,
-            _session_id: Uuid,
+            _actor: MobileActor,
             registration: DeviceRegistration,
         ) -> DeviceStoreFuture<'_, Option<DeviceRecord>, DeviceError> {
             Box::pin(async move {
@@ -188,7 +177,7 @@ mod tests {
             })
         }
 
-        fn remove(&self, _user_id: Uuid, _device_id: Uuid) -> DeviceStoreFuture<'_, bool> {
+        fn remove(&self, _actor: MobileActor, _device_id: Uuid) -> DeviceStoreFuture<'_, bool> {
             Box::pin(async move {
                 self.removed
                     .lock()
@@ -198,6 +187,13 @@ mod tests {
         }
     }
 
+    fn actor() -> MobileActor {
+        MobileActor {
+            user_id: Uuid::new_v4(),
+            session_id: Uuid::new_v4(),
+            access_expires_at_seconds: u64::MAX,
+        }
+    }
     fn device() -> DeviceRecord {
         DeviceRecord {
             language: None,
@@ -217,8 +213,7 @@ mod tests {
         let service = DeviceService::new(store.clone());
         let public = service
             .register(
-                Uuid::new_v4(),
-                Uuid::new_v4(),
+                actor(),
                 "\u{feff} private-provider-token \u{3000}".to_owned(),
                 DevicePlatform::Android,
                 Some(" 1.2.3 ".to_owned()),
@@ -245,8 +240,7 @@ mod tests {
         assert_eq!(
             service
                 .register(
-                    Uuid::new_v4(),
-                    Uuid::new_v4(),
+                    actor(),
                     "provider-token-with-enough-characters".to_owned(),
                     DevicePlatform::Ios,
                     None,
@@ -255,7 +249,7 @@ mod tests {
             Err(DeviceError::AuthenticationRequired)
         );
         assert_eq!(
-            service.remove(Uuid::new_v4(), Uuid::new_v4()).await,
+            service.remove(actor(), Uuid::new_v4()).await,
             Err(DeviceError::NotFound)
         );
     }

@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use chrono::{DateTime, Utc};
 use sqlx::{Postgres, QueryBuilder, Row as _};
 use uuid::Uuid;
@@ -26,25 +27,30 @@ impl PgDataRightsStore {
 impl DataRightsStore for PgDataRightsStore {
     fn create_request(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         request_type: DataRequestType,
         details: Option<String>,
     ) -> DataRightsFuture<'_, Option<DataRequestRow>> {
         Box::pin(async move {
-            let row = sqlx::query(
-                "INSERT INTO data_subject_request (user_id, type, details)
-                 VALUES ($1, $2, $3)
-                 ON CONFLICT (user_id, type)
-                   WHERE status IN ('pending', 'in_progress') DO NOTHING
-                 RETURNING id, user_id, type, details, response, status, requested_at, completed_at, handled_by",
-            )
-            .bind(user_id)
-            .bind(request_type.as_str())
-            .bind(details)
-            .fetch_optional(self.database.pool())
-            .await
-            .map_err(map_sqlx_error)?;
-            row.map(map_request_row).transpose()
+            self.database.transaction(|connection| {
+                Box::pin(async move {
+                    crate::identity::pg_guards::lock_actor(connection, actor).await?;
+                    let row = sqlx::query(
+                        "INSERT INTO data_subject_request (user_id, type, details)
+                         VALUES ($1, $2, $3)
+                         ON CONFLICT (user_id, type)
+                           WHERE status IN ('pending', 'in_progress') DO NOTHING
+                         RETURNING id, user_id, type, details, response, status, requested_at, completed_at, handled_by",
+                    )
+                    .bind(actor.user_id)
+                    .bind(request_type.as_str())
+                    .bind(details)
+                    .fetch_optional(connection)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    row.map(map_request_row).transpose()
+                })
+            }).await
         })
     }
 

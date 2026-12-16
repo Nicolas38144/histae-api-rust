@@ -214,16 +214,21 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         let mut connection = db.acquire().await.map_err(|e| format!("{e:?}"))?;
         sqlx::query("INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted) VALUES($1,$2,''::bytea)").bind(user).bind(format!("i18n-{user}")).execute(&mut *connection).await.map_err(|e| format!("{e:?}"))?;
     }
-    assert_eq!(localization.language(user).await?, Language::Fr);
-    localization
-        .set_language(user, Language::It)
-        .await
-        .map_err(|e| format!("{e:?}"))?;
     let session = Uuid::new_v4();
     {
         let mut connection = db.acquire().await.map_err(|e| format!("{e:?}"))?;
         sqlx::query("INSERT INTO refresh_token_family(id,user_id,created_at,last_refreshed_at,expires_at) VALUES($1,$2,clock_timestamp(),clock_timestamp(),clock_timestamp()+INTERVAL '1 hour')").bind(session).bind(user).execute(&mut *connection).await?;
     }
+    let mobile = histae_api_rust::identity::mobile::MobileActor {
+        user_id: user,
+        session_id: session,
+        access_expires_at_seconds: u64::MAX,
+    };
+    assert_eq!(localization.language(user).await?, Language::Fr);
+    localization
+        .set_language(mobile, Language::It)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
     let account = histae_api_rust::identity::mobile::pg::MobileSessionRepository::new(db.clone())
         .active_account(user, session, "terms-v1", "privacy-v1")
         .await
@@ -231,6 +236,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         .expect("active account");
     assert_eq!(account.preferred_language, Language::It);
     assert!(!account.onboarding_complete);
+    let actor = histae_api_rust::identity::AccountActor::Mobile(mobile);
     let profiles = PgProfileRepository::new(db.clone());
     assert!(
         profiles
@@ -243,12 +249,12 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         document_confirmed: false,
         consent_type: ConsentType::LocationConsent,
         granted: true,
-        document_version: "i18n-v1".into(),
+        document_version: "location-v1".into(),
         document_language: language,
     };
     profiles
         .record_consents(
-            user,
+            actor.clone(),
             vec![change(Language::It)],
             String::new(),
             String::new(),
@@ -256,12 +262,12 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         .await
         .map_err(|e| format!("{e:?}"))?;
     localization
-        .set_language(user, Language::En)
+        .set_language(mobile, Language::En)
         .await
         .map_err(|e| format!("{e:?}"))?;
     profiles
         .record_consents(
-            user,
+            actor.clone(),
             vec![change(Language::En)],
             String::new(),
             String::new(),
@@ -278,8 +284,18 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
     confirmed.document_confirmed = true;
     let other_instance = PgProfileRepository::new(Database::connect(&local_config()?).await?);
     let (left, right) = tokio::join!(
-        profiles.record_consents(user, vec![confirmed.clone()], String::new(), String::new()),
-        other_instance.record_consents(user, vec![confirmed.clone()], String::new(), String::new()),
+        profiles.record_consents(
+            actor.clone(),
+            vec![confirmed.clone()],
+            String::new(),
+            String::new()
+        ),
+        other_instance.record_consents(
+            actor.clone(),
+            vec![confirmed.clone()],
+            String::new(),
+            String::new()
+        ),
     );
     assert!(left? && right?);
     assert_eq!(
@@ -295,26 +311,67 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
     let mut additional = confirmed.clone();
     additional.consent_type = ConsentType::SensitiveDataConsent;
     confirmed.document_version = "stale".into();
+    let mut withdrawal = additional.clone();
+    withdrawal.granted = false;
+    withdrawal.document_confirmed = false;
+    // A withdrawal in a rejected batch must not commit on its own.
     assert!(matches!(
-        other_instance
+        profiles
             .record_consents(
-                user,
-                vec![additional, confirmed],
+                actor.clone(),
+                vec![withdrawal, confirmed.clone()],
                 String::new(),
                 String::new()
             )
             .await,
         Err(histae_api_rust::infra::postgres::DatabaseError::LegalDocumentConflict)
     ));
-    // Even the publication created earlier in this rejected batch rolls back.
+    assert!(matches!(
+        other_instance
+            .record_consents(
+                actor.clone(),
+                vec![additional],
+                String::new(),
+                String::new()
+            )
+            .await,
+        Err(histae_api_rust::infra::postgres::DatabaseError::LegalDocumentConflict)
+    ));
+    // A missing edition cannot be published, even by an explicit batch.
     let pinned: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT FROM legal_publication WHERE consent_type='sensitive_data_consent' AND document_version='i18n-v1')",
+        "SELECT EXISTS(SELECT FROM legal_publication WHERE consent_type='sensitive_data_consent' AND document_version='location-v1')",
     ).fetch_one(db.acquire().await?.as_mut()).await?;
     assert!(!pinned);
     let retained = profiles.current_consents(user).await?;
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].document_language, Language::En);
     assert!(retained[0].document_confirmed);
+    let mut translated = change(Language::Es);
+    translated.document_confirmed = true;
+    assert!(
+        profiles
+            .record_consents(
+                actor.clone(),
+                vec![translated],
+                String::new(),
+                String::new()
+            )
+            .await?
+    );
+    assert_eq!(
+        profiles.current_consents(user).await?[0].document_language,
+        Language::Es
+    );
+    let history:Vec<(String,bool)>=sqlx::query_as("SELECT document_language,document_confirmed FROM user_consent WHERE user_id=$1 ORDER BY event_sequence")
+        .bind(user).fetch_all(db.acquire().await?.as_mut()).await?;
+    assert_eq!(
+        history,
+        vec![
+            ("it".into(), false),
+            ("en".into(), true),
+            ("es".into(), true)
+        ]
+    );
     let otp = OtpRepository::new(db.clone());
     let input = BeginOtpDelivery {
         channel: histae_api_rust::identity::mobile::otp::OtpChannel::Mobile,
@@ -363,7 +420,12 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
             .map_err(|e| format!("{e:?}"))?;
     }
     assert!(localization.language(user).await.is_err());
-    assert!(localization.set_language(user, Language::Es).await.is_err());
+    assert!(
+        localization
+            .set_language(mobile, Language::Es)
+            .await
+            .is_err()
+    );
     db.close().await;
     Ok(())
 }

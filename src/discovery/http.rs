@@ -126,7 +126,7 @@ async fn update_settings(
         .await?;
     state
         .service
-        .set_paused(identity.account.user_id, body.paused)
+        .set_paused(identity.actor(), body.paused)
         .await
         .map(Json)
         .map_err(discovery_error)
@@ -292,7 +292,7 @@ async fn swipe(
     let target_id = body.target_user_id().ok_or_else(invalid_swipe_payload)?;
     state
         .service
-        .swipe(identity.account.user_id, target_id, body.decision)
+        .swipe(identity.actor(), target_id, body.decision)
         .await
         .map(|response| (StatusCode::CREATED, Json(response)))
         .map_err(discovery_error)

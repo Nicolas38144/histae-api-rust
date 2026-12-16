@@ -61,6 +61,7 @@ async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, Databa
         (1_i32, format!("{SCHEMA}\n{SEED}")),
         (3, include_str!("../../db/003_consent_proof.sql").to_owned()),
         (4, include_str!("../../db/004_realtime.sql").to_owned()),
+        (5, include_str!("../../db/005_consistency.sql").to_owned()),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -244,6 +245,14 @@ pub(super) async fn verify_current_schema(
         "SELECT to_regclass('public.legal_publication') IS NOT NULL AND to_regclass('public.histae_migration') IS NOT NULL
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.user_consent'::regclass
            AND attname='document_confirmed' AND attnotnull AND NOT attisdropped)
+       AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass
+           AND attname='require_explicit' AND attnotnull AND NOT attisdropped)
+       AND (SELECT count(*)=3 FROM pg_trigger WHERE tgenabled='O'
+          AND tgfoid=to_regprocedure('public.fct_invalidate_subscription()'))
+       AND EXISTS(SELECT FROM pg_trigger WHERE tgenabled='O'
+          AND tgrelid='public.outbox_event'::regclass AND tgfoid=to_regprocedure('public.fct_mark_realtime_loss()'))
+       AND has_table_privilege('histae_app','public.realtime_loss','SELECT')
+       AND NOT has_table_privilege('histae_app','public.realtime_loss','INSERT,UPDATE,DELETE,TRUNCATE')
        AND to_regprocedure('public.fct_confirm_publication(text,text,boolean)') IS NOT NULL
        AND (SELECT count(*)=5 FROM pg_trigger WHERE tgenabled='O'
           AND tgfoid=to_regprocedure('public.fct_invalidate_conversations()'))

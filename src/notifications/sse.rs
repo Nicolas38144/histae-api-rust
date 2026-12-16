@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::http::ApiError;
 use crate::http::router::HttpState;
 use crate::identity::mobile::http::{MobileAuthState, OnboardedMobile};
-use crate::identity::mobile::pg::MobileSessionRepository;
+use crate::identity::mobile::pg::{MobileSessionRepository, StreamRevision};
 use crate::infra::postgres::DatabaseError;
 use crate::infra::redis::{RedisError, RedisService, RedisSubscription};
 
@@ -257,6 +257,9 @@ impl RealtimeService {
     }
 
     pub(super) async fn publish(&self, event: MobileEvent) -> Result<(), RedisError> {
+        if self.inner.shutdown.is_cancelled() {
+            return Err(RedisError::SubscriptionFailed);
+        }
         if self.inner.redis.enabled() {
             let encoded = serde_json::to_string(&event).map_err(|_| RedisError::CommandFailed)?;
             // The first write on a stale manager can initiate reconnection.
@@ -331,15 +334,15 @@ fn parse_event(value: &str) -> Option<MobileEvent> {
 }
 
 pub type SessionActivityFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<bool, DatabaseError>> + Send + 'a>>;
+    Pin<Box<dyn Future<Output = Result<Option<StreamRevision>, DatabaseError>> + Send + 'a>>;
 
 pub trait SessionActivity: Send + Sync {
-    fn is_active(&self, user_id: Uuid, session_id: Uuid) -> SessionActivityFuture<'_>;
+    fn revision(&self, user_id: Uuid, session_id: Uuid) -> SessionActivityFuture<'_>;
 }
 
 impl SessionActivity for MobileSessionRepository {
-    fn is_active(&self, user_id: Uuid, session_id: Uuid) -> SessionActivityFuture<'_> {
-        Box::pin(MobileSessionRepository::is_active(
+    fn revision(&self, user_id: Uuid, session_id: Uuid) -> SessionActivityFuture<'_> {
+        Box::pin(MobileSessionRepository::stream_revision(
             self, user_id, session_id,
         ))
     }
@@ -425,6 +428,12 @@ impl Drop for StreamPermit {
 }
 
 impl SseHttpState {
+    #[cfg(feature = "postgres-integration")]
+    pub fn with_test_heartbeat(mut self, interval: Duration) -> Self {
+        self.policy.heartbeat_interval = interval;
+        self
+    }
+
     pub fn new(realtime: RealtimeService, sessions: Arc<dyn SessionActivity>) -> Self {
         Self {
             realtime,
@@ -461,9 +470,19 @@ async fn events(
         .inspect_err(|_| {
             REJECTED.fetch_add(1, Relaxed);
         })?;
+    // Take the baseline after subscribing and before sending connected.
+    // The client reloads on connected. Any later loss changes this baseline.
+    let baseline = state
+        .sessions
+        .revision(identity.account.user_id, identity.session_id)
+        .await?
+        .ok_or(DatabaseError::SessionRevoked)?;
     let stream = event_stream(
         receiver,
-        state.sessions,
+        SessionWatch {
+            sessions: state.sessions,
+            baseline,
+        },
         identity.account.user_id,
         identity.session_id,
         identity.access_expires_at_seconds,
@@ -483,9 +502,20 @@ async fn events(
     ))
 }
 
+struct SessionWatch {
+    sessions: Arc<dyn SessionActivity>,
+    baseline: StreamRevision,
+}
+
+impl SessionWatch {
+    async fn unchanged(&self, user_id: Uuid, session_id: Uuid) -> bool {
+        matches!(self.sessions.revision(user_id,session_id).await,Ok(Some(current)) if current==self.baseline)
+    }
+}
+
 struct StreamState {
     receiver: broadcast::Receiver<MobileEvent>,
-    sessions: Arc<dyn SessionActivity>,
+    watch: SessionWatch,
     user_id: Uuid,
     session_id: Uuid,
     expiry: Instant,
@@ -496,7 +526,7 @@ struct StreamState {
 
 fn event_stream(
     receiver: broadcast::Receiver<MobileEvent>,
-    sessions: Arc<dyn SessionActivity>,
+    watch: SessionWatch,
     user_id: Uuid,
     session_id: Uuid,
     access_expires_at_seconds: u64,
@@ -516,7 +546,7 @@ fn event_stream(
     session_check.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let state = StreamState {
         receiver,
-        sessions,
+        watch,
         user_id,
         session_id,
         // Out-of-range signed expiry dates must close the stream, never panic.
@@ -538,7 +568,7 @@ fn event_stream(
                     let active = tokio::select! {
                         biased;
                         _ = time::sleep_until(state.expiry) => return None,
-                        active = state.sessions.is_active(state.user_id, state.session_id) => active.unwrap_or(false),
+                        active = state.watch.unchanged(state.user_id, state.session_id) => active,
                     };
                     if !active {
                         return None;
@@ -595,9 +625,16 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    fn watch(sessions: Arc<dyn SessionActivity>) -> SessionWatch {
+        SessionWatch {
+            sessions,
+            baseline: StreamRevision::default(),
+        }
+    }
+
     struct PendingSessions(Arc<tokio::sync::Notify>);
     impl SessionActivity for PendingSessions {
-        fn is_active(&self, _user_id: Uuid, _session_id: Uuid) -> SessionActivityFuture<'_> {
+        fn revision(&self, _user_id: Uuid, _session_id: Uuid) -> SessionActivityFuture<'_> {
             Box::pin(async move {
                 self.0.notify_one();
                 std::future::pending().await
@@ -658,7 +695,7 @@ mod tests {
         let checking = Arc::new(tokio::sync::Notify::new());
         let mut stream = event_stream(
             realtime.subscribe(),
-            Arc::new(PendingSessions(checking.clone())),
+            watch(Arc::new(PendingSessions(checking.clone()))),
             Uuid::new_v4(),
             Uuid::new_v4(),
             unix_seconds() + 3600,
@@ -686,7 +723,7 @@ mod tests {
         let checking = Arc::new(tokio::sync::Notify::new());
         let mut stream = event_stream(
             realtime.subscribe(),
-            Arc::new(PendingSessions(checking.clone())),
+            watch(Arc::new(PendingSessions(checking.clone()))),
             Uuid::new_v4(),
             Uuid::new_v4(),
             unix_seconds() + 2,
@@ -710,9 +747,9 @@ mod tests {
     struct Sessions(AtomicBool);
 
     impl SessionActivity for Sessions {
-        fn is_active(&self, _user_id: Uuid, _session_id: Uuid) -> SessionActivityFuture<'_> {
+        fn revision(&self, _user_id: Uuid, _session_id: Uuid) -> SessionActivityFuture<'_> {
             let active = self.0.load(Ordering::Relaxed);
-            Box::pin(async move { Ok(active) })
+            Box::pin(async move { Ok(active.then(StreamRevision::default)) })
         }
     }
 
@@ -746,7 +783,7 @@ mod tests {
         let sessions = Arc::new(Sessions(AtomicBool::new(false)));
         let stream = event_stream(
             realtime.subscribe(),
-            sessions,
+            watch(sessions),
             Uuid::new_v4(),
             Uuid::new_v4(),
             unix_seconds() + 60,
@@ -768,7 +805,7 @@ mod tests {
             .unwrap_or_else(|_| unreachable!());
         let stream = event_stream(
             realtime.subscribe(),
-            Arc::new(Sessions(AtomicBool::new(true))),
+            watch(Arc::new(Sessions(AtomicBool::new(true)))),
             Uuid::new_v4(),
             Uuid::new_v4(),
             unix_seconds(),
@@ -789,7 +826,7 @@ mod tests {
             .expect("realtime");
         let mut stream = event_stream(
             realtime.subscribe(),
-            Arc::new(Sessions(AtomicBool::new(true))),
+            watch(Arc::new(Sessions(AtomicBool::new(true)))),
             Uuid::new_v4(),
             Uuid::new_v4(),
             u64::MAX,
@@ -815,7 +852,7 @@ mod tests {
         }
         let stream = event_stream(
             receiver,
-            Arc::new(Sessions(AtomicBool::new(true))),
+            watch(Arc::new(Sessions(AtomicBool::new(true)))),
             user,
             Uuid::new_v4(),
             unix_seconds() + 60,

@@ -125,7 +125,11 @@ impl StoreRepository {
     }
     /// Recheck eligibility after acquiring the same owner lock used by payment
     /// persistence. Returning a binding is not a reservation at either store.
-    pub async fn purchase_account(&self, user_id: Uuid) -> Result<StoreAccount, StoreError> {
+    pub async fn purchase_account(
+        &self,
+        actor: crate::identity::mobile::MobileActor,
+    ) -> Result<StoreAccount, StoreError> {
+        let user_id = actor.user_id;
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
@@ -146,6 +150,7 @@ impl StoreRepository {
                     if busy {
                         return Err(StoreError::AlreadySubscribed);
                     }
+                    crate::identity::pg_guards::lock_session(connection, actor).await?;
                     let id = Uuid::new_v4();
                     let google = sha256_hex(format!("histae-play:{id}").as_bytes());
                     let row = sqlx::query(UPSERT_ACCOUNT_SQL)
@@ -371,7 +376,10 @@ impl super::StorePersistence for StoreRepository {
     fn observed_at(&self) -> super::StoreFuture<'_, DateTime<Utc>> {
         Box::pin(StoreRepository::observed_at(self))
     }
-    fn purchase_account(&self, user: Uuid) -> super::StoreFuture<'_, StoreAccount> {
+    fn purchase_account(
+        &self,
+        user: crate::identity::mobile::MobileActor,
+    ) -> super::StoreFuture<'_, StoreAccount> {
         Box::pin(StoreRepository::purchase_account(self, user))
     }
     fn apply(

@@ -83,8 +83,7 @@ async fn register_device(
     state
         .service
         .register_in(
-            identity.account.user_id,
-            identity.session_id,
+            identity.actor(),
             body.push_token,
             body.platform,
             body.app_version,
@@ -117,7 +116,7 @@ async fn remove_device(
 ) -> Result<StatusCode, ApiError> {
     state
         .service
-        .remove(identity.account.user_id, path.id)
+        .remove(identity.actor(), path.id)
         .await
         .map_err(device_error)?;
     Ok(StatusCode::NO_CONTENT)

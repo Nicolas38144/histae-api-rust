@@ -11,6 +11,7 @@ use histae_api_rust::config::{
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
 use histae_api_rust::http::router::{HttpState, build_router};
+use histae_api_rust::identity::mobile::MobileActor;
 use histae_api_rust::identity::mobile::domain::{
     AccountRole, ActiveAccount, MobileSessionIdentity, MobileSessionRow, RotationOutcome,
     SessionCursor,
@@ -180,7 +181,7 @@ impl ProfileStore for FakeProfileStore {
 
     fn upsert_profile(
         &self,
-        _user_id: Uuid,
+        _actor: MobileActor,
         input: ProfileInput,
         _legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
@@ -200,7 +201,7 @@ impl ProfileStore for FakeProfileStore {
 
     fn upsert_preferences(
         &self,
-        _user_id: Uuid,
+        _actor: MobileActor,
         input: PreferencesInput,
         _legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
@@ -213,7 +214,7 @@ impl ProfileStore for FakeProfileStore {
 
     fn upsert_presence(
         &self,
-        _user_id: Uuid,
+        _actor: MobileActor,
         input: PresenceInput,
         _legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
@@ -233,7 +234,7 @@ impl ProfileStore for FakeProfileStore {
 
     fn record_consents(
         &self,
-        _user_id: Uuid,
+        _actor: histae_api_rust::identity::AccountActor,
         changes: Vec<VersionedConsentChange>,
         _ip_address: String,
         _user_agent: String,
@@ -973,10 +974,27 @@ async fn consent_payload_rules_and_version_assignment_are_preserved() {
                 .is_empty()
         );
     }
-    let response=app.clone().oneshot(request("PUT","/api/users/me/consents",Some(&tokens.access_token),
-      r#"{"consents":[{"consent_type":"location_consent","granted":true,"document_version":"location-v1","document_language":"fr"}]}"#)).await.expect("response");
+    let response = app
+        .clone()
+        .oneshot(request(
+            "PUT",
+            "/api/users/me/consents",
+            Some(&tokens.access_token),
+            r#"{"consents":[
+                {"consent_type":"location_consent","granted":true,"document_version":"location-v1","document_language":"fr"},
+                {"consent_type":"sensitive_data_consent","granted":false}
+            ]}"#,
+        ))
+        .await
+        .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
-    assert!(store.state.lock().expect("state").last_consent_changes[0].document_confirmed);
+    {
+        let state = store.state.lock().expect("state");
+        let changes = &state.last_consent_changes;
+        assert_eq!(changes.len(), 2);
+        assert!(changes.iter().any(|c| c.granted && c.document_confirmed));
+        assert!(changes.iter().any(|c| !c.granted && !c.document_confirmed));
+    }
     let accepted = app
         .oneshot(
             Request::builder()
@@ -998,6 +1016,7 @@ async fn consent_payload_rules_and_version_assignment_are_preserved() {
     assert_eq!(accepted.status(), StatusCode::OK);
     let state = store.state.lock().expect("state");
     assert_eq!(state.last_consent_changes.len(), 1);
+    assert!(!state.last_consent_changes[0].document_confirmed);
     assert_eq!(
         state.last_consent_changes[0].document_version,
         "sensitive-v1"
@@ -1017,7 +1036,7 @@ impl histae_api_rust::localization::store::LocalizationStore for CatalogFixture 
     }
     fn set_language(
         &self,
-        _id: Uuid,
+        _actor: histae_api_rust::identity::mobile::MobileActor,
         _language: histae_api_rust::localization::Language,
     ) -> histae_api_rust::localization::store::LocalizationFuture<
         '_,
@@ -1117,4 +1136,30 @@ async fn language_negotiation_keeps_user_content_ids_and_session_guards_intact()
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn late_publication_conflicts_and_revoked_sessions_keep_mobile_errors() {
+    for (error, status, code) in [
+        (
+            DatabaseError::LegalDocumentConflict,
+            StatusCode::CONFLICT,
+            "legal_document_version_conflict",
+        ),
+        (
+            DatabaseError::SessionRevoked,
+            StatusCode::UNAUTHORIZED,
+            "authentication_required",
+        ),
+    ] {
+        let store = FakeProfileStore::new();
+        let (app, tokens) = app(store.clone(), false);
+        store.state.lock().expect("state").database_error = Some(error);
+        let response = app.oneshot(request(
+            "PUT", "/api/users/me/consents", Some(&tokens.access_token),
+            r#"{"consents":[{"consent_type":"location_consent","granted":true,"document_version":"location-v1","document_language":"fr"}]}"#,
+        )).await.expect("response");
+        assert_eq!(response.status(), status);
+        assert_eq!(json_body(response).await["error"]["code"], code);
+    }
 }

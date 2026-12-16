@@ -105,7 +105,9 @@ Au premier démarrage, `rustfs-init` initialise le bucket et l’identité appli
 `storage-init` vérifie le bucket à travers la passerelle TLS avec cette identité.
 `migrate` et `storage-init` doivent sortir avec succès pour que l’API puisse démarrer.
 Ces services ponctuels peuvent apparaître en état `Exited (0)`. Le healthcheck de l’API
-sonde liveness. Readiness vérifie les dépendances requises par le runtime. Exécuter un
+sonde liveness. Readiness vérifie les dépendances requises par le runtime.
+Avant ouverture du trafic, [publier les quatre éditions légales](../database/adoption.md#publication-des-éditions-par-le-propriétaire).
+Le healthcheck ne valide pas cette décision. Exécuter un
 [premier import des numéros publics](../features/phone-blocklist.md#installation-et-mise-à-jour)
 avant d’ouvrir les envois OTP, puis configurer [les jobs périodiques](../operations/operations.md#maintenance-reguliere).
 
@@ -114,14 +116,15 @@ avant d’ouvrir les envois OTP, puis configurer [les jobs périodiques](../oper
 ## Mise à jour et reprise
 
 1. Identifier la version, vérifier la [compatibilité du schéma](../database/database.md#base-existante)
-   et sauvegarder PostgreSQL et les objets privés. Adapter les migrations avant la livraison si une
-   base existante ne passe pas le contrôle du migrateur.
+   et sauvegarder PostgreSQL et les objets privés. Suivre la [recette sur copie](../database/adoption.md#recette-puis-livraison).
+   En cas de refus, arrêter la livraison et préparer une migration additionnelle.
+   Conserver les migrations publiées et leurs empreintes.
 2. Construire ou charger les images de cette livraison. Suspendre les jobs périodiques pendant la
    mise à jour et éviter de faire tourner ensemble des workers de versions incompatibles.
 3. Exécuter `config --quiet`, relancer la pile avec les manifests de l’environnement et vérifier
    `migrate`, `storage-init`, readiness et la santé du worker. Une modification de `.env` requiert
    la recréation des services qui chargent ces valeurs.
-4. Reprendre les jobs. Vérifier les parcours concernés et la collecte privée. Un retour à une ancienne
+4. Vérifier les quatre éditions publiées pour chaque instance avant de reprendre le trafic et les jobs. Vérifier les parcours concernés et la collecte privée. Un retour à une ancienne
    image exige la compatibilité avec le schéma et les effets déjà enregistrés.
 
 Conserver les volumes pour une mise à jour normale. Les déploiements livrés ici sont mono-hôte.

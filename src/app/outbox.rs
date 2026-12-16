@@ -93,20 +93,17 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
         photo_handler.clone(),
     ));
     let delivery = Arc::new(MobileDeliveryService::new(realtime));
-    let native_billing = Arc::new(
-        crate::billing::stores::StoreBillingService::new(
-            crate::billing::stores::pg::StoreRepository::new(
-                database.clone(),
-                config.phone.encryption_key.clone(),
-            ),
-            Arc::new(
-                crate::billing::stores::StoreVerifier::new(config.store_billing.clone())
-                    .map_err(|_| "store_verifier_invalid")?,
-            ),
-            config.store_billing.clone(),
-        )
-        .with_events(delivery.clone()),
-    );
+    let native_billing = Arc::new(crate::billing::stores::StoreBillingService::new(
+        crate::billing::stores::pg::StoreRepository::new(
+            database.clone(),
+            config.phone.encryption_key.clone(),
+        ),
+        Arc::new(
+            crate::billing::stores::StoreVerifier::new(config.store_billing.clone())
+                .map_err(|_| "store_verifier_invalid")?,
+        ),
+        config.store_billing.clone(),
+    ));
     let dispatcher = Arc::new(
         OutboxEventDispatcher::new(photo_handler, push_handler, erasure)
             .with_realtime(delivery)

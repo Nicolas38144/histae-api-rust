@@ -23,7 +23,10 @@ pub enum MatchStoreError {
 
 impl From<DatabaseError> for MatchStoreError {
     fn from(error: DatabaseError) -> Self {
-        Self::Database(error)
+        match error {
+            DatabaseError::SessionRevoked => Self::SessionRevoked,
+            other => Self::Database(other),
+        }
     }
 }
 
@@ -77,13 +80,7 @@ pub trait MatchStore: Send + Sync {
     ) -> MatchStoreFuture<'_, ContinuationResult>;
 }
 
-/// Authentication context supplied by the mobile extractor, never by the request body.
-#[derive(Clone, Copy, Debug)]
-pub struct MatchActor {
-    pub user_id: Uuid,
-    pub session_id: Uuid,
-    pub access_expires_at_seconds: u64,
-}
+pub use crate::identity::mobile::MobileActor as MatchActor;
 
 pub trait MatchMessageStore: Send + Sync {
     fn messages_for_user(

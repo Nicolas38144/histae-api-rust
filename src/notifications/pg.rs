@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -27,32 +28,31 @@ impl PgNotificationRepository {
 
     pub async fn register_device(
         &self,
-        user_id: Uuid,
-        session_id: Uuid,
+        actor: MobileActor,
         registration: DeviceRegistration,
     ) -> Result<Option<DeviceRecord>, DeviceError> {
         for _ in 0..2 {
-            match self
-                .register_device_once(user_id, session_id, &registration)
-                .await
-            {
+            match self.register_device_once(actor, &registration).await {
                 Err(DeviceError::Database(
                     DatabaseError::SerializationFailure | DatabaseError::Deadlock,
                 )) => {}
                 result => return result,
             }
         }
-        self.register_device_once(user_id, session_id, &registration)
-            .await
+        self.register_device_once(actor, &registration).await
     }
 
     async fn register_device_once(
         &self,
-        user_id: Uuid,
-        session_id: Uuid,
+        actor: MobileActor,
         registration: &DeviceRegistration,
     ) -> Result<Option<DeviceRecord>, DeviceError> {
         let registration = registration.clone();
+        let MobileActor {
+            user_id,
+            session_id,
+            ..
+        } = actor;
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
@@ -69,21 +69,11 @@ impl PgNotificationRepository {
                     if account.is_none() {
                         return Ok(None);
                     }
-                    let session = sqlx::query_scalar::<_, Uuid>(
-                        "SELECT id FROM refresh_token_family
-                         WHERE id = $1 AND user_id = $2
-                           AND revoked_at IS NULL AND expires_at > clock_timestamp()
-                         FOR SHARE",
-                    )
-                    .bind(session_id)
-                    .bind(user_id)
-                    .fetch_optional(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                    if session.is_none() {
-                        return Ok(None);
+                    match crate::identity::pg_guards::lock_session(connection,actor).await {
+                        Ok(_) => (),
+                        Err(DatabaseError::SessionRevoked)=>return Ok(None),
+                        Err(error)=>return Err(error.into()),
                     }
-
                     sqlx::query(
                         "DELETE FROM device_token d USING refresh_token_family session
                          WHERE d.user_id = $1 AND session.id = d.session_id
@@ -182,35 +172,42 @@ impl PgNotificationRepository {
 
     pub async fn remove_device(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         device_id: Uuid,
     ) -> Result<bool, DatabaseError> {
-        let result = sqlx::query("DELETE FROM device_token WHERE id = $1 AND user_id = $2")
-            .bind(device_id)
-            .bind(user_id)
-            .execute(self.database.pool())
+        self.database
+            .transaction(|connection| {
+                Box::pin(async move {
+                    crate::identity::pg_guards::lock_actor(connection, actor).await?;
+                    let result =
+                        sqlx::query("DELETE FROM device_token WHERE id = $1 AND user_id = $2")
+                            .bind(device_id)
+                            .bind(actor.user_id)
+                            .execute(connection)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                    Ok(result.rows_affected() == 1)
+                })
+            })
             .await
-            .map_err(map_sqlx_error)?;
-        Ok(result.rows_affected() == 1)
     }
 }
 
 impl DeviceStore for PgNotificationRepository {
     fn register(
         &self,
-        user_id: Uuid,
-        session_id: Uuid,
+        actor: MobileActor,
         registration: DeviceRegistration,
     ) -> DeviceStoreFuture<'_, Option<DeviceRecord>, DeviceError> {
-        Box::pin(self.register_device(user_id, session_id, registration))
+        Box::pin(self.register_device(actor, registration))
     }
 
     fn list(&self, user_id: Uuid) -> DeviceStoreFuture<'_, Vec<DeviceRecord>> {
         Box::pin(self.devices_for_user(user_id))
     }
 
-    fn remove(&self, user_id: Uuid, device_id: Uuid) -> DeviceStoreFuture<'_, bool> {
-        Box::pin(self.remove_device(user_id, device_id))
+    fn remove(&self, actor: MobileActor, device_id: Uuid) -> DeviceStoreFuture<'_, bool> {
+        Box::pin(self.remove_device(actor, device_id))
     }
 }
 

@@ -21,6 +21,7 @@ pub enum ConstraintKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DatabaseError {
+    SessionRevoked,
     AccountUnavailable,
     Constraint(ConstraintKind),
     SerializationFailure,
@@ -39,6 +40,7 @@ pub enum DatabaseError {
 impl DatabaseError {
     pub fn safe_code(self) -> &'static str {
         match self {
+            Self::SessionRevoked => "authentication_required",
             Self::AccountUnavailable => "account_unavailable",
             Self::Constraint(ConstraintKind::NotNull) => "postgres_not_null_violation",
             Self::Constraint(ConstraintKind::ForeignKey) => "postgres_foreign_key_violation",

@@ -38,14 +38,17 @@ impl PhotoStore for PgPhotoRepository {
     fn create_processing(&self, photo: ProcessingPhoto) -> PhotoStoreFuture<'_, CreationResult> {
         Box::pin(async move {
             self.database.transaction(|connection| Box::pin(async move {
-                if !lock_active_profile(connection, photo.user_id).await? {
+                if let Err(error)=crate::identity::pg_guards::lock_actor(connection,photo.actor).await {
+                    return match error { DatabaseError::AccountUnavailable=>Ok(CreationResult::ProfileNotFound),other=>Err(other) };
+                }
+                if !lock_active_profile(connection, photo.actor.user_id).await? {
                     return Ok(CreationResult::ProfileNotFound);
                 }
                 sqlx::query(
                     "DELETE FROM photo_upload_request
                      WHERE user_id = $1 AND idempotency_key = $2 AND expires_at <= $3",
                 )
-                .bind(photo.user_id).bind(photo.idempotency_key).bind(photo.created_at)
+                .bind(photo.actor.user_id).bind(photo.idempotency_key).bind(photo.created_at)
                 .execute(&mut *connection).await.map_err(map_sqlx_error)?;
 
                 let existing = sqlx::query_as::<_, ExistingUploadRequest>(
@@ -57,25 +60,25 @@ impl PhotoStore for PgPhotoRepository {
                      LEFT JOIN content_moderation_case AS moderation ON moderation.photo_id = candidate.id
                      WHERE request.user_id = $1 AND request.idempotency_key = $2",
                 )
-                .bind(photo.user_id).bind(photo.idempotency_key)
+                .bind(photo.actor.user_id).bind(photo.idempotency_key)
                 .fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
                 if let Some(result) = existing_result(existing, &photo)? { return Ok(result); }
 
                 let active: Option<i32> = sqlx::query_scalar(
                     "SELECT 1 FROM user_photo
                      WHERE user_id = $1 AND status IN ('pending', 'processing') LIMIT 1",
-                ).bind(photo.user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
+                ).bind(photo.actor.user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
                 if active.is_some() { return Ok(CreationResult::UpdateInProgress); }
 
                 sqlx::query("INSERT INTO user_photo (id, user_id, object_key, status) VALUES ($1, $2, $3, 'processing')")
-                    .bind(photo.id).bind(photo.user_id).bind(&photo.object_key)
+                    .bind(photo.id).bind(photo.actor.user_id).bind(&photo.object_key)
                     .execute(&mut *connection).await.map_err(map_sqlx_error)?;
                 sqlx::query(
                     "INSERT INTO photo_upload_request
                      (user_id, idempotency_key, request_sha256, photo_id, status, created_at, updated_at, expires_at)
                      VALUES ($1, $2, $3, $4, 'processing', $5, $5, $6)",
                 )
-                .bind(photo.user_id).bind(photo.idempotency_key).bind(photo.request_sha256.as_slice())
+                .bind(photo.actor.user_id).bind(photo.idempotency_key).bind(photo.request_sha256.as_slice())
                 .bind(photo.id).bind(photo.created_at).bind(photo.expires_at)
                 .execute(&mut *connection).await.map_err(map_sqlx_error)?;
                 Ok(CreationResult::Created)
@@ -121,10 +124,16 @@ impl PhotoStore for PgPhotoRepository {
         })
     }
 
-    fn activate(&self, photo_id: Uuid, user_id: Uuid) -> PhotoStoreFuture<'_, bool> {
+    fn activate(
+        &self,
+        photo_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
+    ) -> PhotoStoreFuture<'_, bool> {
         let outbox = self.outbox.clone();
         Box::pin(async move {
             self.database.transaction(|connection| Box::pin(async move {
+                let user_id=actor.user_id;
+                crate::identity::pg_guards::lock_actor(connection,actor).await?;
                 if !lock_active_profile(connection, user_id).await? { return Ok(false); }
                 let candidate: Option<i32> = sqlx::query_scalar(
                     "SELECT 1 FROM user_photo WHERE id = $1 AND user_id = $2 AND status = 'processing'
@@ -163,12 +172,21 @@ impl PhotoStore for PgPhotoRepository {
         })
     }
 
-    fn begin_delete(&self, user_id: Uuid) -> PhotoStoreFuture<'_, bool> {
+    fn begin_delete(&self, actor: crate::identity::AccountActor) -> PhotoStoreFuture<'_, bool> {
         let outbox = self.outbox.clone();
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
+                        let user_id = actor.user_id();
+                        crate::identity::pg_guards::lock_eligible_accounts(
+                            connection,
+                            &[user_id],
+                            None,
+                        )
+                        .await?;
+                        crate::identity::pg_guards::lock_account_session(connection, &actor)
+                            .await?;
                         if !lock_active_profile(connection, user_id).await? {
                             return Ok(false);
                         }
@@ -386,7 +404,7 @@ fn existing_result(
         return Ok(Some(CreationResult::UpdateInProgress));
     }
     if request_status == "completed"
-        && user_id == Some(photo.user_id)
+        && user_id == Some(photo.actor.user_id)
         && photo_status.as_deref() == Some("ready")
     {
         let status = moderation_status
@@ -401,7 +419,7 @@ fn existing_result(
         return match (photo_id, object_key) {
             (Some(id), Some(object_key)) => Ok(Some(CreationResult::Replay(PhotoObject {
                 id,
-                user_id: photo.user_id,
+                user_id: photo.actor.user_id,
                 object_key,
                 moderation_status: status,
                 moderation_reasons: reasons,

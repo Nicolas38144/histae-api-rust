@@ -38,7 +38,7 @@ async fn issue_deletion_token(
 ) -> Result<(StatusCode, Json<IssuedDeletionToken>), ApiError> {
     state
         .service
-        .issue(identity.account.user_id)
+        .issue(crate::identity::AccountActor::Mobile(identity.actor()))
         .await
         .map(|token| (StatusCode::CREATED, Json(token)))
         .map_err(account_deletion_error)
@@ -66,7 +66,10 @@ async fn accept_erasure(
 ) -> Result<(StatusCode, Json<AcceptedErasure>), ApiError> {
     state
         .service
-        .accept(identity.account.user_id, &body.confirmation_token)
+        .accept(
+            crate::identity::AccountActor::Mobile(identity.actor()),
+            &body.confirmation_token,
+        )
         .await
         .map(|accepted| (StatusCode::ACCEPTED, Json(accepted)))
         .map_err(account_deletion_error)

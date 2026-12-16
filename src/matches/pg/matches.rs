@@ -290,7 +290,7 @@ impl MatchStore for PgMatchRepository {
                             None,
                         )
                         .await?;
-                        super::access::lock_session(connection, actor).await?;
+                        crate::identity::pg_guards::lock_session(connection, actor).await?;
                         let status = parse_status(row.try_get("status").map_err(map_sqlx_error)?)?;
                         let changed = status != MatchStatus::Ended;
                         if changed {

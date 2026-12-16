@@ -65,11 +65,30 @@ un doublon ou le retrait des CGU ou de la notice sont refusés en 400.
 Pour retirer uniquement une autorisation facultative, envoyer le type et
 `granted: false`, même si l’édition affichée a changé.
 
-L’ancien format sans version reste admis, avec le marquage historique par défaut.
-Il ne peut pas écraser une édition déjà épinglée avec une version différente.
-Le responsable produit doit décider du calendrier de fin de compatibilité et
-d’une éventuelle nouvelle demande d’accord aux comptes historiques. Ne jamais
-convertir en masse les lignes historiques en attestations explicites.
+Depuis 005, l’accord versionné exige une édition déjà publiée par le propriétaire.
+Si le catalogue annoncé par le GET paraît correct et que le conflit persiste,
+signaler une divergence de publication et laisser les retraits accessibles.
+Ne jamais réessayer automatiquement en supprimant la preuve.
+
+| Décision envoyée | Sans publication | Édition publiée compatible | Mode strict par type |
+|---|---|---|---|
+| Accord avec édition et traduction | 409 | 200 si les deux correspondent | Même contrôle |
+| Accord historique sans preuve | Accepté en transition | Accepté si la version serveur est publiée | 409 |
+| Retrait facultatif sans preuve | Autorisé | Autorisé | Autorisé |
+
+Ces résultats supposent une identité valide et un lot cohérent. Un retrait
+mêlé à un accord refusé est annulé avec le lot. Pour exercer le retrait
+indépendamment, envoyer uniquement celui-ci. Une décision historique identique
+ne dégrade pas la preuve explicite en place.
+
+Avant d’activer `require_explicit`, publier les quatre éditions, valider la
+présentation et le renouvellement des choix sur iOS et Android, garantir
+l’accès à une version compatible pour tous les clients encore pris en charge
+et observer les conflits et les nouvelles décisions sans preuve sur une
+fenêtre convenue. Leur absence seule ne prouve pas l’absence d’anciens clients.
+Après accord du propriétaire, basculer par document et prévoir le retour
+au mode compatible si l’inscription régresse. Décider séparément de toute
+demande de nouvelle confirmation. Ne jamais convertir en masse les preuves.
 
 ### Liste des blocages
 
@@ -103,6 +122,10 @@ compter sur cet écran pour les comptes au-delà du seuil.
   vérifiées. Rouvrir avec attente exponentielle et aléatoire en respectant
   `Retry-After` sur 429 et 503. Sur 401, utiliser le flux de renouvellement
   existant une seule fois puis se réauthentifier si nécessaire.
+- Sur `subscription.updated`, relire les droits et quotas. Le flux peut
+  aussi se fermer sans événement reçu lorsque le droit Premium change ou
+  qu’une invalidation finit en échec définitif. Traiter la coupure comme
+  toute perte du flux. Aucun champ de révision ni curseur SSE à transmettre.
 - Annuler les requêtes de l’ancienne génération et vider les caches privés
   sur `matches.invalidated` et changement de compte. Pour `match.updated` avec
   `status: "ended"`, fermer la conversation. Pour `photos_revealed: false`,
@@ -173,8 +196,8 @@ data: {"occurred_at":"2026-01-01T00:00:01.000Z"}
    erreurs et la reprise SSE. Tester avec l’ancienne et la nouvelle API.
    Ne pas envoyer de nouveaux champs à une version qui les refuse.
 2. Sur une copie restaurée, puis lors de la livraison backend, suivre
-   [la procédure de migration](../database/adoption.md). Vérifier que toutes
-   les instances utilisent les mêmes éditions et traductions.
+   [la procédure de migration](../database/adoption.md). Publier les quatre éditions
+   et vérifier les traductions sur chaque instance avant le trafic.
 3. Activer les requêtes paginées et les preuves explicites sur les clients
    compatibles. Tant que les anciens clients restent actifs, surveiller
    les 409. Prévoir une invitation à mettre à jour l’application pour

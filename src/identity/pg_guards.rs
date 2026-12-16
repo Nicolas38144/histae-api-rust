@@ -89,3 +89,86 @@ pub(crate) async fn lock_eligible_accounts(
     }
     Ok(())
 }
+
+/// Lock order: match, accounts in UUID order, session. Read the database
+/// clock after the last wait. A later logout must wait for this transaction.
+pub(crate) async fn lock_session(
+    connection: &mut PgConnection,
+    actor: super::mobile::MobileActor,
+) -> Result<DateTime<Utc>, DatabaseError> {
+    let (expires_at, now) = sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>)>(
+        "WITH family AS MATERIALIZED (
+            SELECT expires_at FROM refresh_token_family
+            WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE
+         )
+         SELECT expires_at, clock_timestamp() FROM family",
+    )
+    .bind(actor.session_id)
+    .bind(actor.user_id)
+    .fetch_optional(connection)
+    .await
+    .map_err(map_sqlx_error)?
+    .ok_or(DatabaseError::SessionRevoked)?;
+    if expires_at <= now || now.timestamp().unsigned_abs() >= actor.access_expires_at_seconds {
+        return Err(DatabaseError::SessionRevoked);
+    }
+    Ok(now)
+}
+
+/// For commands that do not already hold an account lock.
+pub(crate) async fn lock_actor(
+    connection: &mut PgConnection,
+    actor: super::mobile::MobileActor,
+) -> Result<(), DatabaseError> {
+    lock_eligible_accounts(connection, &[actor.user_id], None).await?;
+    lock_session(connection, actor).await?;
+    Ok(())
+}
+
+pub(crate) async fn lock_account_session(
+    connection: &mut PgConnection,
+    actor: &super::AccountActor,
+) -> Result<(), DatabaseError> {
+    match actor {
+        super::AccountActor::Mobile(mobile) => {
+            lock_session(connection, *mobile).await?;
+        }
+        super::AccountActor::Web {
+            user_id,
+            token_hash,
+        } => {
+            let active: bool = sqlx::query_scalar(
+                "WITH current_session AS MATERIALIZED (
+                    SELECT expires_at FROM web_account_session
+                    WHERE token_hash=$1 AND user_id=$2 FOR SHARE
+                )
+                SELECT EXISTS (SELECT FROM current_session WHERE expires_at>clock_timestamp())",
+            )
+            .bind(token_hash)
+            .bind(user_id)
+            .fetch_one(connection)
+            .await
+            .map_err(map_sqlx_error)?;
+            if !active {
+                return Err(DatabaseError::SessionRevoked);
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn lock_active_owner(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<(), DatabaseError> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT user_id FROM user_account
+         WHERE user_id=$1 AND NOT is_banned AND deleted_at IS NULL FOR UPDATE",
+    )
+    .bind(user_id)
+    .fetch_optional(connection)
+    .await
+    .map_err(map_sqlx_error)?
+    .ok_or(DatabaseError::AccountUnavailable)?;
+    Ok(())
+}

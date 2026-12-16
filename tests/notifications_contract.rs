@@ -9,6 +9,7 @@ use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString,
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
 use histae_api_rust::http::router::{HttpState, build_router};
+use histae_api_rust::identity::mobile::MobileActor;
 use histae_api_rust::identity::mobile::domain::{
     AccountRole, ActiveAccount, MobileSessionIdentity, MobileSessionRow, RotationOutcome,
     SessionCursor,
@@ -134,8 +135,7 @@ struct DeviceState {
 impl DeviceStore for FakeDeviceStore {
     fn register(
         &self,
-        _user_id: Uuid,
-        _session_id: Uuid,
+        _actor: MobileActor,
         registration: DeviceRegistration,
     ) -> DeviceStoreFuture<'_, Option<DeviceRecord>, DeviceError> {
         Box::pin(async move {
@@ -161,7 +161,7 @@ impl DeviceStore for FakeDeviceStore {
         })
     }
 
-    fn remove(&self, _user_id: Uuid, _device_id: Uuid) -> DeviceStoreFuture<'_, bool> {
+    fn remove(&self, _actor: MobileActor, _device_id: Uuid) -> DeviceStoreFuture<'_, bool> {
         Box::pin(async move {
             let state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
             if let Some(error) = state.error {

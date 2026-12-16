@@ -9,7 +9,10 @@ pub type PurchaseReference = (StoreProvider, String, Option<Uuid>);
 /// while a database transaction or an ownership lock is held.
 pub trait StorePersistence: Send + Sync {
     fn observed_at(&self) -> StoreFuture<'_, DateTime<Utc>>;
-    fn purchase_account(&self, user: Uuid) -> StoreFuture<'_, StoreAccount>;
+    fn purchase_account(
+        &self,
+        user: crate::identity::mobile::MobileActor,
+    ) -> StoreFuture<'_, StoreAccount>;
     fn apply(
         &self,
         snapshot: StoreSnapshot,

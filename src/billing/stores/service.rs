@@ -1,6 +1,6 @@
 use super::{
-    PurchaseIntent, StoreError, StoreEvents, StoreGateway, StoreOffer, StorePersistence,
-    StoreProvider, StoreSnapshot, VerificationSource,
+    PurchaseIntent, StoreError, StoreGateway, StoreOffer, StorePersistence, StoreProvider,
+    StoreSnapshot, VerificationSource,
 };
 use crate::{
     billing::domain::BillingPeriod, config::StoreBillingConfig, infra::crypto::sha256_hex,
@@ -13,7 +13,6 @@ pub struct StoreBillingService {
     repository: Arc<dyn StorePersistence>,
     gateway: Arc<dyn StoreGateway>,
     config: StoreBillingConfig,
-    events: Option<Arc<dyn StoreEvents>>,
 }
 impl StoreBillingService {
     pub fn new(
@@ -25,12 +24,7 @@ impl StoreBillingService {
             repository: Arc::new(repository),
             gateway,
             config,
-            events: None,
         }
-    }
-    pub fn with_events(mut self, events: Arc<dyn StoreEvents>) -> Self {
-        self.events = Some(events);
-        self
     }
     fn enabled(&self, provider: StoreProvider) -> Result<(), StoreError> {
         if match provider {
@@ -44,7 +38,7 @@ impl StoreBillingService {
     }
     pub async fn intent(
         &self,
-        user: Uuid,
+        user: crate::identity::mobile::MobileActor,
         provider: StoreProvider,
     ) -> Result<PurchaseIntent, StoreError> {
         self.enabled(provider)?;
@@ -117,15 +111,10 @@ impl StoreBillingService {
             .verify(provider, reference.clone(), source)
             .await?;
         self.validate(&snapshot, provider, &reference)?;
-        if let Some(owner) = self
-            .repository
+        // The same transaction queues subscription.updated only for meaningful changes.
+        self.repository
             .apply(snapshot, reference, user, observed)
-            .await?
-        {
-            if let Some(events) = &self.events {
-                let _ = events.subscription_changed(owner).await;
-            }
-        }
+            .await?;
         Ok(())
     }
     fn validate(
@@ -227,7 +216,10 @@ mod tests {
         fn observed_at(&self) -> StoreFuture<'_, DateTime<Utc>> {
             Box::pin(async { Ok(Utc::now()) })
         }
-        fn purchase_account(&self, _user: Uuid) -> StoreFuture<'_, StoreAccount> {
+        fn purchase_account(
+            &self,
+            _user: crate::identity::mobile::MobileActor,
+        ) -> StoreFuture<'_, StoreAccount> {
             Box::pin(async { Err(StoreError::Unavailable) })
         }
         fn apply(

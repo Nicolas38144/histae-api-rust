@@ -1,3 +1,4 @@
+use crate::identity::AccountActor;
 use axum::{
     Json, Router,
     extract::{Extension, FromRequestParts},
@@ -6,6 +7,7 @@ use axum::{
     routing::{delete, post},
 };
 use serde::Deserialize;
+#[cfg(test)]
 use uuid::Uuid;
 
 use crate::{
@@ -52,7 +54,7 @@ pub fn routes(state: WebPrivacyState) -> Router<HttpState> {
 
 // Check before DTO validation. The global transport middleware owns body
 // size and JSON syntax checks; valid JSON with invalid fields still needs guards.
-struct AuthenticatedWeb(Uuid);
+struct AuthenticatedWeb(AccountActor);
 
 impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedWeb {
     type Rejection = ApiError;
@@ -73,7 +75,10 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedWeb {
                 "privacy_rate_limit_exceeded",
             )
             .await?;
-        Ok(Self(identity.user_id))
+        Ok(Self(AccountActor::Web {
+            user_id: identity.user_id,
+            token_hash: crate::infra::crypto::sha256_hex(token.as_bytes()),
+        }))
     }
 }
 

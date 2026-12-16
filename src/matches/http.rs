@@ -183,16 +183,6 @@ struct EndResponse {
     status: MatchStatus,
 }
 
-fn match_actor(
-    identity: &crate::identity::mobile::service::AuthenticatedMobile,
-) -> super::store::MatchActor {
-    super::store::MatchActor {
-        user_id: identity.account.user_id,
-        session_id: identity.session_id,
-        access_expires_at_seconds: identity.access_expires_at_seconds,
-    }
-}
-
 async fn end(
     OnboardedMobile(identity): OnboardedMobile,
     Extension(state): Extension<MatchHttpState>,
@@ -200,10 +190,7 @@ async fn end(
 ) -> Result<Json<EndResponse>, ApiError> {
     state
         .service
-        .end(
-            path.id().ok_or_else(invalid_match_id)?,
-            match_actor(&identity),
-        )
+        .end(path.id().ok_or_else(invalid_match_id)?, identity.actor())
         .await
         .map_err(match_error)?;
     Ok(Json(EndResponse {
@@ -226,7 +213,7 @@ async fn reveal(
     let match_id = path.id().ok_or_else(invalid_match_id)?;
     let photos_revealed = state
         .service
-        .reveal(match_id, match_actor(&identity))
+        .reveal(match_id, identity.actor())
         .await
         .map_err(match_error)?;
     Ok(Json(RevealResponse {
@@ -252,10 +239,7 @@ async fn withdraw_reveal(
 ) -> Result<Json<RevealResponse>, ApiError> {
     let photos_revealed = state
         .service
-        .withdraw_reveal(
-            path.id().ok_or_else(invalid_match_id)?,
-            match_actor(&identity),
-        )
+        .withdraw_reveal(path.id().ok_or_else(invalid_match_id)?, identity.actor())
         .await
         .map_err(match_error)?;
     Ok(Json(RevealResponse {
@@ -287,7 +271,7 @@ async fn continue_match(
     let match_id = path.id().ok_or_else(invalid_match_id)?;
     let match_confirmed = state
         .service
-        .continue_match(match_id, match_actor(&identity), body.credit_cost)
+        .continue_match(match_id, identity.actor(), body.credit_cost)
         .await
         .map_err(match_error)?;
     Ok(Json(ContinueResponse {
@@ -331,7 +315,7 @@ async fn list_messages(
         .service
         .messages(
             match_id,
-            match_actor(&identity),
+            identity.actor(),
             limit,
             offset,
             query.cursor.as_deref(),
@@ -382,12 +366,7 @@ async fn send_message(
         .and_then(|value| value.to_str().ok());
     let message = state
         .service
-        .send_message(
-            match_id,
-            match_actor(&identity),
-            &body.content,
-            idempotency_key,
-        )
+        .send_message(match_id, identity.actor(), &body.content, idempotency_key)
         .await
         .map_err(match_error)?;
     Ok((StatusCode::CREATED, Json(message)))
@@ -432,7 +411,7 @@ async fn mark_messages_read_through(
     let message_id = body.message_id().ok_or_else(invalid_read_payload)?;
     let updated_count = state
         .service
-        .mark_messages_read_through(match_id, message_id, match_actor(&identity))
+        .mark_messages_read_through(match_id, message_id, identity.actor())
         .await
         .map_err(match_error)?;
     Ok(Json(ReadMessagesResponse {
@@ -477,7 +456,7 @@ async fn mark_message_read(
     let (match_id, message_id) = path.ids().ok_or_else(invalid_message_id)?;
     state
         .service
-        .mark_message_read(match_id, message_id, match_actor(&identity))
+        .mark_message_read(match_id, message_id, identity.actor())
         .await
         .map_err(match_error)?;
     Ok(Json(MarkMessageReadResponse {

@@ -1,5 +1,5 @@
+use crate::identity::AccountActor;
 use serde::Deserialize;
-use uuid::Uuid;
 
 use crate::{
     localization::Language,
@@ -36,7 +36,7 @@ impl WebDataDeletionService {
 
     pub(super) async fn delete(
         &self,
-        user_id: Uuid,
+        actor: AccountActor,
         category: DataCategory,
         ip_address: String,
         user_agent: String,
@@ -46,7 +46,7 @@ impl WebDataDeletionService {
             DataCategory::Photo => {
                 return self
                     .photos
-                    .delete(user_id)
+                    .delete(actor)
                     .await
                     .map_err(DataDeletionError::Photo);
             }
@@ -55,7 +55,7 @@ impl WebDataDeletionService {
         };
         self.profiles
             .update_consents_in(
-                user_id,
+                actor,
                 vec![ConsentChange {
                     consent_type,
                     granted: false,

@@ -264,16 +264,16 @@ async fn a_like_replay_returns_the_existing_live_match_without_reopening_an_ende
     let result: Result<(), Box<dyn std::error::Error>> = async {
         assert!(
             !service
-                .swipe(users[0], users[1], SwipeDecision::Like)
+                .swipe(match_actor::actor(users[0]), users[1], SwipeDecision::Like)
                 .await?
                 .matched
         );
         let accepted = service
-            .swipe(users[1], users[0], SwipeDecision::Like)
+            .swipe(match_actor::actor(users[1]), users[0], SwipeDecision::Like)
             .await?;
         let match_id = accepted.r#match.ok_or(FixtureError("mutual_match"))?.id;
         let replay = service
-            .swipe(users[1], users[0], SwipeDecision::Like)
+            .swipe(match_actor::actor(users[1]), users[0], SwipeDecision::Like)
             .await?;
         assert!(replay.matched);
         assert_eq!(
@@ -282,7 +282,7 @@ async fn a_like_replay_returns_the_existing_live_match_without_reopening_an_ende
         );
         assert_eq!(
             service
-                .swipe(users[1], users[0], SwipeDecision::Pass)
+                .swipe(match_actor::actor(users[1]), users[0], SwipeDecision::Pass)
                 .await
                 .unwrap_err(),
             DiscoveryError::SwipeAlreadyRecorded
@@ -301,7 +301,7 @@ async fn a_like_replay_returns_the_existing_live_match_without_reopening_an_ende
             .await?;
         assert_eq!(
             service
-                .swipe(users[1], users[0], SwipeDecision::Like)
+                .swipe(match_actor::actor(users[1]), users[0], SwipeDecision::Like)
                 .await
                 .unwrap_err(),
             DiscoveryError::CandidateNotFound
@@ -315,7 +315,7 @@ async fn a_like_replay_returns_the_existing_live_match_without_reopening_an_ende
             .await?;
         assert_eq!(
             service
-                .swipe(users[1], users[0], SwipeDecision::Like)
+                .swipe(match_actor::actor(users[1]), users[0], SwipeDecision::Like)
                 .await
                 .unwrap_err(),
             DiscoveryError::CandidateNotFound
@@ -373,7 +373,9 @@ async fn feed_excludes_current_swipes_and_expired_decisions_can_be_replaced()
     drop(connection);
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        service.swipe(viewer, current, SwipeDecision::Pass).await?;
+        service
+            .swipe(match_actor::actor(viewer), current, SwipeDecision::Pass)
+            .await?;
         let old = Utc::now() - TimeDelta::days(SWIPE_RETENTION_DAYS + 1);
         let mut connection = database.acquire().await?;
         sqlx::query(
@@ -421,7 +423,12 @@ async fn feed_excludes_current_swipes_and_expired_decisions_can_be_replaced()
         );
 
         let replaced = swipes
-            .record(viewer, expired, SwipeDecision::Like, &legal())
+            .record(
+                match_actor::actor(viewer),
+                expired,
+                SwipeDecision::Like,
+                &legal(),
+            )
             .await?;
         assert!(replaced.created);
         assert_eq!(replaced.decision, SwipeDecision::Like);
@@ -479,16 +486,16 @@ async fn thirty_day_swipes_preserve_replays_and_require_fresh_mutual_likes()
         }
         drop(connection);
         service
-            .swipe(viewer, recent_pass, SwipeDecision::Pass)
+            .swipe(match_actor::actor(viewer), recent_pass, SwipeDecision::Pass)
             .await?;
         let original = swipe_timestamps(&database, viewer, recent_pass).await?;
         assert_eq!(original.1 - original.0, TimeDelta::days(30));
         service
-            .swipe(viewer, recent_pass, SwipeDecision::Pass)
+            .swipe(match_actor::actor(viewer), recent_pass, SwipeDecision::Pass)
             .await?;
         assert_eq!(
             service
-                .swipe(viewer, recent_pass, SwipeDecision::Like)
+                .swipe(match_actor::actor(viewer), recent_pass, SwipeDecision::Like)
                 .await
                 .unwrap_err(),
             DiscoveryError::SwipeAlreadyRecorded,
@@ -504,9 +511,13 @@ async fn thirty_day_swipes_preserve_replays_and_require_fresh_mutual_likes()
         assert!(!visible(recent_pass));
 
         // The expired reciprocal like must not create a match.
-        let unmatched = service.swipe(old_like, viewer, SwipeDecision::Like).await?;
+        let unmatched = service
+            .swipe(match_actor::actor(old_like), viewer, SwipeDecision::Like)
+            .await?;
         assert!(!unmatched.matched && unmatched.r#match.is_none());
-        let matched = service.swipe(viewer, old_like, SwipeDecision::Like).await?;
+        let matched = service
+            .swipe(match_actor::actor(viewer), old_like, SwipeDecision::Like)
+            .await?;
         assert!(matched.matched);
         let match_id = matched
             .r#match
@@ -701,12 +712,12 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         assert_eq!(service.status(alice).await?.location.status, Status::Expired);
         assert_eq!(service.feed(alice, 20, None).await.unwrap_err(), DiscoveryError::NotReady);
         assert!(service.feed(thomas, 20, None).await?.profiles.is_empty());
-        assert!(matches!(swipes.record(thomas, alice, SwipeDecision::Like, &legal()).await,
+        assert!(matches!(swipes.record(match_actor::actor(thomas), alice, SwipeDecision::Like, &legal()).await,
             Err(histae_api_rust::discovery::store::DiscoveryStoreError::CandidateNotFound)));
 
         let profiles = PgProfileRepository::new(database.clone());
         let updated_at = Utc::now();
-        assert_eq!(profiles.upsert_presence(alice, PresenceInput {
+        assert_eq!(profiles.upsert_presence(match_actor::actor(alice), PresenceInput {
             latitude: 25.0, longitude: 2.3522, updated_at,
         }, legal()).await?, WriteOutcome::Updated);
         let renewed = service.status(alice).await?;
@@ -742,9 +753,9 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
             document_language: Language::Fr,
         };
         let (write, withdrawal) = tokio::join!(
-            profiles.upsert_presence(alice, PresenceInput { latitude: 25.0, longitude: 2.3522,
+            profiles.upsert_presence(match_actor::actor(alice), PresenceInput { latitude: 25.0, longitude: 2.3522,
                 updated_at: Utc::now() }, legal()),
-            profiles.record_consents(alice, vec![withdrawn], String::new(), String::new()),
+            profiles.record_consents(histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(alice)), vec![withdrawn], String::new(), String::new()),
         );
         assert!(matches!(write?, WriteOutcome::Updated | WriteOutcome::RequiredConsentMissing | WriteOutcome::PresenceUpdateLimited));
         assert!(withdrawal?);
@@ -829,8 +840,8 @@ async fn simultaneous_mutual_likes_create_one_match_and_keep_decisions_immutable
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
         let (left, right) = tokio::join!(
-            service.swipe(first, second, SwipeDecision::Like),
-            service.swipe(second, first, SwipeDecision::Like),
+            service.swipe(match_actor::actor(first), second, SwipeDecision::Like),
+            service.swipe(match_actor::actor(second), first, SwipeDecision::Like),
         );
         let outcomes = [left?, right?];
         assert!(outcomes.iter().any(|outcome| outcome.matched));
@@ -887,10 +898,10 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
     }
     let result: Result<(), Box<dyn std::error::Error>> = async {
         service
-            .swipe(users[0], users[1], SwipeDecision::Like)
+            .swipe(match_actor::actor(users[0]), users[1], SwipeDecision::Like)
             .await?;
         let existing = service
-            .swipe(users[1], users[0], SwipeDecision::Like)
+            .swipe(match_actor::actor(users[1]), users[0], SwipeDecision::Like)
             .await?;
         assert!(existing.matched);
         let match_id = existing.r#match.ok_or(FixtureError("existing_match"))?.id;
@@ -902,7 +913,9 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
                 .iter()
                 .any(|p| p.user_id == users[0])
         );
-        service.set_paused(users[0], true).await?;
+        service
+            .set_paused(match_actor::actor(users[0]), true)
+            .await?;
         let second_reader = PgDiscoveryRepository::new(database.clone());
         assert!(second_reader.paused(users[0]).await?);
         assert!(
@@ -918,18 +931,30 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
             Err(DiscoveryError::NotReady)
         );
         assert_eq!(
-            service.swipe(users[2], users[0], SwipeDecision::Like).await,
+            service
+                .swipe(match_actor::actor(users[2]), users[0], SwipeDecision::Like)
+                .await,
             Err(DiscoveryError::CandidateNotFound)
         );
         assert_eq!(
             swipes
-                .record(users[2], users[0], SwipeDecision::Like, &legal())
+                .record(
+                    match_actor::actor(users[2]),
+                    users[0],
+                    SwipeDecision::Like,
+                    &legal()
+                )
                 .await,
             Err(DiscoveryStoreError::CandidateNotFound)
         );
         assert_eq!(
             swipes
-                .record(users[0], users[2], SwipeDecision::Like, &legal())
+                .record(
+                    match_actor::actor(users[0]),
+                    users[2],
+                    SwipeDecision::Like,
+                    &legal()
+                )
                 .await,
             Err(DiscoveryStoreError::NotReady)
         );
@@ -963,7 +988,9 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
                 .await
                 .is_err()
         );
-        service.set_paused(users[0], false).await?;
+        service
+            .set_paused(match_actor::actor(users[0]), false)
+            .await?;
         assert!(
             service
                 .feed(users[2], 20, None)
@@ -1024,7 +1051,12 @@ async fn writes_wait_for_a_concurrent_pause_and_recheck_both_participants()
                             DiscoveryStoreError::CandidateNotFound
                         };
                         swipes
-                            .record(users[0], users[1], SwipeDecision::Like, &legal())
+                            .record(
+                                match_actor::actor(users[0]),
+                                users[1],
+                                SwipeDecision::Like,
+                                &legal(),
+                            )
                             .await
                             == Err(expected)
                     })
@@ -1055,7 +1087,9 @@ async fn writes_wait_for_a_concurrent_pause_and_recheck_both_participants()
                 pausing.commit().await?;
                 drop(connection);
                 assert!(pending.await?, "the committed pause must reject the write");
-                service.set_paused(paused_user, false).await?;
+                service
+                    .set_paused(match_actor::actor(paused_user), false)
+                    .await?;
             }
         }
         let writes: i64 = sqlx::query_scalar(
@@ -1093,7 +1127,7 @@ async fn discovery_requires_approved_photos_for_viewer_and_candidate()
         assert!(service.feed(users[0], 20, None).await?.profiles.is_empty());
         assert!(service.status(users[1]).await?.required_actions.contains(&DiscoveryRequiredAction::Photo));
         assert_eq!(service.feed(users[1], 20, None).await.unwrap_err(), DiscoveryError::NotReady);
-        assert_eq!(service.swipe(users[0], users[1], SwipeDecision::Like).await.unwrap_err(), DiscoveryError::CandidateNotFound);
+        assert_eq!(service.swipe(match_actor::actor(users[0]), users[1], SwipeDecision::Like).await.unwrap_err(), DiscoveryError::CandidateNotFound);
         sqlx::query("DELETE FROM user_photo WHERE user_id=$1")
             .bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
         assert!(service.status(users[0]).await?.required_actions.contains(&DiscoveryRequiredAction::Photo));
@@ -1128,14 +1162,14 @@ async fn review_accounts_are_isolated_in_discovery_and_swipes()
         assert_eq!(profiles[0].user_id, review_peer);
         assert_eq!(
             service
-                .swipe(review, real, SwipeDecision::Like)
+                .swipe(match_actor::actor(review), real, SwipeDecision::Like)
                 .await
                 .unwrap_err(),
             DiscoveryError::CandidateNotFound
         );
         assert_eq!(
             service
-                .swipe(real, review, SwipeDecision::Like)
+                .swipe(match_actor::actor(real), review, SwipeDecision::Like)
                 .await
                 .unwrap_err(),
             DiscoveryError::CandidateNotFound

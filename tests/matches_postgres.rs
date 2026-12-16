@@ -251,7 +251,10 @@ async fn a_block_committed_during_match_creation_cannot_leave_an_active_match()
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         let privacy = PgPrivacyStore::new(database.clone());
-        let mut blocking = tokio::spawn(async move { privacy.block(users[1], users[0]).await });
+        let mut blocking =
+            tokio::spawn(
+                async move { privacy.block(match_actor::actor(users[1]), users[0]).await },
+            );
         // A correct block waits for the in-flight creation. The former code
         // returned before commit because its UPDATE could not see the new row.
         let early_block = tokio::time::timeout(Duration::from_secs(1), &mut blocking).await;

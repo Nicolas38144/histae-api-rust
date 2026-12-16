@@ -1,0 +1,24 @@
+name: RustSec
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 5 * * *'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install locked cargo-audit outside the application toolchain
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal
+          cargo +1.99.0 install --locked --version 0.23.0 --root "$RUNNER_TEMP/audit" cargo-audit
+          echo "$RUNNER_TEMP/audit/bin" >> "$GITHUB_PATH"
+      - name: Check Cargo.lock and verify inactive SQLx drivers
+        run: bash scripts/audit-rust.sh

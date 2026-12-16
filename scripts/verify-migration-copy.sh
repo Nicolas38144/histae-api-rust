@@ -4,21 +4,24 @@ set +x
 set -euo pipefail
 umask 077
 die() { printf 'Arrêt — %s\n' "$*" >&2; exit 1; }
-[[ $# == 3 ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API'
+[[ $# == 3 && $1 != --fixture-v4 || $# == 4 && $1 == --fixture-v4 ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v4 ajouter ID_IMAGE_API_V4'
 archive=$1
 pg=$2
 api=$3
-if [[ $archive != --fixture ]]; then
+fixture=false
+if [[ $archive == --fixture || $archive == --fixture-v4 ]]; then
+  fixture=true
+else
   [[ -f $archive && -r $archive ]] || die 'Fichier de sauvegarde absent ou illisible'
   [[ $(head -c 5 -- "$archive") == PGDMP ]] || die 'Archive pg_dump -Fc requise'
 fi
 [[ -f db/000_bootstrap_postgres.sql && -f docker/postgres/init-roles.sh ]] || die 'Se placer dans histae-api-rust'
-for image in "$pg" "$api"; do
+for image in "${@:2}"; do
   [[ $image =~ ^sha256:[a-f0-9]{64}$ ]] || die 'Utiliser les identifiants complets des images locales'
 done
 # Aucun contexte Docker distant, aucun accès Compose ou fichier .env.
 local_docker() { docker --host unix:///var/run/docker.sock "$@"; }
-local_docker image inspect "$pg" "$api" >/dev/null
+local_docker image inspect "${@:2}" >/dev/null
 work=$(mktemp -d)
 cid=
 cleanup() {
@@ -62,9 +65,21 @@ for ((i=0;i<120;i++)); do
 done
 ((i<120)) || die 'PostgreSQL indisponible'
 sql() { local_docker exec -i "$cid" psql -X -qAt -v ON_ERROR_STOP=1 -U histae_admin -d histae_copy "$@"; }
+migrate() {
+  local image=${1:-$api} database=${2:-histae_copy}
+  # La clé passe sur stdin, sans fichier, argument ou métadonnée Docker.
+  time printf '%s\n' "$rehearsal_key" | local_docker run -i --pull never --rm \
+    --network "container:$cid" --env-file "$work/migrate.env" --log-driver none \
+    --user 1000:1000 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    -e "POSTGRES_DB=$database" --entrypoint /bin/sh "$image" -ec '
+      IFS= read -r PHONE_HASH_KEY
+      export PHONE_HASH_KEY
+      exec /app/bin/db-migrate
+    '
+}
 unset rehearsal_key
 # Test de non-régression. Toute la fixture reste sur ce serveur jetable.
-if [[ $archive == --fixture ]]; then
+if $fixture; then
   archive=$work/fixture.dump
   rehearsal_key=$(openssl rand -hex 32)
   local_docker exec "$cid" createdb -U histae_admin -T histae_copy histae_fixture
@@ -87,6 +102,20 @@ INSERT INTO phone_blocklist_control(singleton, key_fingerprint)
 VALUES (true, encode(hmac('histae:phone-blocklist:key-check:v1'::bytea,
                          decode('$rehearsal_key', 'hex'), 'sha256'), 'hex'));
 SQL
+  if [[ $1 == --fixture-v4 ]]; then
+    migrate "$4" histae_fixture
+    local_docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U histae_migrate -d histae_fixture <<'SQL'
+DO $$
+BEGIN
+  IF (SELECT array_agg(version ORDER BY version) FROM histae_migration) IS DISTINCT FROM ARRAY[1,3,4] THEN
+    RAISE EXCEPTION 'expected a version 4 migrator';
+  END IF;
+END $$;
+INSERT INTO legal_publication VALUES ('location_consent','fixture-v1');
+INSERT INTO user_consent(user_id,consent_type,granted,document_version,document_language,document_confirmed)
+  SELECT user_id,'sensitive_data_consent',true,'fixture-v1','it',true FROM user_account;
+SQL
+  fi
   local_docker exec "$cid" pg_dump -U histae_admin -d histae_fixture -Fc > "$archive"
 fi
 
@@ -96,19 +125,41 @@ if ! local_docker exec -i "$cid" pg_restore --exit-on-error --single-transaction
   die 'Échec de restauration. Vérifier archive, espace, versions, propriétaires et rôles. Détails SQL masqués.'
 fi
 [[ $(sql -c "SELECT to_regclass('public.user_account') IS NOT NULL AND to_regclass('public.user_consent') IS NOT NULL") == t ]] || die 'Schéma Histae incomplet'
-[[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NULL") == t ]] || die 'Cette archive contient déjà le registre. Choisir une sauvegarde antérieure à la migration.'
+# A current backup already contains a ledger and possibly explicit proofs.
+previous=0
+if [[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NOT NULL") == t ]]; then
+  previous=$(sql -c 'SELECT max(version) FROM public.histae_migration')
+  [[ $previous == 4 || $previous == 5 ]] || die 'Version de départ non couverte par cette répétition'
+fi
 [[ $(sql -c "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.user_account'::regclass") == histae_migrate ]] || die 'Propriétaire de user_account inattendu'
 snapshot() {
   sql <<'SQL'
 SELECT format('SELECT %L, count(*) FROM %I.%I;', tablename, schemaname, tablename)
-FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication')
+FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication','realtime_loss')
 ORDER BY tablename
 \gexec
 SQL
 }
+# Hash grouped evidence and publications without exporting identifiers or document values.
+proofs() {
+  sql -c "SELECT encode(sha256(convert_to(coalesce(string_agg(row_to_json(g)::text,',' ORDER BY row_to_json(g)::text),''),'UTF8')),'hex')
+    FROM (SELECT consent_type,document_version,document_language,granted,document_confirmed,count(*)
+          FROM public.user_consent GROUP BY 1,2,3,4,5) g"
+  sql -c "SELECT encode(sha256(convert_to(coalesce(string_agg(jsonb_build_array(consent_type,document_version,
+          coalesce((to_jsonb(p)->>'require_explicit')::boolean,false))::text,',' ORDER BY consent_type),''),'UTF8')),'hex')
+    FROM public.legal_publication p"
+}
+if ((previous)); then
+  before_proofs=$(proofs)
+  before_ledger=$(sql -c "SELECT version,checksum,applied_at FROM public.histae_migration ORDER BY version")
+fi
+loss_rows=0
+if ((previous == 5)); then loss_rows=$(sql -c 'SELECT count(*) FROM public.realtime_loss'); fi
 snapshot >"$work/avant"
 echo "Nombre de tables contrôlées $(wc -l <"$work/avant")"
-if [[ $1 == --fixture ]]; then
+if [[ $1 == --fixture-v4 ]]; then
+  grep -Fxq 'user_consent|2' "$work/avant" || die 'Preuves témoins absentes'
+elif [[ $1 == --fixture ]]; then
   grep -Fxq 'user_consent|1' "$work/avant" || die 'Accord témoin absent'
 fi
 if grep -Fxq 'phone_blocklist_control|0' "$work/avant"; then
@@ -116,31 +167,32 @@ if grep -Fxq 'phone_blocklist_control|0' "$work/avant"; then
   echo 'Aucune empreinte existante. Initialisation attendue sur la copie avec une clé fictive.'
   rehearsal_key=$(openssl rand -hex 32)
   sed -i 's/^phone_blocklist_control|0$/phone_blocklist_control|1/' "$work/avant"
-elif [[ $1 != --fixture ]]; then
+elif ! $fixture; then
   [[ -t 0 ]] || die 'Utiliser un terminal interactif pour la saisie masquée de PHONE_HASH_KEY'
   IFS= read -rs -p 'PHONE_HASH_KEY associée à cette archive (saisie masquée) : ' rehearsal_key
   printf '\n'
   [[ -n $rehearsal_key ]] || die 'Clé requise pour vérifier la liaison existante'
 fi
-migrate() {
-  # La clé passe sur stdin, sans fichier, argument ou métadonnée Docker.
-  time printf '%s\n' "$rehearsal_key" | local_docker run -i --pull never --rm \
-    --network "container:$cid" --env-file "$work/migrate.env" --log-driver none \
-    --user 1000:1000 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
-    --entrypoint /bin/sh "$api" -ec '
-      IFS= read -r PHONE_HASH_KEY
-      export PHONE_HASH_KEY
-      exec /app/bin/db-migrate
-    '
-}
 ledger() { sql -c 'SELECT version, checksum, applied_at FROM public.histae_migration ORDER BY version'; }
 verify() {
   snapshot >"$work/apres"
   cmp -s "$work/avant" "$work/apres" || die 'Le nombre de lignes ou les tables historiques ont changé'
-  [[ $(sql -c "SELECT array_agg(version ORDER BY version)=ARRAY[1,3,4] AND bool_and(length(checksum)=64) FROM public.histae_migration") == t ]] || die 'Registre incorrect'
+  [[ $(sql -c "SELECT array_agg(version ORDER BY version)=ARRAY[1,3,4,5] AND bool_and(length(checksum)=64) FROM public.histae_migration") == t ]] || die 'Registre incorrect'
   [[ $(sql -c "SELECT count(*) FROM pg_trigger WHERE tgfoid='public.fct_invalidate_conversations()'::regprocedure AND tgenabled='O'") == 5 ]] || die 'Triggers absents ou désactivés'
-  [[ $(sql -c 'SELECT count(*) FROM public.user_consent WHERE document_confirmed IS DISTINCT FROM false') == 0 ]] || die 'Preuves historiques inattendues'
-  [[ $(sql -c 'SELECT count(*) FROM public.legal_publication') == 0 ]] || die 'Publications inattendues'
+  [[ $(sql -c "SELECT count(*) FILTER (WHERE tgfoid='public.fct_invalidate_subscription()'::regprocedure)=3
+          AND count(*) FILTER (WHERE tgfoid='public.fct_mark_realtime_loss()'::regprocedure)=1
+          FROM pg_trigger WHERE tgenabled='O'") == t ]] || die 'Triggers de cohérence absents ou désactivés'
+  [[ $(sql -c "SELECT has_table_privilege('histae_app','public.realtime_loss','SELECT')
+          AND NOT has_table_privilege('histae_app','public.realtime_loss','INSERT,UPDATE,DELETE,TRUNCATE')
+          AND NOT has_table_privilege('histae_app','public.legal_publication','INSERT,UPDATE,DELETE,TRUNCATE')") == t ]] || die 'Privilèges de publication ou de reprise inattendus'
+  [[ $(sql -c 'SELECT count(*) FROM public.realtime_loss') == "$loss_rows" ]] || die 'Révisions modifiées'
+  if ((previous)); then
+    [[ $(proofs) == "$before_proofs" ]] || die 'Preuves ou éditions modifiées'
+    [[ $(sql -c "SELECT version,checksum,applied_at FROM public.histae_migration WHERE version<=$previous ORDER BY version") == "$before_ledger" ]] || die 'Ancien registre modifié'
+  else
+    [[ $(sql -c 'SELECT count(*) FROM public.user_consent WHERE document_confirmed IS DISTINCT FROM false') == 0 ]] || die 'Preuves historiques inattendues'
+    [[ $(sql -c 'SELECT count(*) FROM public.legal_publication') == 0 ]] || die 'Publications inattendues'
+  fi
 }
 echo '[3/5] Adoption de la copie par histae_migrate'
 migrate
@@ -153,4 +205,4 @@ verify
 ledger >"$work/registre2"
 cmp -s "$work/registre1" "$work/registre2" || die 'Historique modifié au deuxième passage'
 sql -c 'SELECT version, length(checksum), applied_at FROM public.histae_migration ORDER BY version'
-echo '[5/5] SUCCÈS — versions 1, 3 et 4, cinq triggers, comptages et registre stables. Nettoyage de la copie.'
+echo '[5/5] SUCCÈS — versions 1, 3, 4 et 5, triggers, comptages et registre stables. Nettoyage de la copie.'

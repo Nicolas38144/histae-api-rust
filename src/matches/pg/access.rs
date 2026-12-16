@@ -4,35 +4,11 @@ use crate::matches::domain::{
 };
 use crate::matches::store::MatchActor;
 use crate::matches::store::MatchStoreError;
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::TimeDelta;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
-/// Lock order: match, accounts in UUID order, session. Read the database
-/// clock after the last wait. A later logout must wait for this transaction.
-pub(super) async fn lock_session(
-    connection: &mut PgConnection,
-    actor: MatchActor,
-) -> Result<DateTime<Utc>, MatchStoreError> {
-    let (expires_at, now) = sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>)>(
-        "WITH family AS MATERIALIZED (
-            SELECT expires_at FROM refresh_token_family
-            WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE
-         )
-         SELECT expires_at, clock_timestamp() FROM family",
-    )
-    .bind(actor.session_id)
-    .bind(actor.user_id)
-    .fetch_optional(connection)
-    .await
-    .map_err(map_sqlx_error)?
-    .ok_or(MatchStoreError::SessionRevoked)?;
-    if expires_at <= now || now.timestamp().unsigned_abs() >= actor.access_expires_at_seconds {
-        return Err(MatchStoreError::SessionRevoked);
-    }
-    Ok(now)
-}
-
+use crate::identity::pg_guards::lock_session;
 pub(super) async fn lock_available_match(
     connection: &mut PgConnection,
     match_id: Uuid,

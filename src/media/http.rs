@@ -129,7 +129,10 @@ async fn upload(
     // The slot stays with the upload, including after a client disconnect.
     let result = tokio::spawn(async move {
         let _slot = slot;
-        state.service.upload(user_id, photo, idempotency_key).await
+        state
+            .service
+            .upload(identity.actor(), photo, idempotency_key)
+            .await
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -146,7 +149,7 @@ async fn remove(
 ) -> Result<StatusCode, ApiError> {
     state
         .service
-        .delete(identity.account.user_id)
+        .delete(crate::identity::AccountActor::Mobile(identity.actor()))
         .await
         .map_err(photo_error)?;
     Ok(StatusCode::NO_CONTENT)

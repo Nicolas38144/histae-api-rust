@@ -94,7 +94,7 @@ async fn update(
     Extension(repo): Extension<NotificationPreferenceRepository>,
     ValidatedJson(changes): ValidatedJson<PreferenceChanges>,
 ) -> Result<Json<NotificationPreferences>, ApiError> {
-    repo.update(identity.account.user_id, changes)
+    repo.update(identity.actor(), changes)
         .await?
         .map(Json)
         .ok_or_else(unavailable)
@@ -115,15 +115,10 @@ async fn update_mute(
     ValidatedPath(path): ValidatedPath<MatchPath>,
     ValidatedJson(body): ValidatedJson<MuteBody>,
 ) -> Result<Json<ConversationMute>, ApiError> {
-    repo.set_mute(
-        identity.account.user_id,
-        path.id,
-        body.muted,
-        body.muted_until,
-    )
-    .await?
-    .map(Json)
-    .ok_or_else(unavailable)
+    repo.set_mute(identity.actor(), path.id, body.muted, body.muted_until)
+        .await?
+        .map(Json)
+        .ok_or_else(unavailable)
 }
 
 #[cfg(test)]

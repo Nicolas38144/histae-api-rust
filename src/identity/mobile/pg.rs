@@ -20,6 +20,12 @@ use super::tokens::NewRefreshToken;
 
 use super::store::{MobileSessionStore, SessionStoreFuture};
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct StreamRevision {
+    pub loss: Option<Uuid>,
+    pub premium: bool,
+}
+
 #[derive(Clone)]
 pub struct MobileSessionRepository {
     database: Database,
@@ -206,8 +212,21 @@ impl MobileSessionRepository {
     }
 
     pub async fn is_active(&self, user_id: Uuid, session_id: Uuid) -> Result<bool, DatabaseError> {
-        let active = sqlx::query_scalar::<_, Uuid>(
-            "SELECT family.id FROM refresh_token_family AS family
+        Ok(self.stream_revision(user_id, session_id).await?.is_some())
+    }
+
+    /// The same statement snapshot covers revocation, missed invalidations and
+    /// rights expiring by the clock even if no provider callback is received.
+    pub async fn stream_revision(
+        &self,
+        user_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<Option<StreamRevision>, DatabaseError> {
+        sqlx::query_as::<_, (Option<Uuid>, bool)>(
+            "SELECT loss.revision, coalesce((SELECT access_granted FROM
+                 effective_subscription_at(family.user_id,statement_timestamp())),false)
+             FROM refresh_token_family AS family
+             LEFT JOIN realtime_loss loss ON loss.user_id=family.user_id
              JOIN user_account AS account ON account.user_id = family.user_id
              WHERE family.id = $1 AND family.user_id = $2
                AND family.revoked_at IS NULL
@@ -220,8 +239,8 @@ impl MobileSessionRepository {
         .bind(self.review_cycle_hash())
         .fetch_optional(self.database.pool())
         .await
-        .map_err(map_sqlx_error)?;
-        Ok(active.is_some())
+        .map(|row| row.map(|(loss, premium)| StreamRevision { loss, premium }))
+        .map_err(map_sqlx_error)
     }
 
     pub async fn active_account(

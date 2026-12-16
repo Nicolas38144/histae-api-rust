@@ -9,6 +9,7 @@ use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString,
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
 use histae_api_rust::http::router::{HttpState, build_router};
+use histae_api_rust::identity::mobile::MobileActor;
 use histae_api_rust::identity::mobile::domain::{
     AccountRole, ActiveAccount, MobileSessionIdentity, MobileSessionRow, RotationOutcome,
     SessionCursor,
@@ -144,7 +145,7 @@ struct RightsStore(Arc<Mutex<RightsState>>);
 impl DataRightsStore for RightsStore {
     fn create_request(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         request_type: DataRequestType,
         details: Option<String>,
     ) -> DataRightsFuture<'_, Option<DataRequestRow>> {
@@ -161,7 +162,7 @@ impl DataRightsStore for RightsStore {
             }
             let row = DataRequestRow {
                 id: Uuid::new_v4(),
-                user_id,
+                user_id: actor.user_id,
                 request_type,
                 details,
                 response: None,

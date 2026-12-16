@@ -36,10 +36,10 @@ impl LocalizationService {
     }
     pub async fn set_language(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         language: Language,
     ) -> Result<Language, DatabaseError> {
-        self.store.set_language(user_id, language).await
+        self.store.set_language(actor, language).await
     }
     pub async fn invalidate(&self) {
         let _refresh = self.refresh.lock().await;

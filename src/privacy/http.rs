@@ -119,10 +119,7 @@ async fn block(
 ) -> Result<StatusCode, ApiError> {
     state
         .service
-        .block(
-            identity.account.user_id,
-            path.id().ok_or_else(invalid_user_id)?,
-        )
+        .block(identity.actor(), path.id().ok_or_else(invalid_user_id)?)
         .await
         .map_err(privacy_error)?;
     Ok(StatusCode::NO_CONTENT)
@@ -135,10 +132,7 @@ async fn unblock(
 ) -> Result<StatusCode, ApiError> {
     state
         .service
-        .unblock(
-            identity.account.user_id,
-            path.id().ok_or_else(invalid_user_id)?,
-        )
+        .unblock(identity.actor(), path.id().ok_or_else(invalid_user_id)?)
         .await
         .map_err(privacy_error)?;
     Ok(StatusCode::NO_CONTENT)

@@ -85,7 +85,7 @@ async fn create_request(
 ) -> Result<(StatusCode, Json<DataRequest>), ApiError> {
     state
         .service
-        .create_request(identity.account.user_id, body.request_type, body.details)
+        .create_request(identity.actor(), body.request_type, body.details)
         .await
         .map(|request| (StatusCode::CREATED, Json(request)))
         .map_err(data_rights_error)

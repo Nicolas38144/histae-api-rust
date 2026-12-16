@@ -98,16 +98,17 @@ impl PhotoService {
 
     pub async fn upload(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         upload: UploadPhoto,
         idempotency_key: Uuid,
     ) -> Result<UploadResult, PhotoError> {
+        let user_id = actor.user_id;
         let service = self.clone();
         self.activity
             .run(&[user_id], move |lease| {
                 Box::pin(async move {
                     service
-                        .upload_while_active(user_id, upload, idempotency_key, lease)
+                        .upload_while_active(actor, upload, idempotency_key, lease)
                         .await
                 })
             })
@@ -116,11 +117,12 @@ impl PhotoService {
 
     async fn upload_while_active(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         upload: UploadPhoto,
         idempotency_key: Uuid,
         lease: &ActivityLease,
     ) -> Result<UploadResult, PhotoError> {
+        let user_id = actor.user_id;
         let photo_id = Uuid::new_v4();
         let object_key = format!("profile-photos/{user_id}/{photo_id}.webp");
         let created_at = self.clock.now();
@@ -129,7 +131,7 @@ impl PhotoService {
             .store
             .create_processing(ProcessingPhoto {
                 id: photo_id,
-                user_id,
+                actor,
                 object_key: object_key.clone(),
                 idempotency_key,
                 request_sha256: upload_request_hash(&upload),
@@ -191,7 +193,7 @@ impl PhotoService {
             tracing::warn!(event_code = "photo_storage_failed", operation = "upload");
             return Err(PhotoError::StorageUnavailable);
         }
-        if !self.store.activate(photo_id, user_id).await? {
+        if !self.store.activate(photo_id, actor).await? {
             return Err(PhotoError::UpdateConflict);
         }
         Ok(UploadResult {
@@ -201,8 +203,8 @@ impl PhotoService {
         })
     }
 
-    pub async fn delete(&self, user_id: Uuid) -> Result<(), PhotoError> {
-        if self.store.begin_delete(user_id).await? {
+    pub async fn delete(&self, actor: crate::identity::AccountActor) -> Result<(), PhotoError> {
+        if self.store.begin_delete(actor).await? {
             Ok(())
         } else {
             Err(PhotoError::ProfileNotFound)

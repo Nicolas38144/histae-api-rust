@@ -7,6 +7,10 @@ mod casework;
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -153,6 +157,7 @@ async fn dsr_and_export_preserve_snapshot_privacy_audit_and_erasure_scheduling()
     let users = [user_id, other_id, admin_id];
     cleanup(&database, &users).await?;
     insert_account(&database, user_id, "user").await?;
+    match_session::open_session(database.acquire().await?.as_mut(), user_id).await?;
     insert_account(&database, other_id, "user").await?;
     insert_account(&database, admin_id, "admin").await?;
 
@@ -206,12 +211,12 @@ async fn dsr_and_export_preserve_snapshot_privacy_audit_and_erasure_scheduling()
         drop(fixture);
         let rights = Arc::new(PgDataRightsStore::new(database.clone()));
         let access = rights
-            .create_request(user_id, DataRequestType::Access, None)
+            .create_request(match_actor::actor(user_id), DataRequestType::Access, None)
             .await?
             .ok_or(FixtureError("create access DSR"))?;
         assert!(
             rights
-                .create_request(user_id, DataRequestType::Access, None)
+                .create_request(match_actor::actor(user_id), DataRequestType::Access, None)
                 .await?
                 .is_none()
         );
@@ -245,7 +250,7 @@ async fn dsr_and_export_preserve_snapshot_privacy_audit_and_erasure_scheduling()
 
         let details = "Correct the information I cannot edit in my profile.";
         let correction = rights
-            .create_request(user_id, DataRequestType::Rectification, Some(details.to_owned()))
+            .create_request(match_actor::actor(user_id), DataRequestType::Rectification, Some(details.to_owned()))
             .await?
             .ok_or(FixtureError("create rectification DSR"))?;
         assert_eq!(correction.details.as_deref(), Some(details));
@@ -378,7 +383,7 @@ async fn dsr_and_export_preserve_snapshot_privacy_audit_and_erasure_scheduling()
         assert!(document.get("incoming").is_none());
 
         let erasure = rights
-            .create_request(user_id, DataRequestType::Erasure, None)
+            .create_request(match_actor::actor(user_id), DataRequestType::Erasure, None)
             .await?
             .ok_or(FixtureError("create erasure DSR"))?;
         assert_eq!(
@@ -515,13 +520,14 @@ async fn correction_rejections_require_public_replies_and_retired_requests_stay_
     let admin_id = Uuid::new_v4();
     let users = [user_id, admin_id];
     insert_account(&database, user_id, "user").await?;
+    match_session::open_session(database.acquire().await?.as_mut(), user_id).await?;
     insert_account(&database, admin_id, "admin").await?;
     let result = async {
         let store = Arc::new(PgDataRightsStore::new(database.clone()));
         let service = DataRightsService::new(store.clone());
         let correction = service
             .create_request(
-                user_id,
+                match_actor::actor(user_id),
                 DataRequestType::Rectification,
                 Some("  Incorrect birthdate  ".to_owned()),
             )

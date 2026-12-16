@@ -1,5 +1,9 @@
 #![cfg(feature = "postgres-integration")]
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -144,6 +148,7 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
     .await
     .map_err(map_sqlx_error)?;
 
+    match_session::open_session(&mut connection, reporter_id).await?;
     let session_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO refresh_token_family
@@ -160,7 +165,11 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
 
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let privacy = PgPrivacyStore::new(database.clone());
-        assert!(privacy.block(reporter_id, target_id).await?);
+        assert!(
+            privacy
+                .block(match_actor::actor(reporter_id), target_id)
+                .await?
+        );
         let mut connection = database.acquire().await?;
         let match_status: String =
             sqlx::query_scalar("SELECT status FROM match_init WHERE id = $1")
@@ -202,8 +211,14 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
         assert_eq!(rows.len(), 2);
         assert!(rows[0].user_id < rows[1].user_id);
         let cursor = Some((rows[0].blocked_at, rows[0].user_id));
-        privacy.unblock(reporter_id, rows[0].user_id).await?;
-        assert!(privacy.block(reporter_id, rows[0].user_id).await?);
+        privacy
+            .unblock(match_actor::actor(reporter_id), rows[0].user_id)
+            .await?;
+        assert!(
+            privacy
+                .block(match_actor::actor(reporter_id), rows[0].user_id)
+                .await?
+        );
         let next = privacy
             .blocked_users(
                 reporter_id,
@@ -215,7 +230,9 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
             .await?;
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].user_id, rows[1].user_id);
-        privacy.unblock(reporter_id, admin_id).await?;
+        privacy
+            .unblock(match_actor::actor(reporter_id), admin_id)
+            .await?;
 
         let reports = PgReportStore::new(database.clone());
         let report = ReportRecord {

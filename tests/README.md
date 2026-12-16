@@ -78,7 +78,12 @@ image API reconstruite depuis les sources, omettre `--native-migrator` et préci
 Le test PostgreSQL de `media_integration` est inclus ; son test S3 nécessite le stockage objet séparément.
 
 `outbox_postgres` vérifie la stabilité du schéma après deux réexécutions, les identifiants des événements
-et la réparation d’un index invalide.
+et la réparation d’un index invalide. Cette cible inclut aussi le passage en échec
+définitif de trois invalidations, la reprise SSE et la publication concurrente
+des éditions. Les erreurs de registre et de publication simulées sont attendues.
+Le lanceur ne publie l’édition de localisation fictive que pour la suite
+`localization_postgres`. Suivre [la répétition sur archive](../docs/database/adoption.md)
+pour les modes `--fixture` et `--fixture-v4`.
 
 Pour les privilèges des rôles, suivre [Rôles PostgreSQL](../docs/database/postgres-roles.md#verifier-la-separation).
 
@@ -114,6 +119,11 @@ npm --prefix services/store-verifier test
 Voir son [guide](../services/store-verifier/README.md), les [achats natifs](../docs/features/store-billing.md)
 et les procédures de [supervision](../docs/operations/observability.md#test-controle-des-alertes) pour les règles
 Prometheus, leur validation avec `promtool` et les essais contrôlés d’Alertmanager.
+
+Pour les avis Rust, le [workflow RustSec](../.github/workflows/rustsec.yml)
+installe l’outil isolément puis exécute `bash scripts/audit-rust.sh`.
+Voir la [politique de contrôle](../docs/development/backend-audit.md#dépendances-et-politique-daudit)
+avant toute modification des exclusions.
 
 ## Scénarios par fonctionnalité
 

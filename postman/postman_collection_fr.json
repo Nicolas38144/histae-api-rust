@@ -603,7 +603,7 @@
                     }
                   }
                 },
-                "description": "{ consents: [{ consent_type, granted }] } → même état enrichi."
+                "description": "Pour chaque accord, reprendre document_version et document_language présentés. Publication requise. En cas de 409 legal_document_version_conflict, relire et redemander les choix. Retrait facultatif sans preuve."
               },
               "response": []
             }
@@ -2154,7 +2154,7 @@
                     }
                   ]
                 },
-                "description": "200 { blocks: [...] }, toujours photo: null."
+                "description": "200 avec blocks et next_cursor facultatif. Photo toujours nulle. Limite de 1 à 100. Ajouter le paramètre cursor encodé pour la suite."
               },
               "response": []
             },

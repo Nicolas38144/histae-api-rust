@@ -18,7 +18,7 @@ pub struct UploadPhoto {
 #[derive(Clone, Debug)]
 pub struct ProcessingPhoto {
     pub id: Uuid,
-    pub user_id: Uuid,
+    pub actor: crate::identity::mobile::MobileActor,
     pub object_key: String,
     pub idempotency_key: Uuid,
     pub request_sha256: [u8; 32],

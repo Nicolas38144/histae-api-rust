@@ -233,8 +233,7 @@ impl ApiResources {
                     .map_err(|_| "store_verifier_invalid")?,
             ),
             config.store_billing.clone(),
-        )
-        .with_events(delivery.clone());
+        );
         let store_state = crate::billing::stores::http::StoreHttpState {
             service: native_billing,
             limiter: limiter.clone(),

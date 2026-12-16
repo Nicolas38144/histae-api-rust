@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -56,23 +57,23 @@ impl PrivacyService {
         Self { store, events }
     }
 
-    pub async fn block(&self, blocker_id: Uuid, blocked_id: Uuid) -> Result<(), PrivacyError> {
-        if blocker_id == blocked_id {
+    pub async fn block(&self, actor: MobileActor, blocked_id: Uuid) -> Result<(), PrivacyError> {
+        if actor.user_id == blocked_id {
             return Err(PrivacyError::InvalidBlock);
         }
-        if !self.store.block(blocker_id, blocked_id).await? {
+        if !self.store.block(actor, blocked_id).await? {
             return Err(PrivacyError::UserNotFound);
         }
         self.events
-            .matches_invalidated([blocker_id, blocked_id])
+            .matches_invalidated([actor.user_id, blocked_id])
             .await;
         Ok(())
     }
 
-    pub async fn unblock(&self, blocker_id: Uuid, blocked_id: Uuid) -> Result<(), PrivacyError> {
-        self.store.unblock(blocker_id, blocked_id).await?;
+    pub async fn unblock(&self, actor: MobileActor, blocked_id: Uuid) -> Result<(), PrivacyError> {
+        self.store.unblock(actor, blocked_id).await?;
         self.events
-            .matches_invalidated([blocker_id, blocked_id])
+            .matches_invalidated([actor.user_id, blocked_id])
             .await;
         Ok(())
     }
@@ -103,6 +104,13 @@ mod tests {
     use crate::privacy::domain::BlockedUserRow;
     use crate::privacy::store::PrivacyStoreFuture;
 
+    fn actor(user_id: Uuid) -> MobileActor {
+        MobileActor {
+            user_id,
+            session_id: Uuid::new_v4(),
+            access_expires_at_seconds: u64::MAX,
+        }
+    }
     #[derive(Default)]
     struct FakeStore {
         target_exists: bool,
@@ -110,7 +118,7 @@ mod tests {
     }
 
     impl PrivacyStore for FakeStore {
-        fn block(&self, _blocker: Uuid, _blocked: Uuid) -> PrivacyStoreFuture<'_, bool> {
+        fn block(&self, _actor: MobileActor, _blocked: Uuid) -> PrivacyStoreFuture<'_, bool> {
             Box::pin(async move {
                 self.calls
                     .lock()
@@ -120,7 +128,7 @@ mod tests {
             })
         }
 
-        fn unblock(&self, _blocker: Uuid, _blocked: Uuid) -> PrivacyStoreFuture<'_, ()> {
+        fn unblock(&self, _actor: MobileActor, _blocked: Uuid) -> PrivacyStoreFuture<'_, ()> {
             Box::pin(async move {
                 self.calls
                     .lock()
@@ -159,7 +167,7 @@ mod tests {
         let service = PrivacyService::new(store.clone(), events.clone());
         let user_id = Uuid::new_v4();
         assert_eq!(
-            service.block(user_id, user_id).await,
+            service.block(actor(user_id), user_id).await,
             Err(PrivacyError::InvalidBlock)
         );
         assert!(store.calls.lock().is_ok_and(|calls| calls.is_empty()));
@@ -167,7 +175,7 @@ mod tests {
 
         let target = Uuid::new_v4();
         assert_eq!(
-            service.block(user_id, target).await,
+            service.block(actor(user_id), target).await,
             Err(PrivacyError::UserNotFound)
         );
         assert!(events.0.lock().is_ok_and(|items| items.is_empty()));
@@ -182,8 +190,8 @@ mod tests {
         let events = Arc::new(Events::default());
         let service = PrivacyService::new(store, events.clone());
         let users = [Uuid::new_v4(), Uuid::new_v4()];
-        assert_eq!(service.block(users[0], users[1]).await, Ok(()));
-        assert_eq!(service.unblock(users[0], users[1]).await, Ok(()));
+        assert_eq!(service.block(actor(users[0]), users[1]).await, Ok(()));
+        assert_eq!(service.unblock(actor(users[0]), users[1]).await, Ok(()));
         assert!(
             events
                 .0

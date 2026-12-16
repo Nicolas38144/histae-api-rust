@@ -73,7 +73,7 @@ async fn intent(
         .await?;
     state
         .service
-        .intent(identity.account.user_id, body.provider)
+        .intent(identity.actor(), body.provider)
         .await
         .map(Json)
         .map_err(error)

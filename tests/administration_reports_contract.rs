@@ -10,6 +10,7 @@ use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
 use histae_api_rust::http::router::{HttpState, build_router};
 use histae_api_rust::identity::admin_role::AdminRole;
+use histae_api_rust::identity::mobile::MobileActor;
 use histae_api_rust::identity::mobile::domain::{
     AccountRole, ActiveAccount, MobileSessionIdentity, MobileSessionRow, RotationOutcome,
     SessionCursor,
@@ -143,7 +144,7 @@ struct PrivacyState {
 struct FakePrivacyStore(Arc<Mutex<PrivacyState>>);
 
 impl PrivacyStore for FakePrivacyStore {
-    fn block(&self, _blocker_id: Uuid, blocked_id: Uuid) -> PrivacyStoreFuture<'_, bool> {
+    fn block(&self, _actor: MobileActor, blocked_id: Uuid) -> PrivacyStoreFuture<'_, bool> {
         Box::pin(async move {
             let mut state = self.0.lock().map_err(|_| DatabaseError::QueryFailed)?;
             if !state.target_exists {
@@ -163,7 +164,7 @@ impl PrivacyStore for FakePrivacyStore {
         })
     }
 
-    fn unblock(&self, _blocker_id: Uuid, blocked_id: Uuid) -> PrivacyStoreFuture<'_, ()> {
+    fn unblock(&self, _actor: MobileActor, blocked_id: Uuid) -> PrivacyStoreFuture<'_, ()> {
         Box::pin(async move {
             self.0
                 .lock()

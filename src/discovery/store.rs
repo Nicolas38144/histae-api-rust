@@ -54,7 +54,11 @@ impl From<AccountActivityError> for DiscoveryStoreError {
 
 pub trait DiscoveryRepository: Send + Sync {
     fn paused(&self, user_id: Uuid) -> DiscoveryStoreFuture<'_, bool>;
-    fn set_paused(&self, user_id: Uuid, paused: bool) -> DiscoveryStoreFuture<'_, bool>;
+    fn set_paused(
+        &self,
+        actor: crate::identity::mobile::MobileActor,
+        paused: bool,
+    ) -> DiscoveryStoreFuture<'_, bool>;
 
     fn feed_batch(
         &self,
@@ -115,7 +119,7 @@ pub trait DiscoveryRepository: Send + Sync {
 pub trait SwipeStore: Send + Sync {
     fn record(
         &self,
-        actor_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
         legal: &LegalConfig,

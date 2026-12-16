@@ -101,7 +101,10 @@ impl ResolvedLocale {
         }
     }
 }
-pub fn unavailable(_: crate::infra::postgres::DatabaseError) -> ApiError {
+pub fn unavailable(error: crate::infra::postgres::DatabaseError) -> ApiError {
+    if error == crate::infra::postgres::DatabaseError::SessionRevoked {
+        return error.into();
+    }
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
         "localization_unavailable",
@@ -189,7 +192,7 @@ async fn write(
         .await?;
     state
         .service
-        .set_language(identity.account.user_id, body.language)
+        .set_language(identity.actor(), body.language)
         .await
         .map(|language| {
             let _ = report.0.set(language);

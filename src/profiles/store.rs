@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -17,27 +18,27 @@ pub trait ProfileStore: Send + Sync {
     fn find_profile(&self, user_id: Uuid) -> ProfileStoreFuture<'_, Option<ProfileRecord>>;
     fn upsert_profile(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         input: ProfileInput,
         legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome>;
     fn find_preferences(&self, user_id: Uuid) -> ProfileStoreFuture<'_, Option<Preferences>>;
     fn upsert_preferences(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         input: PreferencesInput,
         legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome>;
     fn upsert_presence(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         input: PresenceInput,
         legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome>;
     fn current_consents(&self, user_id: Uuid) -> ProfileStoreFuture<'_, Vec<ConsentRecord>>;
     fn record_consents(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::AccountActor,
         changes: Vec<VersionedConsentChange>,
         ip_address: String,
         user_agent: String,

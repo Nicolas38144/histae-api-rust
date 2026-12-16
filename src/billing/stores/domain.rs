@@ -140,7 +140,3 @@ pub struct StoreAccount {
     pub id: Uuid,
     pub google_id: String,
 }
-
-pub trait StoreEvents: Send + Sync {
-    fn subscription_changed(&self, user_id: Uuid) -> StoreFuture<'_, ()>;
-}

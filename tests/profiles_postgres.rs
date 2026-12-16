@@ -1,5 +1,9 @@
 #![cfg(feature = "postgres-integration")]
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -124,6 +128,9 @@ async fn fixture(database: &Database, user_id: Uuid) -> Result<(), DatabaseError
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
+    match_session::open_session(&mut connection, user_id)
+        .await
+        .map_err(map_sqlx_error)?;
     for (consent_type, version) in [
         ("terms_of_service_acceptance", "terms-v1"),
         ("privacy_notice_acknowledgement", "privacy-v1"),
@@ -182,15 +189,15 @@ async fn presence_is_coarse_and_cell_changes_are_serialized_without_delaying_sam
         drop(connection);
         let now = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).expect("timestamp");
         let input = |latitude, longitude, updated_at| PresenceInput { latitude, longitude, updated_at };
-        assert_eq!(repository.upsert_presence(user_id, input(48.856613, 2.352222, now), legal()).await?, WriteOutcome::Updated);
+        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(48.856613, 2.352222, now), legal()).await?, WriteOutcome::Updated);
         let mut connection = database.acquire().await?;
         let centre: (f64, f64) = sqlx::query_as("SELECT latitude::double precision, longitude::double precision FROM user_presence WHERE user_id=$1")
             .bind(user_id).fetch_one(&mut *connection).await?;
         assert_ne!(centre, (48.856613, 2.352222));
         drop(connection);
         let later = now + TimeDelta::seconds(299);
-        assert_eq!(repository.upsert_presence(user_id, input(centre.0 + 0.001, centre.1 + 0.001, later), legal()).await?, WriteOutcome::Updated);
-        assert_eq!(repository.upsert_presence(user_id, input(45.76, 4.84, later), legal()).await?, WriteOutcome::PresenceUpdateLimited);
+        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(centre.0 + 0.001, centre.1 + 0.001, later), legal()).await?, WriteOutcome::Updated);
+        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(45.76, 4.84, later), legal()).await?, WriteOutcome::PresenceUpdateLimited);
         let mut connection = database.acquire().await?;
         let timestamps: (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as("SELECT updated_at, location_changed_at FROM user_presence WHERE user_id=$1")
             .bind(user_id).fetch_one(&mut *connection).await?;
@@ -198,8 +205,8 @@ async fn presence_is_coarse_and_cell_changes_are_serialized_without_delaying_sam
         drop(connection);
         let next = now + TimeDelta::seconds(300);
         let (first, second) = tokio::join!(
-            repository.upsert_presence(user_id, input(45.76, 4.84, next), legal()),
-            repository.upsert_presence(user_id, input(44.84, -0.58, next), legal()),
+            repository.upsert_presence(match_actor::actor(user_id), input(45.76, 4.84, next), legal()),
+            repository.upsert_presence(match_actor::actor(user_id), input(44.84, -0.58, next), legal()),
         );
         let results = [first?, second?];
         assert_eq!(results.iter().filter(|value| **value == WriteOutcome::Updated).count(), 1);
@@ -225,7 +232,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         assert_eq!(
             repository
                 .upsert_profile(
-                    user_id,
+                    match_actor::actor(user_id),
                     ProfileInput {
                         firstname: "Alice".to_owned(),
                         birthdate: chrono::NaiveDate::from_ymd_opt(1990, 1, 1)
@@ -253,7 +260,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         );
 
         let withdrawal = repository.record_consents(
-            user_id,
+            histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(user_id)),
             vec![VersionedConsentChange {
             document_confirmed: false,
             document_language: histae_api_rust::localization::Language::Fr,
@@ -265,7 +272,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
             "S12 integration".to_owned(),
         );
         let write = repository.upsert_preferences(
-            user_id,
+            match_actor::actor(user_id),
             PreferencesInput {
                 min_age: 30,
                 max_age: 45,
@@ -299,7 +306,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         assert_eq!(
             repository
                 .upsert_profile(
-                    user_id,
+                    match_actor::actor(user_id),
                     ProfileInput {
                         firstname: "Alice".to_owned(),
                         birthdate: chrono::NaiveDate::from_ymd_opt(1990, 1, 1)
@@ -317,7 +324,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         assert!(
             repository
                 .record_consents(
-                    user_id,
+                    histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(user_id)),
                     vec![VersionedConsentChange {
             document_confirmed: false,
             document_language: histae_api_rust::localization::Language::Fr,
@@ -340,7 +347,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         assert_eq!(
             repository
                 .upsert_presence(
-                    user_id,
+                    match_actor::actor(user_id),
                     PresenceInput {
                         latitude: 48.0,
                         longitude: 2.0,
@@ -361,7 +368,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         assert!(
             repository
                 .record_consents(
-                    user_id,
+                    histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(user_id)),
                     vec![VersionedConsentChange {
             document_confirmed: false,
             document_language: histae_api_rust::localization::Language::Fr,

@@ -1,3 +1,4 @@
+use crate::identity::mobile::MobileActor;
 use crate::localization::{Language, legal::LegalTranslations};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -121,7 +122,7 @@ impl ProfileService {
 
     pub async fn update_profile(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         firstname: String,
         birthdate: String,
         sex: Option<Sex>,
@@ -145,7 +146,7 @@ impl ProfileService {
         self.apply_write(
             self.store
                 .upsert_profile(
-                    user_id,
+                    actor,
                     ProfileInput {
                         firstname,
                         birthdate,
@@ -169,7 +170,7 @@ impl ProfileService {
 
     pub async fn update_preferences(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         min_age: f64,
         max_age: f64,
         max_distance_km: f64,
@@ -188,7 +189,7 @@ impl ProfileService {
         self.apply_write(
             self.store
                 .upsert_preferences(
-                    user_id,
+                    actor,
                     PreferencesInput {
                         min_age: min_age as i32,
                         max_age: max_age as i32,
@@ -203,7 +204,7 @@ impl ProfileService {
 
     pub async fn update_presence(
         &self,
-        user_id: Uuid,
+        actor: MobileActor,
         latitude: f64,
         longitude: f64,
     ) -> Result<(), ProfileError> {
@@ -218,7 +219,7 @@ impl ProfileService {
         self.apply_write(
             self.store
                 .upsert_presence(
-                    user_id,
+                    actor,
                     PresenceInput {
                         latitude,
                         longitude,
@@ -287,12 +288,13 @@ impl ProfileService {
 
     pub async fn update_consents_in(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::AccountActor,
         changes: Vec<ConsentChange>,
         ip_address: String,
         user_agent: String,
         language: Language,
     ) -> Result<ConsentState, ProfileError> {
+        let user_id = actor.user_id();
         let unique = changes
             .iter()
             .map(|change| change.consent_type)
@@ -333,7 +335,7 @@ impl ProfileService {
         versioned.sort_by_key(|item| item.consent_type.as_str());
         if !self
             .store
-            .record_consents(user_id, versioned, ip_address, user_agent)
+            .record_consents(actor, versioned, ip_address, user_agent)
             .await?
         {
             return Err(ProfileError::AccountNotFound);

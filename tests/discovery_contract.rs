@@ -151,7 +151,11 @@ impl DiscoveryRepository for FakeRepository {
     fn paused(&self, _: Uuid) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async move { Ok(self.paused.load(Ordering::SeqCst)) })
     }
-    fn set_paused(&self, _: Uuid, paused: bool) -> DiscoveryStoreFuture<'_, bool> {
+    fn set_paused(
+        &self,
+        _: histae_api_rust::identity::mobile::MobileActor,
+        paused: bool,
+    ) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async move {
             self.paused.store(paused, Ordering::SeqCst);
             Ok(paused)
@@ -229,11 +233,12 @@ struct FakeSwipes {
 impl SwipeStore for FakeSwipes {
     fn record(
         &self,
-        actor_id: Uuid,
+        actor: histae_api_rust::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
         _legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
+        let actor_id = actor.user_id;
         Box::pin(async move {
             let mut rows = self
                 .rows
@@ -832,7 +837,11 @@ impl DiscoveryRepository for FailedCombinedRepository {
     fn paused(&self, _: Uuid) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async { Err(DatabaseError::QueryFailed.into()) })
     }
-    fn set_paused(&self, _: Uuid, _: bool) -> DiscoveryStoreFuture<'_, bool> {
+    fn set_paused(
+        &self,
+        _: histae_api_rust::identity::mobile::MobileActor,
+        _: bool,
+    ) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async { Err(DatabaseError::QueryFailed.into()) })
     }
 
@@ -913,7 +922,17 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
     );
 
-    let first = service.swipe(user_id(), target, SwipeDecision::Like).await;
+    let first = service
+        .swipe(
+            histae_api_rust::identity::mobile::MobileActor {
+                user_id: user_id(),
+                session_id: Uuid::new_v4(),
+                access_expires_at_seconds: u64::MAX,
+            },
+            target,
+            SwipeDecision::Like,
+        )
+        .await;
     assert!(matches!(
         first,
         Err(DiscoveryError::Match(MatchError::Database(
@@ -930,7 +949,15 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
     );
 
     let replay = service
-        .swipe(user_id(), target, SwipeDecision::Like)
+        .swipe(
+            histae_api_rust::identity::mobile::MobileActor {
+                user_id: user_id(),
+                session_id: Uuid::new_v4(),
+                access_expires_at_seconds: u64::MAX,
+            },
+            target,
+            SwipeDecision::Like,
+        )
         .await
         .unwrap_or_else(|_| unreachable!());
     assert!(replay.matched);

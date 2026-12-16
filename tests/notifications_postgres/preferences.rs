@@ -14,11 +14,16 @@ async fn push_preferences_mutes_and_discreet_copy_are_rechecked_without_hiding_m
     let session = Uuid::new_v4();
     fixture(&database, users[0], &[session]).await?;
     fixture(&database, users[1], &[]).await?;
-    fixture(&database, users[2], &[]).await?;
+    fixture(&database, users[2], &[users[2]]).await?;
+    let actor = |index: usize| histae_api_rust::identity::mobile::MobileActor {
+        user_id: users[index],
+        session_id: if index == 0 { session } else { users[index] },
+        access_expires_at_seconds: u64::MAX,
+    };
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let choices = NotificationPreferenceRepository::new(database.clone());
         let devices = PgNotificationRepository::new(database.clone());
-        devices.register(users[0],session,DeviceRegistration {
+        devices.register(device_actor(users[0],session),DeviceRegistration {
             token: format!("preferences-device-{}",users[0]), platform: DevicePlatform::Android,
             app_version: None, language: None,
         }).await?;
@@ -45,19 +50,19 @@ async fn push_preferences_mutes_and_discreet_copy_are_rechecked_without_hiding_m
         let delivery = PgNotificationDeliveryStore::new(database.clone());
         assert_eq!(delivery.find_deliverable(push_id).await?.ok_or(FixtureError("initial_push"))?
             .partner_firstname.as_deref(),Some("Lucas"));
-        let changed = choices.update(users[0],PreferenceChanges { discreet: Some(true),
+        let changed = choices.update(actor(0),PreferenceChanges { discreet: Some(true),
             ..Default::default() }).await?.ok_or(FixtureError("changed_preferences"))?;
         assert!(changed.discreet && changed.messages && changed.new_matches);
         assert!(delivery.find_deliverable(push_id).await?.ok_or(FixtureError("discreet_push"))?
             .partner_firstname.is_none());
-        choices.update(users[0],PreferenceChanges { new_matches: Some(false),
+        choices.update(actor(0),PreferenceChanges { new_matches: Some(false),
             ..Default::default() }).await?;
         assert!(delivery.find_deliverable(push_id).await?.is_none());
-        choices.update(users[0],PreferenceChanges { new_matches: Some(true),
+        choices.update(actor(0),PreferenceChanges { new_matches: Some(true),
             ..Default::default() }).await?;
         assert!(choices.get_mute(users[2],match_id).await?.is_none());
-        assert!(choices.set_mute(users[2],match_id,true,None).await?.is_none());
-        choices.set_mute(users[0],match_id,true,None).await?;
+        assert!(choices.set_mute(actor(2),match_id,true,None).await?.is_none());
+        choices.set_mute(actor(0),match_id,true,None).await?;
         assert!(delivery.find_deliverable(push_id).await?.is_none());
         assert!(!choices.get_mute(users[1],match_id).await?.ok_or(FixtureError("partner_mute"))?.muted);
         let mut c = database.acquire().await?;
@@ -73,7 +78,7 @@ async fn push_preferences_mutes_and_discreet_copy_are_rechecked_without_hiding_m
         drop(c);
         assert!(!choices.get_mute(users[0],match_id).await?.ok_or(FixtureError("expired_mute"))?.muted);
         assert!(delivery.find_deliverable(push_id).await?.is_some());
-        choices.set_mute(users[0],match_id,false,None).await?;
+        choices.set_mute(actor(0),match_id,false,None).await?;
         let mut c = database.acquire().await?;
         let visible: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM match_init WHERE id=$1 AND status='active')")
             .bind(match_id).fetch_one(&mut *c).await?;
@@ -82,20 +87,20 @@ async fn push_preferences_mutes_and_discreet_copy_are_rechecked_without_hiding_m
             sqlx::query("INSERT INTO user_block(blocker_id,blocked_id) VALUES ($1,$2)")
                 .bind(blocker).bind(blocked).execute(&mut *c).await?;
             assert!(choices.get_mute(users[0],match_id).await?.is_none());
-            assert!(choices.set_mute(users[0],match_id,true,None).await?.is_none());
+            assert!(choices.set_mute(actor(0),match_id,true,None).await?.is_none());
             sqlx::query("DELETE FROM user_block WHERE blocker_id=$1 AND blocked_id=$2")
                 .bind(blocker).bind(blocked).execute(&mut *c).await?;
         }
         sqlx::query("UPDATE user_account SET is_banned=true WHERE user_id=$1")
             .bind(users[1]).execute(&mut *c).await?;
         assert!(choices.get_mute(users[0],match_id).await?.is_none());
-        assert!(choices.set_mute(users[0],match_id,true,None).await?.is_none());
+        assert!(choices.set_mute(actor(0),match_id,true,None).await?.is_none());
         sqlx::query("UPDATE user_account SET is_banned=false WHERE user_id=$1")
             .bind(users[1]).execute(&mut *c).await?;
         sqlx::query("UPDATE match_init SET status='ended' WHERE id=$1")
             .bind(match_id).execute(&mut *c).await?;
         assert!(choices.get_mute(users[0],match_id).await?.is_none());
-        assert!(choices.set_mute(users[0],match_id,true,None).await?.is_none());
+        assert!(choices.set_mute(actor(0),match_id,true,None).await?.is_none());
         sqlx::query("SELECT fct_anonymize_user($1)")
             .bind(users[0]).execute(&mut *c).await?;
         let stored: i64 = sqlx::query_scalar("SELECT
@@ -119,19 +124,24 @@ async fn partial_updates_preserve_other_choices_and_cannot_outlive_account_erasu
 -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::connect(&local_config()?).await?;
     let user = Uuid::new_v4();
-    fixture(&database, user, &[]).await?;
+    fixture(&database, user, &[user]).await?;
+    let actor = histae_api_rust::identity::mobile::MobileActor {
+        user_id: user,
+        session_id: user,
+        access_expires_at_seconds: u64::MAX,
+    };
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let choices = NotificationPreferenceRepository::new(database.clone());
         let (messages, photos) = tokio::join!(
             choices.update(
-                user,
+                actor,
                 PreferenceChanges {
                     messages: Some(false),
                     ..Default::default()
                 }
             ),
             choices.update(
-                user,
+                actor,
                 PreferenceChanges {
                     photos: Some(false),
                     ..Default::default()
@@ -159,7 +169,7 @@ async fn partial_updates_preserve_other_choices_and_cannot_outlive_account_erasu
             .execute(&mut *erasure)
             .await?;
         let update = choices.update(
-            user,
+            actor,
             PreferenceChanges {
                 messages: Some(true),
                 ..Default::default()
@@ -193,7 +203,10 @@ async fn partial_updates_preserve_other_choices_and_cannot_outlive_account_erasu
         let (updated, committed) = tokio::join!(update, commit);
         committed?;
         assert!(
-            updated?.is_none(),
+            matches!(
+                updated,
+                Err(histae_api_rust::infra::postgres::DatabaseError::AccountUnavailable)
+            ),
             "a stale request cannot restore erased choices"
         );
         let rows: i64 = sqlx::query_scalar(

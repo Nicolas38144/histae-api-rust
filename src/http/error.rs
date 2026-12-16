@@ -125,7 +125,13 @@ impl IntoResponse for ApiError {
 
 impl From<DatabaseError> for ApiError {
     fn from(error: DatabaseError) -> Self {
-        if error == DatabaseError::AccountUnavailable {
+        if error == DatabaseError::SessionRevoked {
+            Self::new(
+                StatusCode::UNAUTHORIZED,
+                "authentication_required",
+                "A valid mobile session is required.",
+            )
+        } else if error == DatabaseError::AccountUnavailable {
             Self::new(
                 StatusCode::CONFLICT,
                 "account_unavailable",

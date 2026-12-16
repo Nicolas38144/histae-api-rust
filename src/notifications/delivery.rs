@@ -292,20 +292,6 @@ impl MatchEventPublisher for MobileDeliveryService {
     }
 }
 
-impl crate::billing::stores::StoreEvents for MobileDeliveryService {
-    fn subscription_changed(&self, user_id: Uuid) -> crate::billing::stores::StoreFuture<'_, ()> {
-        Box::pin(async move {
-            self.deliver(
-                &[user_id],
-                MobileEventType::SubscriptionUpdated,
-                serde_json::Map::new(),
-            )
-            .await;
-            Ok(())
-        })
-    }
-}
-
 fn json_value(id: Uuid) -> Value {
     Value::String(id.hyphenated().to_string())
 }
@@ -326,7 +312,12 @@ impl OutboxHandler for MobileDeliveryService {
                 .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
                 .ok_or_else(|| DispatchFailure::permanent("realtime_invalid_time"))?;
             let mut data = serde_json::Map::new();
-            let kind = if let Some(id) = event.payload.get("match_id") {
+            let kind = if let Some(subscription) = event.payload.get("subscription") {
+                if subscription != &Value::Bool(true) || event.payload.len() != 3 {
+                    return Err(DispatchFailure::permanent("realtime_invalid_change"));
+                }
+                MobileEventType::SubscriptionUpdated
+            } else if let Some(id) = event.payload.get("match_id") {
                 let id = id
                     .as_str()
                     .and_then(|s| Uuid::parse_str(s).ok())

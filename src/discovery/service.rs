@@ -129,11 +129,11 @@ impl DiscoveryService {
 
     pub async fn set_paused(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         paused: bool,
     ) -> Result<DiscoverySettings, DiscoveryError> {
         self.repository
-            .set_paused(user_id, paused)
+            .set_paused(actor, paused)
             .await
             .map(|paused| DiscoverySettings { paused })
             .map_err(repository_error)
@@ -271,10 +271,11 @@ impl DiscoveryService {
 
     pub async fn swipe(
         &self,
-        actor_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
     ) -> Result<SwipeResponse, DiscoveryError> {
+        let actor_id = actor.user_id;
         if actor_id.is_nil() || target_id.is_nil() || actor_id == target_id {
             return Err(DiscoveryError::InvalidSwipeRequest);
         }
@@ -297,7 +298,7 @@ impl DiscoveryService {
 
         let recorded = self
             .swipes
-            .record(actor_id, target_id, decision, &self.legal)
+            .record(actor, target_id, decision, &self.legal)
             .await
             .map_err(swipe_error)?;
         if !recorded.created && recorded.decision != decision {
@@ -369,6 +370,9 @@ fn swipe_error(error: DiscoveryStoreError) -> DiscoveryError {
         DiscoveryStoreError::NotReady => DiscoveryError::NotReady,
         DiscoveryStoreError::CandidateNotFound => DiscoveryError::CandidateNotFound,
         DiscoveryStoreError::AccountActivity(error) => DiscoveryError::AccountActivity(error),
+        DiscoveryStoreError::Database(error @ DatabaseError::SessionRevoked) => {
+            DiscoveryError::Database(error)
+        }
         DiscoveryStoreError::Database(_) | DiscoveryStoreError::InvalidStoredData => {
             DiscoveryError::Unavailable
         }

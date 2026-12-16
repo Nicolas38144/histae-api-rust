@@ -1,4 +1,8 @@
 #![cfg(feature = "postgres-integration")]
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
 
 use std::env;
 use std::fmt;
@@ -127,7 +131,7 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
         repository
             .create_processing(ProcessingPhoto {
                 id: missing_photo,
-                user_id: missing_user,
+                actor: match_actor::actor(missing_user),
                 object_key: format!("profile-photos/{missing_user}/{missing_photo}.webp"),
                 idempotency_key: Uuid::new_v4(),
                 request_sha256: [1; 32],
@@ -138,10 +142,11 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
         CreationResult::ProfileNotFound
     );
     fixture(&database, user_id).await?;
+    match_session::open_session(database.acquire().await?.as_mut(), user_id).await?;
     let now = Utc::now();
     let processing = ProcessingPhoto {
         id: photo_id,
-        user_id,
+        actor: match_actor::actor(user_id),
         object_key: format!("profile-photos/{user_id}/{photo_id}.webp"),
         idempotency_key: key,
         request_sha256: [7; 32],
@@ -152,7 +157,7 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
         assert_eq!(repository.create_processing(processing.clone()).await?, CreationResult::Created);
         let processed = ProcessedPhoto { body: b"RIFF....WEBP".to_vec(), mime_type: "image/webp", size_bytes: 12, width: 2, height: 2, sha256: [9; 32] };
         assert!(repository.record_processed(photo_id, user_id, &processed).await?);
-        assert!(repository.activate(photo_id, user_id).await?);
+        assert!(repository.activate(photo_id, match_actor::actor(user_id)).await?);
         let stored_moderation: (String, Vec<String>, String) =
             sqlx::query_as(
                 "SELECT status, reason_codes, policy_version
@@ -166,7 +171,7 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
         assert_eq!(stored_moderation.2, "manual_photo_v1");
         assert!(matches!(repository.create_processing(ProcessingPhoto { id: Uuid::new_v4(), ..processing.clone() }).await?, CreationResult::Replay(_)));
         assert_eq!(repository.create_processing(ProcessingPhoto { id: Uuid::new_v4(), request_sha256: [8; 32], ..processing.clone() }).await?, CreationResult::IdempotencyConflict);
-        assert!(repository.begin_delete(user_id).await?);
+        assert!(repository.begin_delete(histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(user_id))).await?);
         let outbox_count: i64 = sqlx::query_scalar("SELECT count(*) FROM outbox_event WHERE event_type = 'photo.delete' AND aggregate_id = $1")
             .bind(photo_id).fetch_one(database.acquire().await?.as_mut()).await?;
         assert_eq!(outbox_count, 1);

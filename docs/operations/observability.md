@@ -305,6 +305,11 @@ panne. Une panne de commandes reste soumise à la politique de refus des quotas.
 Ces métriques ne portent aucun identifiant de compte ou de match. Le listener
 de métriques de l’API ne collecte pas les compteurs d’un autre processus.
 Vérifier également le retard et les échecs définitifs de l’outbox.
+Un relais à 1 n’exclut pas une panne du producteur. Pour `realtime.invalidate`,
+le passage en échec définitif change la révision du compte ciblé. Vérifier la
+reconnexion et la relecture sur un client de recette. Ne pas effacer
+`realtime_loss` ni réinitialiser manuellement la file. Un rejeu opérateur
+peut produire un doublon et suit le [runbook](operations.md#outbox-et-reprises-operateur).
 
 `HistaeRealtimeDisconnected` signale un relais à zéro pendant une minute.
 Contrôler le réseau interne, TLS et l’autorisation SUBSCRIBE du canal mobile.

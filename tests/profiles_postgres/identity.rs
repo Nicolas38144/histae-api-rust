@@ -42,7 +42,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             assert_eq!(
                 repository
                     .upsert_profile(
-                        target,
+                        match_actor::actor(target),
                         input("Alice", original_date, Some(Sex::Female)),
                         legal(),
                     )
@@ -59,7 +59,9 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             let mut changed = input(name, date, sex);
             changed.bio = None;
             assert_eq!(
-                repository.upsert_profile(target, changed, legal()).await?,
+                repository
+                    .upsert_profile(match_actor::actor(target), changed, legal())
+                    .await?,
                 WriteOutcome::IdentityLocked
             );
         }
@@ -129,7 +131,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         assert_eq!(
             repository
                 .upsert_profile(
-                    target,
+                    match_actor::actor(target),
                     input("Alice", original_date, Some(Sex::Female)),
                     legal(),
                 )
@@ -156,7 +158,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         };
         repository
             .record_consents(
-                target,
+                histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(target)),
                 vec![change_consent(false)],
                 String::new(),
                 String::new(),
@@ -185,7 +187,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         );
         repository
             .record_consents(
-                target,
+                histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(target)),
                 vec![change_consent(true)],
                 String::new(),
                 String::new(),
@@ -195,7 +197,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         assert_eq!(
             repository
                 .upsert_profile(
-                    target,
+                    match_actor::actor(target),
                     input("Ada", changed_date, Some(Sex::Female)),
                     legal(),
                 )
@@ -204,7 +206,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         );
         repository
             .record_consents(
-                target,
+                histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(target)),
                 vec![change_consent(false)],
                 String::new(),
                 String::new(),
@@ -299,8 +301,8 @@ async fn concurrent_initial_profiles_choose_one_identity_without_partial_overwri
             bio_moderation: Some(TextModerator.analyze(name)),
         };
         let (first, second) = tokio::join!(
-            repository.upsert_profile(user, input("Alice"), legal()),
-            repository.upsert_profile(user, input("Ada"), legal()),
+            repository.upsert_profile(match_actor::actor(user), input("Alice"), legal()),
+            repository.upsert_profile(match_actor::actor(user), input("Ada"), legal()),
         );
         let outcomes = [first?, second?];
         assert_eq!(
@@ -467,4 +469,145 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
     target_cleanup?;
     actor_cleanup?;
     result
+}
+
+#[tokio::test]
+async fn sensitive_commands_wait_for_revocation_and_never_partially_write()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::identity::AccountActor;
+    use histae_api_rust::privacy::{pg::PgPrivacyStore, store::PrivacyStore};
+    let database = Database::connect(&local_config()?).await?;
+    let profiles = PgProfileRepository::new(database.clone());
+    let privacy = PgPrivacyStore::new(database.clone());
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    fixture(&database, first).await?;
+    fixture(&database, second).await?;
+    let actor = match_actor::actor(first);
+    let withdraw = || {
+        vec![VersionedConsentChange {
+            consent_type: ConsentType::LocationConsent,
+            granted: false,
+            document_confirmed: false,
+            document_version: "location-v1".into(),
+            document_language: histae_api_rust::localization::Language::Fr,
+        }]
+    };
+    let mut connection = database.acquire().await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *connection)
+        .await?;
+    let blocked = "SELECT EXISTS(SELECT FROM user_block WHERE blocker_id=$1 AND blocked_id=$2)";
+    for action in 0..6 {
+        let session = Uuid::new_v4();
+        sqlx::query("INSERT INTO refresh_token_family(id,user_id,created_at,last_refreshed_at,expires_at) VALUES($1,$2,now(),now(),now()+interval '1 day')")
+            .bind(session).bind(first).execute(&mut *connection).await?;
+        let current = histae_api_rust::identity::mobile::MobileActor {
+            session_id: session,
+            ..actor
+        };
+        if action == 2 {
+            assert!(privacy.block(actor, second).await?);
+        }
+        let mut tx = connection.begin().await?;
+        let (sql, id) = match action {
+            3 => (
+                "UPDATE refresh_token_family SET expires_at=clock_timestamp() WHERE id=$1",
+                session,
+            ),
+            4 => (
+                "UPDATE user_account SET is_banned=true WHERE user_id=$1",
+                first,
+            ),
+            5 => (
+                "UPDATE user_account SET deleted_at=clock_timestamp() WHERE user_id=$1",
+                first,
+            ),
+            _ => (
+                "UPDATE refresh_token_family SET revoked_at=now(),revocation_reason='logout' WHERE id=$1",
+                session,
+            ),
+        };
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+        let command = async {
+            match action {
+                0 => profiles
+                    .record_consents(
+                        AccountActor::Mobile(current),
+                        withdraw(),
+                        String::new(),
+                        String::new(),
+                    )
+                    .await
+                    .map(|_| ()),
+                2 => privacy.unblock(current, second).await,
+                _ => privacy.block(current, second).await.map(|_| ()),
+            }
+        };
+        let commit = async {
+            wait_for_account_lock(&database, blocker).await?;
+            tx.commit().await?;
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        let (result, commit) = tokio::join!(command, commit);
+        commit?;
+        assert_eq!(
+            result,
+            Err(if action < 4 {
+                DatabaseError::SessionRevoked
+            } else {
+                DatabaseError::AccountUnavailable
+            })
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, bool>(blocked)
+                .bind(first)
+                .bind(second)
+                .fetch_one(&mut *connection)
+                .await?,
+            action == 2
+        );
+        if action == 0 {
+            assert!(
+                sqlx::query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM user_presence WHERE user_id=$1)"
+                )
+                .bind(first)
+                .fetch_one(&mut *connection)
+                .await?
+            );
+            assert!(
+                profiles
+                    .record_consents(
+                        AccountActor::Mobile(actor),
+                        withdraw(),
+                        String::new(),
+                        String::new()
+                    )
+                    .await?
+            );
+        }
+        if action == 2 {
+            let (left, right) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(
+                    privacy.unblock(actor, second),
+                    privacy.block(match_actor::actor(second), first)
+                )
+            })
+            .await?;
+            left?;
+            assert!(right?);
+        }
+        if action == 4 {
+            sqlx::query("UPDATE user_account SET is_banned=false WHERE user_id=$1")
+                .bind(first)
+                .execute(&mut *connection)
+                .await?;
+        }
+    }
+    drop(connection);
+    cleanup(&database, first).await?;
+    cleanup(&database, second).await?;
+    database.close().await;
+    Ok(())
 }

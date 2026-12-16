@@ -24,17 +24,12 @@ pub(super) const READ_PREFERENCES: &str = r#"SELECT COALESCE(p.messages,true) AS
             FROM user_account a LEFT JOIN user_notification_preference p ON p.user_id=a.user_id
             WHERE a.user_id=$1 AND a.deleted_at IS NULL AND NOT a.is_banned"#;
 
-// The account lock serializes this write with bans and erasure, including when
-// this statement started before their commit. A stale snapshot cannot recreate data.
-pub(super) const UPDATE_PREFERENCES: &str = r#"WITH account AS MATERIALIZED (
-                SELECT user_id FROM user_account
-                WHERE user_id=$1 AND deleted_at IS NULL AND NOT is_banned FOR SHARE
-            )
+// The caller holds the account and session locks for the whole transaction.
+pub(super) const UPDATE_PREFERENCES: &str = r#"
             INSERT INTO user_notification_preference
                 (user_id,messages,new_matches,continuations,photos,reminders,account_security,discreet)
-            SELECT user_id,COALESCE($2,true),COALESCE($3,true),COALESCE($4,true),
-                COALESCE($5,true),COALESCE($6,true),COALESCE($7,true),COALESCE($8,false)
-            FROM account WHERE true
+            VALUES ($1,COALESCE($2,true),COALESCE($3,true),COALESCE($4,true),
+                COALESCE($5,true),COALESCE($6,true),COALESCE($7,true),COALESCE($8,false))
             ON CONFLICT (user_id) DO UPDATE SET
                 messages=COALESCE($2,user_notification_preference.messages),
                 new_matches=COALESCE($3,user_notification_preference.new_matches),

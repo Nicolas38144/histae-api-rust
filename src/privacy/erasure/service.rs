@@ -38,10 +38,10 @@ pub struct AcceptedErasure {
     pub status: AcceptedErasureStatus,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct NewDeletionToken {
     pub id: Uuid,
-    pub user_id: Uuid,
+    pub actor: crate::identity::AccountActor,
     pub token_hash: String,
     pub expires_at: DateTime<Utc>,
 }
@@ -83,7 +83,7 @@ pub trait AccountDeletionStore: Send + Sync {
 
     fn accept(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::AccountActor,
         token_id: Uuid,
         token_hash: String,
         now: DateTime<Utc>,
@@ -110,7 +110,10 @@ impl AccountDeletionService {
         }
     }
 
-    pub async fn issue(&self, user_id: Uuid) -> Result<IssuedDeletionToken, AccountDeletionError> {
+    pub async fn issue(
+        &self,
+        actor: crate::identity::AccountActor,
+    ) -> Result<IssuedDeletionToken, AccountDeletionError> {
         let token_id = Uuid::new_v4();
         let mut secret = [0_u8; 32];
         getrandom::fill(&mut secret).map_err(|_| AccountDeletionError::RandomUnavailable)?;
@@ -128,7 +131,7 @@ impl AccountDeletionService {
             .store
             .replace_token(NewDeletionToken {
                 id: token_id,
-                user_id,
+                actor,
                 token_hash: sha256_hex(confirmation_token.as_bytes()),
                 expires_at,
             })
@@ -144,14 +147,14 @@ impl AccountDeletionService {
 
     pub async fn accept(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::AccountActor,
         confirmation_token: &str,
     ) -> Result<AcceptedErasure, AccountDeletionError> {
         let token_id = parse_deletion_token(confirmation_token)
             .ok_or(AccountDeletionError::InvalidOrExpiredToken)?;
         self.store
             .accept(
-                user_id,
+                actor,
                 token_id,
                 sha256_hex(confirmation_token.as_bytes()),
                 millisecond_time(self.clock.now())?,

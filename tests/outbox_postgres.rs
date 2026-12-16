@@ -98,7 +98,9 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
             assert_event_identifiers(&config, &database).await?;
             assert_index_repair(&config, &database).await?;
             assert_claim_protocol(&database).await?;
-            assert_durable_revocation(&database).await
+            assert_durable_revocation(&database).await?;
+            assert_stream_recovery(&database).await?;
+            assert_publication_barrier(&database).await
         })
         .catch_unwind()
         .await;
@@ -521,5 +523,220 @@ async fn assert_durable_revocation(database: &Database) -> Result<(), Box<dyn st
         assert!(delivered.data.is_empty());
     }
     assert!(repository.complete(event.id, worker, now).await?);
+    Ok(())
+}
+
+#[path = "support/sse.rs"]
+mod sse;
+
+async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error::Error>> {
+    use futures_util::StreamExt as _;
+    use histae_api_rust::{
+        identity::mobile::pg::MobileSessionRepository,
+        infra::redis::RedisService,
+        notifications::{
+            delivery::MobileDeliveryService,
+            sse::{MobileEventType, RealtimeService},
+        },
+        operations::maintenance::{MaintenanceTracker, PgMaintenanceStatusRepository},
+        outbox::worker::{OutboxEventDispatcher, OutboxWorker, OutboxWorkerConfig},
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt as _;
+    let user = sse::user_id();
+    let session = sse::session_id();
+    let mut c = db.acquire().await?;
+    sqlx::query(
+        "INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
+                 VALUES($1,$1::uuid::text,''::bytea)",
+    )
+    .bind(user)
+    .execute(&mut *c)
+    .await?;
+    sqlx::query(
+        "INSERT INTO refresh_token_family(id,user_id,created_at,last_refreshed_at,expires_at)
+                 VALUES($1,$2,now(),now(),now()+interval '1 day')",
+    )
+    .bind(session)
+    .bind(user)
+    .execute(&mut *c)
+    .await?;
+    let sessions = Arc::new(MobileSessionRepository::new(db.clone()));
+    let (api, token) = sse::with_sessions(true, sessions.clone()).await;
+    let mut stream = api
+        .oneshot(sse::request(Some(&token)))
+        .await?
+        .into_body()
+        .into_data_stream();
+    let connected = stream.next().await.expect("connected")?;
+    assert!(std::str::from_utf8(&connected)?.contains("event: connected"));
+
+    let worker = |relay| {
+        let handler = Arc::new(MobileDeliveryService::new(relay));
+        OutboxWorker::new(
+            Arc::new(PgOutboxRepository::new(db.clone())),
+            Arc::new(
+                OutboxEventDispatcher::new(handler.clone(), handler.clone(), handler.clone())
+                    .with_realtime(handler),
+            ),
+            MaintenanceTracker::new(Arc::new(PgMaintenanceStatusRepository::new(db.clone()))),
+            OutboxWorkerConfig {
+                batch_size: 20,
+                handler_concurrency: 2,
+                lock_timeout: Duration::from_secs(300),
+                max_attempts: 2,
+                max_retry_delay: Duration::from_secs(1),
+                poll_interval: Duration::from_secs(1),
+                resolved_retention: Duration::from_secs(86400),
+                purge_interval: Duration::from_secs(3600),
+                purge_batch_size: 20,
+                purge_max_batches: 1,
+                status_interval: Duration::from_secs(60),
+            },
+        )
+    };
+    // These are separate commits. Expiration/revocation returns the account to
+    // its original rights before its next heartbeat. Only the loss token differs.
+    sqlx::query("INSERT INTO user_subscription(user_id,plan) VALUES($1,'premium')")
+        .bind(user)
+        .execute(&mut *c)
+        .await?;
+    assert!(
+        sessions
+            .stream_revision(user, session)
+            .await?
+            .unwrap()
+            .premium
+    );
+    sqlx::query("UPDATE user_subscription SET plan='free' WHERE user_id=$1")
+        .bind(user)
+        .execute(&mut *c)
+        .await?;
+    sqlx::query(
+        "INSERT INTO user_consent(user_id,consent_type,granted,document_version,withdrawn_at)
+                 VALUES($1,'location_consent',false,'test',now())",
+    )
+    .bind(user)
+    .execute(&mut *c)
+    .await?;
+    let offline = RealtimeService::connect(RedisService::disabled()).await?;
+    offline.shutdown();
+    assert_eq!(
+        worker(offline.clone()).run_once(Utc::now()).await?.retried,
+        3
+    );
+    assert!(
+        sessions
+            .stream_revision(user, session)
+            .await?
+            .unwrap()
+            .loss
+            .is_none()
+    );
+    let now = Utc::now() + TimeDelta::seconds(5);
+    assert_eq!(worker(offline).run_once(now).await?.dead_lettered, 3);
+    let loss = sessions.stream_revision(user, session).await?.unwrap();
+    assert!(loss.loss.is_some() && !loss.premium);
+    let dead:i64=sqlx::query_scalar("SELECT count(*) FROM outbox_event WHERE status='dead_letter' AND attempts=2 AND payload->>'user_id'=$1")
+        .bind(user.to_string()).fetch_one(&mut *c).await?;
+    assert_eq!(dead, 3);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM realtime_loss")
+            .fetch_one(&mut *c)
+            .await?,
+        1
+    );
+    let relay = RealtimeService::connect(RedisService::disabled()).await?;
+    let mut recovered = worker(relay.clone());
+    assert_eq!(recovered.run_once(now).await?.claimed, 0);
+    // A client still connected to a healthy relay must resynchronize.
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), stream.next())
+            .await?
+            .is_none()
+    );
+    let (restarted, token) =
+        sse::with_sessions(true, Arc::new(MobileSessionRepository::new(db.clone()))).await;
+    let mut fresh = restarted
+        .oneshot(sse::request(Some(&token)))
+        .await?
+        .into_body()
+        .into_data_stream();
+    for kind in ["connected", "heartbeat"] {
+        let frame = tokio::time::timeout(Duration::from_secs(2), fresh.next())
+            .await?
+            .expect("new stream")?;
+        assert!(std::str::from_utf8(&frame)?.contains(&format!("event: {kind}")));
+    }
+    let mut observer = relay.subscribe();
+    let mut tx = c.begin().await?;
+    sqlx::query("UPDATE user_subscription SET plan='premium' WHERE user_id=$1")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO complimentary_premium_grant(user_id) VALUES($1)")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(recovered.run_once(Utc::now()).await?.completed, 1);
+    let delivered = observer.try_recv()?;
+    assert_eq!(delivered.kind, MobileEventType::SubscriptionUpdated);
+    assert_eq!(delivered.user_id, user.to_string());
+    assert!(delivered.data.is_empty());
+    assert!(observer.try_recv().is_err());
+    // An effective rights change is independently detected on the next check.
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while fresh.next().await.is_some() {}
+    })
+    .await?;
+    Ok(())
+}
+
+async fn assert_publication_barrier(db: &Database) -> Result<(), Box<dyn std::error::Error>> {
+    let check = "SELECT fct_confirm_publication('location_consent',$1,$2)";
+    let mut owner = db.acquire().await?;
+    let mut client = db.acquire().await?;
+    let validate = |edition: &'static str, explicit| {
+        sqlx::query_scalar::<_, bool>(check)
+            .bind(edition)
+            .bind(explicit)
+    };
+    assert!(!validate("v1", true).fetch_one(&mut *client).await?);
+    assert!(validate("v1", false).fetch_one(&mut *client).await?);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM legal_publication")
+            .fetch_one(&mut *client)
+            .await?,
+        0
+    );
+    let mut tx = owner.begin().await?;
+    sqlx::query("INSERT INTO legal_publication(consent_type,document_version) VALUES('location_consent','v1')").execute(&mut *tx).await?;
+    let current = validate("v1", true).fetch_one(&mut *client);
+    tokio::pin!(current);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut current)
+            .await
+            .is_err()
+    );
+    tx.commit().await?;
+    assert!(current.await?);
+    let mut second = db.acquire().await?;
+    let mut batch = second.begin().await?;
+    assert!(validate("v1", true).fetch_one(&mut *batch).await?);
+    let publish =
+        sqlx::query("UPDATE legal_publication SET document_version='v2',require_explicit=true")
+            .execute(&mut *owner);
+    tokio::pin!(publish);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut publish)
+            .await
+            .is_err()
+    );
+    batch.commit().await?;
+    publish.await?;
+    assert!(!validate("v1", true).fetch_one(&mut *second).await?);
+    assert!(!validate("v2", false).fetch_one(&mut *second).await?);
+    assert!(validate("v2", true).fetch_one(&mut *second).await?);
     Ok(())
 }

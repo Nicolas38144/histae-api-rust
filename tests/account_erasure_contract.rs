@@ -154,7 +154,7 @@ impl AccountDeletionStore for DeletionStore {
 
     fn accept(
         &self,
-        user_id: Uuid,
+        actor: histae_api_rust::identity::AccountActor,
         token_id: Uuid,
         token_hash: String,
         now: DateTime<Utc>,
@@ -162,7 +162,7 @@ impl AccountDeletionStore for DeletionStore {
         Box::pin(async move {
             let mut state = self.0.lock().map_err(|_| DatabaseError::QueryFailed)?;
             let valid = state.token.as_ref().is_some_and(|token| {
-                token.user_id == user_id
+                token.actor.user_id() == actor.user_id()
                     && token.id == token_id
                     && token.token_hash == token_hash
                     && token.expires_at > now
@@ -385,7 +385,13 @@ async fn rejects_invalid_unknown_and_expired_deletion_tokens() {
     let expired_plain = format!("{expired_id}:{}", "B".repeat(43));
     store.0.lock().unwrap_or_else(|_| unreachable!()).token = Some(NewDeletionToken {
         id: expired_id,
-        user_id: user_id(),
+        actor: histae_api_rust::identity::AccountActor::Mobile(
+            histae_api_rust::identity::mobile::MobileActor {
+                user_id: user_id(),
+                session_id: session_id(),
+                access_expires_at_seconds: u64::MAX,
+            },
+        ),
         token_hash: histae_api_rust::infra::crypto::sha256_hex(expired_plain.as_bytes()),
         expires_at: Utc::now() - TimeDelta::seconds(1),
     });

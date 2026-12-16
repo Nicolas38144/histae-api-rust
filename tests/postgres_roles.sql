@@ -35,10 +35,10 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
         AND d.objid = c.oid AND d.deptype = 'e')
   LOOP
-    IF relation.relname IN ('histae_migration','legal_publication') THEN
+    IF relation.relname IN ('histae_migration','legal_publication','realtime_loss') THEN
       IF relation.relowner <> 'histae_migrate'::regrole
         OR has_table_privilege(current_user,relation.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
-        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname='legal_publication') THEN
+        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname<>'histae_migration') THEN
         RAISE EXCEPTION 'unexpected control table privileges';
       END IF;
       CONTINUE;
@@ -76,7 +76,10 @@ BEGIN
       OR (p.prosecdef AND NOT COALESCE(
         p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp'], false))
       OR has_function_privilege(current_user, p.oid, 'EXECUTE')
-         <> (p.oid <> 'public.fct_invalidate_conversations()'::regprocedure))) THEN
+         <> (p.oid NOT IN (
+           'public.fct_invalidate_conversations()'::regprocedure,
+           'public.fct_mark_realtime_loss()'::regprocedure,
+           'public.fct_invalidate_subscription()'::regprocedure)))) THEN
     RAISE EXCEPTION 'unexpected application function privileges';
   END IF;
 END;

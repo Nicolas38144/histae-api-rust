@@ -24,16 +24,27 @@ impl PgLocalizationRepository {
     }
     pub(super) async fn write_language(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         language: Language,
     ) -> Result<Language, DatabaseError> {
-        let changed: Option<String> = sqlx::query_scalar("UPDATE user_account SET preferred_language=$2 WHERE user_id=$1 AND deleted_at IS NULL AND NOT is_banned RETURNING preferred_language")
-            .bind(user_id).bind(language.as_str()).fetch_optional(self.database.pool()).await.map_err(map_sqlx_error)?;
-        changed
-            .as_deref()
-            .and_then(Language::parse)
-            .ok_or(DatabaseError::AccountUnavailable)
+        self.database
+            .transaction(|connection| {
+                Box::pin(async move {
+                    crate::identity::pg_guards::lock_active_owner(connection, actor.user_id)
+                        .await?;
+                    crate::identity::pg_guards::lock_session(connection, actor).await?;
+                    sqlx::query("UPDATE user_account SET preferred_language=$2 WHERE user_id=$1")
+                        .bind(actor.user_id)
+                        .bind(language.as_str())
+                        .execute(connection)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    Ok(language)
+                })
+            })
+            .await
     }
+
     pub(super) async fn read_catalog(&self) -> Result<CatalogSnapshot, DatabaseError> {
         let rows = sqlx::query(r#"
           SELECT 'trait' AS kind, trait.id::text AS key, trait.name AS base,
@@ -92,10 +103,10 @@ impl super::store::LocalizationStore for PgLocalizationRepository {
     }
     fn set_language(
         &self,
-        user_id: Uuid,
+        actor: crate::identity::mobile::MobileActor,
         language: Language,
     ) -> super::store::LocalizationFuture<'_, Language> {
-        Box::pin(self.write_language(user_id, language))
+        Box::pin(self.write_language(actor, language))
     }
     fn catalog(&self) -> super::store::LocalizationFuture<'_, CatalogSnapshot> {
         Box::pin(self.read_catalog())

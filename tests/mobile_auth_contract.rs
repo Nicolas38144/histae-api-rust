@@ -684,7 +684,7 @@ impl histae_api_rust::localization::store::LocalizationStore for LanguageStore {
     }
     fn set_language(
         &self,
-        _id: Uuid,
+        _actor: histae_api_rust::identity::mobile::MobileActor,
         language: histae_api_rust::localization::Language,
     ) -> histae_api_rust::localization::store::LocalizationFuture<
         '_,

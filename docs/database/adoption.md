@@ -14,6 +14,7 @@ modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
 | 1 | Socle historique, SHA-256 de 001, d’un saut de ligne et de 002. Les deux fichiers forment un seul lot. |
 | 3 | `document_confirmed` initialisé à faux et `legal_publication` pour coordonner les versions. |
 | 4 | Invalidation transactionnelle des conversations par cinq triggers. |
+| 5 | `005_consistency.sql` impose la publication explicite des éditions pour les accords versionnés, ajoute `require_explicit`, la table `realtime_loss` et quatre triggers de cohérence. |
 
 Ne plus éditer ces migrations une fois déployées. Ajouter les futures versions
 au manifeste, avec leur contrôle final et un test de reprise. Les scripts 000
@@ -50,7 +51,7 @@ faire l’objet d’une analyse sur copie. Ne pas forcer de ligne dans le regist
 Utiliser une machine de test autorisée, avec Docker local sur disque chiffré.
 Prévoir la place pour la base décompressée, ses index et son journal WAL.
 Choisir une archive de confiance `pg_dump -Fc` complète, avec propriétaires et
-droits, antérieure au registre. Conserver cette archive hors du dépôt et du
+droits, sans registre ou au niveau 4 ou 5. Conserver cette archive hors du dépôt et du
 contexte de build. Ne pas copier le fichier `.env` de production.
 Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
 `PHONE_HASH_KEY` d’origine via le coffre de sauvegarde sur une machine
@@ -80,64 +81,90 @@ applicatif n’est lancé. Le premier essai génère une archive fictive contena
 un accord historique. Le second lit l’archive indiquée, sans la modifier.
 
 La restauration transactionnelle conserve les propriétaires et ACL. Le script
-refuse une archive déjà migrée, vérifie le propriétaire de `user_account`,
+contrôle le niveau du registre quand il existe, vérifie le propriétaire de `user_account`,
 compare les comptages des tables historiques avant et après chacun des deux
 passages, puis contrôle versions, empreintes, dates du registre, triggers et
 absence de preuve explicite fabriquée. Si le contrôle des numéros ne comportait
 aucune empreinte, la seule variation attendue est son initialisation à une
 ligne avec une clé aléatoire sur la copie jetable. Les comptages ne comparent pas chaque
 valeur métier. Le test ne valide ni le stockage objet ni les accès TLS réels.
+Sur une archive versionnée, le script compare aussi les anciennes lignes du
+registre, les empreintes des preuves regroupées par type, version, langue, choix
+et confirmation, les publications et le nombre de révisions. Pour simuler
+l’évolution depuis 004, fournir également l’identifiant complet d’une image
+locale de confiance contenant le migrateur précédent, dans `API_V4`.
+
+```bash
+sudo bash scripts/verify-migration-copy.sh --fixture-v4 "$PG" "$API" "$API_V4"
+```
+
 Le conteneur temporaire et son volume anonyme sont supprimés à la sortie.
 Après une interruption brutale de l’hôte, vérifier leur suppression à partir
 de l’identifiant affiché. En cas d’écart, interrompre la livraison.
 
-## Avant toute livraison
+## Recette puis livraison
 
-1. Relever l’image PostgreSQL/PostGIS, les rôles, la révision applicative et
-   les versions des documents. Sauvegarder la base, les objets privés et
-   les clés associées. Chiffrer et vérifier la sauvegarde hors hôte.
-   [Commandes de sauvegarde et de restauration](database.md#sauvegarde-et-restauration).
-2. Restaurer dans une pile séparée avec les rôles d’origine, les mêmes extensions
-   et aucun accès aux fournisseurs. Vérifier les propriétaires, les droits et
-   les comptages métier. Un dump restauré avec tous les objets au nom de
-   l’administrateur ne reproduit pas les droits de la base initiale.
-3. Sur cette copie, lancer deux fois le service `migrate` de la version cible
-   sous `histae_migrate`, puis vérifier le résultat ci-dessous. Mesurer la
-   durée et les attentes de verrou. Valider le parcours sur des données de test.
-   Une restauration de la base réelle reste à réaliser par l’exploitant.
-4. Si la comparaison échoue, relever uniquement le code et la catégorie,
-   comparer `db/baseline_catalog.sql` avec une base neuve avant 003 sous
-   `SET search_path=public,pg_catalog`. Vérifier les index supplémentaires,
-   le niveau de PostgreSQL et les fonctions de rétention. Préparer une
-   migration explicite si une version historique manque. Ne supprimer
-   ni données ni registre pour contourner ce refus.
+Répéter cette procédure en staging avant toute fenêtre de production.
+Le script précédent détruit sa copie jetable. Pour tester les services,
+restaurer une autre copie isolée. Un succès sur les fixtures ne valide pas
+une sauvegarde réelle.
+
+1. Relever les images par empreinte, le registre, les extensions PostgreSQL 18/PostGIS, les rôles et les quatre éditions validées. Prévoir espace, délai et responsables de reprise. Aucun nouveau paramètre `.env`.
+2. Sauvegarder la base avec propriétaires et droits, les objets privés et les clés associées. Chiffrer hors hôte et consigner les sommes de contrôle. Voir [sauvegarde et restauration](database.md#sauvegarde-et-restauration).
+3. Vérifier les sommes et le catalogue par `pg_restore --list`, puis tester une restauration complète avec le script ci-dessus. La liste seule ne prouve pas la restaurabilité.
+4. Restaurer en staging avec les rôles d’origine et les mêmes extensions. Bloquer les sorties vers les fournisseurs, désactiver les tâches et utiliser des comptes de recette.
+5. Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate`, puis une seconde fois en staging. Mesurer attente des verrous et durée.
+6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1, 3, 4 et 5, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
+7. Comparer les comptages, les preuves témoins et les droits des rôles. Contrôler également les objets référencés. Ne jamais lancer les tests destructifs de schéma sur cette copie ni sur la base de production.
+8. Vérifier et publier les quatre éditions selon la procédure suivante. Comparer les versions et traductions réellement proposées par chaque instance. Ne pas supposer que les lignes préexistantes, potentiellement créées par un premier accord en 003, ont été approuvées.
+9. Démarrer l’API cible sans trafic public, puis son worker compatible. Garder les tâches et sorties réelles coupées en staging. Une ancienne version pourrait mal interpréter les invalidations.
+10. En staging, tester sur comptes fictifs les contrats de consentement valide, conflit 409, retrait, pagination, reconnexion SSE et relecture des droits. En production, limiter le contrôle à des lectures autorisées et aux sondes.
+11. Contrôler `/health/live`, `/health/ready`, les métriques du relais Valkey, les délais de file et les échecs définitifs. Réouvrir le trafic et reprendre les tâches seulement si les contrôles sont conformes.
+12. Arrêter en cas d’écart de schéma, empreinte, droits, preuves, éditions, délai excessif ou échec de sonde. Garder le trafic fermé. Comparer le catalogue historique à `db/baseline_catalog.sql` avant 003 sur une copie avec `SET search_path=public,pg_catalog`. Ne jamais forcer le registre.
+13. Avant commit, corriger la cause et relancer après inspection des index. Après commit, privilégier un correctif en avant. Si une restauration s’impose, conserver l’état en échec, restaurer sur une cible séparée et réconcilier achats, effacements et objets depuis la sauvegarde. Répéter les contrôles avant bascule. Aucun retour arrière automatique.
 
 ```sql
-SELECT version, length(checksum), applied_at
-FROM public.histae_migration ORDER BY version;
-SELECT tgname, tgenabled FROM pg_trigger
-WHERE tgfoid='public.fct_invalidate_conversations()'::regprocedure ORDER BY tgname;
-SELECT consent_type,document_version FROM public.legal_publication ORDER BY consent_type;
+SELECT version, checksum, applied_at FROM public.histae_migration ORDER BY version;
+SELECT tgfoid::regprocedure, count(*) FROM pg_trigger
+WHERE tgenabled='O' AND tgfoid IN (
+ 'public.fct_invalidate_conversations()'::regprocedure,
+ 'public.fct_invalidate_subscription()'::regprocedure,
+ 'public.fct_mark_realtime_loss()'::regprocedure)
+GROUP BY tgfoid; -- respectivement 5, 3 et 1
+SELECT consent_type,document_version,require_explicit
+FROM public.legal_publication ORDER BY consent_type;
 ```
 
-Résultat attendu après migration, versions 1, 3 et 4 avec 64 caractères
-chacune et cinq triggers activés. Les contrôles se font avec le propriétaire.
-La première installation donne `processed_count=1`. Une adoption ou une
-nouvelle exécution donne 0 même si des migrations additionnelles ont été appliquées.
+## Publication des éditions par le propriétaire
 
-## Ordre et retour arrière
+La migration ne crée aucune édition et ne réécrit aucune preuve. Le catalogue
+de configuration fournit les textes et langues proposés. PostgreSQL arbitre
+l’édition autorisée. Sans publication, un accord explicite reçoit 409 même
+si la readiness est verte. Les lectures, retraits légitimes et autres routes
+restent disponibles. Ne pas modifier le catalogue en cours de déploiement
+avec plusieurs versions actives.
 
-Sur une fenêtre validée par l’exploitant, suspendre les écritures, l’ancien
-worker et les tâches planifiées. Les anciens workers ignorent le nouveau
-type `realtime.invalidate` et pourraient le classer en erreur définitive.
-Exécuter le migrateur cible. Ne pas mélanger de serveurs qui enregistrent
-les accords selon des règles différentes pendant le changement d’édition.
+Depuis la racine, dans le terminal où le tableau Compose de la pile cible
+est défini, ouvrir psql via le socket du conteneur. Exemple pour la pile
+de développement. Pour une autre pile, utiliser uniquement le tableau
+Compose vérifié pour cette pile lors de la fenêtre prévue.
 
-Avant la reprise, fixer ensemble les quatre éditions dans une transaction
-sous le rôle de migration. Exemple psql à adapter à la publication validée.
-Les variables psql correspondent aux versions du catalogue de cette livraison.
+```bash
+"${DEV[@]}" exec postgres sh -ec 'exec psql -X -U histae_migrate -d "$POSTGRES_DB"'
+```
+
+Sous `histae_migrate`, fournir à psql les valeurs approuvées des paramètres
+`TERMS_OF_SERVICE_VERSION`, `PRIVACY_POLICY_VERSION`,
+`SENSITIVE_DATA_CONSENT_VERSION` et `LOCATION_CONSENT_VERSION` dans les
+variables correspondantes ci-dessous. Vérifier le résultat avant reprise.
+Une mise à jour conserve le mode strict déjà choisi pour chaque document.
 
 ```sql
+\set ON_ERROR_STOP on
+\prompt 'Version des CGU > ' terms_version
+\prompt 'Version de la notice de confidentialité > ' privacy_version
+\prompt 'Version du consentement sensible > ' sensitive_version
+\prompt 'Version du consentement localisation > ' location_version
 BEGIN;
 INSERT INTO public.legal_publication(consent_type,document_version) VALUES
  ('location_consent', :'location_version'),
@@ -148,21 +175,18 @@ ON CONFLICT(consent_type) DO UPDATE SET document_version=excluded.document_versi
 COMMIT;
 ```
 
-Sans préparation, le premier accord explicite épingle chaque édition. Une
-instance avec une autre version recevra ensuite un conflit. Utiliser une
-nouvelle version si un texte ou sa traduction change. Le serveur ne calcule
-pas d’empreinte sur le site distant et ne peut pas attester de la lecture.
+Pour tout changement de contenu ou de traduction, publier une nouvelle version.
+Le serveur ne vérifie ni l’empreinte des pages distantes ni leur lecture.
+Le contrôle du catalogue et des traductions reste humain.
 
-Démarrer les nouvelles instances API avec l’accès public encore fermé, puis
-le worker compatible et la maintenance. Vérifier la readiness, le relais,
-la file des échecs définitifs, les métriques et les lectures authentifiées.
-Rouvrir les écritures après validation. Aucun changement de variable requis.
+Après décision du propriétaire et [recette mobile](../api/mobile-transition.md),
+le passage au mode strict s’effectue par type sous le même rôle. Exemple
+pour une édition déjà publiée. Exiger une ligne en retour. Pour rétablir
+la compatibilité, reprendre la même requête avec `false`. Ne pas supprimer
+la publication et ne jamais mettre à jour les accords historiques.
 
-En cas d’erreur avant commit, corriger la cause et relancer le migrateur
-après inspection des index. Après commit, privilégier une correction en avant.
-L’ancien binaire n’interprète ni les preuves ni le nouveau type outbox.
-Éviter de le remettre en service avec des événements en attente. Si une
-restauration s’impose, couper les écritures, conserver une copie du nouvel état,
-restaurer sur une cible séparée et réconcilier les écritures intervenues
-depuis le dump, notamment les achats, les suppressions et les objets S3,
-avant de basculer le trafic. Le dépôt n’effectue aucune restauration automatique.
+```sql
+UPDATE public.legal_publication SET require_explicit=true
+WHERE consent_type='location_consent' AND document_version=:'location_version'
+RETURNING consent_type,document_version,require_explicit;
+```

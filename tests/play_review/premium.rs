@@ -47,7 +47,13 @@ fn assert_complimentary_premium(subscription: &SubscriptionView) {
 async fn assert_no_purchase(database: &Database, user_id: Uuid) -> TestResult {
     let stores = StoreRepository::new(database.clone(), SecretString::new("01".repeat(32)));
     assert!(matches!(
-        stores.purchase_account(user_id).await,
+        stores
+            .purchase_account(histae_api_rust::identity::mobile::MobileActor {
+                user_id,
+                session_id: Uuid::new_v4(),
+                access_expires_at_seconds: u64::MAX
+            })
+            .await,
         Err(histae_api_rust::billing::stores::StoreError::AlreadySubscribed)
     ));
 
