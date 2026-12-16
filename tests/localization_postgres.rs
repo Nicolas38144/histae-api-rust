@@ -240,6 +240,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
             .is_empty()
     );
     let change = |language| VersionedConsentChange {
+        document_confirmed: false,
         consent_type: ConsentType::LocationConsent,
         granted: true,
         document_version: "i18n-v1".into(),
@@ -273,6 +274,47 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         .map_err(|e| format!("{e:?}"))?;
     assert_eq!(consents.len(), 1);
     assert_eq!(consents[0].document_language, Language::It);
+    let mut confirmed = change(Language::En);
+    confirmed.document_confirmed = true;
+    let other_instance = PgProfileRepository::new(Database::connect(&local_config()?).await?);
+    let (left, right) = tokio::join!(
+        profiles.record_consents(user, vec![confirmed.clone()], String::new(), String::new()),
+        other_instance.record_consents(user, vec![confirmed.clone()], String::new(), String::new()),
+    );
+    assert!(left? && right?);
+    assert_eq!(
+        profiles.current_consents(user).await?[0].document_language,
+        Language::En
+    );
+    assert!(profiles.current_consents(user).await?[0].document_confirmed);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM user_consent WHERE user_id=$1")
+        .bind(user)
+        .fetch_one(db.acquire().await?.as_mut())
+        .await?;
+    assert_eq!(count, 2);
+    let mut additional = confirmed.clone();
+    additional.consent_type = ConsentType::SensitiveDataConsent;
+    confirmed.document_version = "stale".into();
+    assert!(matches!(
+        other_instance
+            .record_consents(
+                user,
+                vec![additional, confirmed],
+                String::new(),
+                String::new()
+            )
+            .await,
+        Err(histae_api_rust::infra::postgres::DatabaseError::LegalDocumentConflict)
+    ));
+    // Even the publication created earlier in this rejected batch rolls back.
+    let pinned: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM legal_publication WHERE consent_type='sensitive_data_consent' AND document_version='i18n-v1')",
+    ).fetch_one(db.acquire().await?.as_mut()).await?;
+    assert!(!pinned);
+    let retained = profiles.current_consents(user).await?;
+    assert_eq!(retained.len(), 1);
+    assert_eq!(retained[0].document_language, Language::En);
+    assert!(retained[0].document_confirmed);
     let otp = OtpRepository::new(db.clone());
     let input = BeginOtpDelivery {
         channel: histae_api_rust::identity::mobile::otp::OtpChannel::Mobile,

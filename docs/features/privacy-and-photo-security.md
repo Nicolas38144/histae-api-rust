@@ -116,6 +116,11 @@ Les nouvelles URL S3 expirent après soixante secondes. Chaque URL signe aussi l
 surcharge est vérifié avec la version RustFS du manifeste de production.
 Les nouveaux objets portent également cette politique dans leurs métadonnées.
 
+Pour les photos de la liste des matchs, l’autorisation de signature est
+évaluée lors d’une seconde lecture groupée des droits et des clés. Une clé
+remplacée ou retirée à cet instant est écartée. Une modification ultérieure
+peut encore intervenir entre cette vérification et la signature.
+
 Après blocage, fin d’accès ou retrait d’une photo, une URL déjà obtenue peut encore fonctionner jusqu’à
 son expiration, ou jusqu’à suppression de l’objet si elle intervient avant. La signature est vérifiée par S3. Une copie déjà téléchargée reste
 chez son destinataire. Une URL expirée exige une nouvelle lecture autorisée. Le proxy

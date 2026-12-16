@@ -153,7 +153,7 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
     let event = Uuid::new_v4();
     let snapshot = snapshot(
         provider,
-        stores.account(user_id).await?.id.to_string(),
+        stores.purchase_account(user_id).await?.id.to_string(),
         "100".into(),
     );
     let attempts = Arc::new(AtomicUsize::new(0));
@@ -280,7 +280,12 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     insert_user(&db, first).await?;
     insert_user(&db, second).await?;
     let stores = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
-    let account = stores.account(first).await?;
+    let (account, parallel) = tokio::try_join!(
+        stores.purchase_account(first),
+        stores.purchase_account(first)
+    )?;
+    assert_eq!(account.id, parallel.id);
+    assert_eq!(account.google_id, parallel.google_id);
     let original = Uuid::new_v4().to_string();
     let apple = snapshot(
         StoreProvider::AppStore,
@@ -316,6 +321,10 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
         .await?
         .unwrap();
     assert!(subscription.access_granted);
+    assert!(matches!(
+        stores.purchase_account(first).await,
+        Err(StoreError::AlreadySubscribed)
+    ));
     assert_eq!(subscription.provider, Some(SubscriptionProvider::AppStore));
     assert_eq!(subscription.billing_period, Some(BillingPeriod::Monthly));
     assert_eq!(
@@ -650,7 +659,7 @@ async fn native_entitlement_does_not_start_before_the_paid_period()
     let user = Uuid::new_v4();
     insert_user(&db, user).await?;
     let repo = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
-    let account = repo.account(user).await?;
+    let account = repo.purchase_account(user).await?;
     let now = repo.observed_at().await?;
     let mut future = snapshot(
         StoreProvider::AppStore,

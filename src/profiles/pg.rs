@@ -324,7 +324,7 @@ impl ProfileStore for PgProfileRepository {
             let rows = sqlx::query(
                 r#"
                 SELECT DISTINCT ON (consent_type)
-                    consent_type, granted, document_version, document_language, granted_at
+                    consent_type, granted, document_version, document_language, document_confirmed, granted_at
                 FROM user_consent
                 WHERE user_id = $1
                 ORDER BY consent_type, event_sequence DESC
@@ -339,6 +339,9 @@ impl ProfileStore for PgProfileRepository {
                     let consent_type: String =
                         row.try_get("consent_type").map_err(map_sqlx_error)?;
                     Ok(ConsentRecord {
+                        document_confirmed: row
+                            .try_get("document_confirmed")
+                            .map_err(map_sqlx_error)?,
                         consent_type: ConsentType::parse(&consent_type)
                             .ok_or(DatabaseError::QueryFailed)?,
                         granted: row.try_get("granted").map_err(map_sqlx_error)?,
@@ -371,7 +374,7 @@ impl ProfileStore for PgProfileRepository {
                         let account: Option<Uuid> = sqlx::query_scalar(
                             r#"
                             SELECT user_id FROM user_account
-                            WHERE user_id = $1 AND deleted_at IS NULL
+                            WHERE user_id = $1 AND deleted_at IS NULL AND NOT is_banned
                             FOR UPDATE
                             "#,
                         )
@@ -382,10 +385,16 @@ impl ProfileStore for PgProfileRepository {
                         if account.is_none() {
                             return Ok(false);
                         }
+                        for change in changes.iter().filter(|item| item.granted) {
+                            let current:bool=sqlx::query_scalar("SELECT fct_confirm_publication($1,$2,$3)")
+                                .bind(change.consent_type.as_str()).bind(&change.document_version).bind(change.document_confirmed)
+                                .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
+                            if !current {return Err(DatabaseError::LegalDocumentConflict);}
+                        }
                         for change in changes {
                             let current = sqlx::query(
                                 r#"
-                                SELECT granted, document_version
+                                SELECT granted, document_version, document_language, document_confirmed
                                 FROM user_consent
                                 WHERE user_id = $1 AND consent_type = $2
                                 ORDER BY event_sequence DESC
@@ -397,11 +406,13 @@ impl ProfileStore for PgProfileRepository {
                             .fetch_optional(&mut *connection)
                             .await
                             .map_err(map_sqlx_error)?;
-                            if current.as_ref().is_some_and(|row| {
-                                row.try_get::<bool, _>("granted").ok() == Some(change.granted)
-                                    && row.try_get::<String, _>("document_version").ok()
-                                        == Some(change.document_version.clone())
-                            }) {
+                            if let Some(row) = current
+                                && row.try_get::<bool, _>("granted").map_err(map_sqlx_error)? == change.granted
+                                && row.try_get::<&str, _>("document_version").map_err(map_sqlx_error)? == change.document_version
+                                && (!change.document_confirmed ||
+                                    (row.try_get::<bool,_>("document_confirmed").map_err(map_sqlx_error)? &&
+                                     row.try_get::<&str,_>("document_language").map_err(map_sqlx_error)? == change.document_language.as_str()))
+                            {
                                 continue;
                             }
                             sqlx::query(
@@ -420,9 +431,9 @@ impl ProfileStore for PgProfileRepository {
                                 r#"
                                 INSERT INTO user_consent (
                                     user_id, consent_type, granted, document_version,
-                                    ip_address, user_agent, document_language, granted_at, withdrawn_at
+                                    ip_address, user_agent, document_language, document_confirmed, granted_at, withdrawn_at
                                 ) VALUES (
-                                    $1, $2, $3, $4, $5, $6, $7, clock_timestamp(),
+                                    $1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp(),
                                     CASE WHEN $3 THEN NULL ELSE clock_timestamp() END
                                 )
                                 "#,
@@ -434,6 +445,7 @@ impl ProfileStore for PgProfileRepository {
                             .bind((!ip_address.is_empty()).then_some(ip_address.as_str()))
                             .bind((!user_agent.is_empty()).then_some(user_agent.as_str()))
                             .bind(change.document_language.as_str())
+                            .bind(change.document_confirmed)
                             .execute(&mut *connection)
                             .await
                             .map_err(map_sqlx_error)?;

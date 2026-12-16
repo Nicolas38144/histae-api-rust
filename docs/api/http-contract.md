@@ -262,9 +262,9 @@ Onboarding incomplet accepté.
 | GET | `/api/users/me/language` | `200 { language }` (`fr`, `en`, `es`, `it`) ; onboarding incomplet accepté. |
 | PATCH | `/api/users/me/language` | `{ language }` → même préférence ; onboarding incomplet accepté, aucun consentement modifié. |
 | GET | `/api/users/me/consents` | `200 { consents, onboarding_complete, required_actions }`. |
-| PUT | `/api/users/me/consents` | `{ consents: [{ consent_type, granted }] }` → même état enrichi. |
+| PUT | `/api/users/me/consents` | `{ consents: [{ consent_type, granted, document_version?, document_language? }] }` → même état enrichi. |
 
-Types : `terms_of_service_acceptance`, `privacy_notice_acknowledgement`, `sensitive_data_consent`, `location_consent`. Aucun choix marketing. Chaque type apparaît au plus une fois. Chaque choix retourné indique sa version acceptée éventuelle, `required_document_version`, `document_url` et `document_date` de la version courante requise ; le mobile doit présenter ce texte. Aucune preuve technique IP/user-agent n’est exposée et le client ne choisit pas la version.
+Types : `terms_of_service_acceptance`, `privacy_notice_acknowledgement`, `sensitive_data_consent`, `location_consent`. Aucun choix marketing. Chaque type apparaît au plus une fois. Chaque choix retourné indique sa version acceptée éventuelle, `required_document_version`, `document_url` et `document_date` de la version courante requise ; le mobile doit présenter ce texte. Aucune preuve technique IP/user-agent n’est exposée. Pour un lot versionné, fournir les deux champs documentaires sur chaque accord positif. Le serveur compare la version et la langue présentées avec son catalogue. Le format historique reste admis sans preuve explicite. Un conflit renvoie 409 `legal_document_version_conflict`. [Compatibilité, retraits et exemples](mobile-transition.md).
 
 Les CGU et la notice ne peuvent pas être retirées via cette route : on peut refuser l’onboarding ou supprimer son compte. Retirer le consentement sensible efface sexe/préférences ; retirer la localisation efface la présence. Un rejeu identique est idempotent.
 
@@ -447,7 +447,7 @@ les images affichées et relire le match.
 
 Le match disparaît des listes mobiles des deux participants. Lecture, envoi et marquage des messages, révélation et continuation deviennent indisponibles (`409 messaging_not_available` ou `409 invalid_match_state`), y compris le rejeu d’un ancien envoi. Les messages et états existants sont conservés jusqu’à la purge après 30 jours ; une échéance de purge déjà définie est conservée. Aucun quota de continuation n’est remboursé et les swipes existants restent inchangés.
 
-Après le commit, les deux participants reçoivent `match.updated` avec `{ match_id, status: "ended" }` : retirer la conversation côté client. Une opération déjà validée avant la clôture peut avoir abouti. Après reconnexion, relire les ressources conformément au contrat SSE.
+Après le commit, l’outbox publie pour les deux participants `match.updated` avec `{ match_id, status: "ended" }` : retirer la conversation côté client. Une opération déjà validée avant la clôture peut avoir abouti. Après reconnexion, relire les ressources conformément au contrat SSE.
 
 **Messages.** Contenu non vide, 500 caractères Unicode maximum après retrait des espaces extérieurs ; limite 60/min/utilisateur. Tant que le match reste accessible, rejouer clé/match/contenu identiques renvoie le message existant sans nouvelle notification ; réutiliser la clé pour une autre requête renvoie `409 idempotency_key_conflict`. La lecture par borne marque tous les messages reçus jusqu’à la borne incluse. Un expéditeur ne peut pas marquer son propre message comme lu.
 
@@ -512,7 +512,7 @@ SSE envoie `connected`, un heartbeat toutes les 25 secondes, puis `match.created
 L’API accepte jusqu’à trois flux ouverts par compte et 512 par instance. Une saturation renvoie
 `429 event_stream_limit_reached` ou `503 event_stream_capacity_reached`, avec `Retry-After`.
 
-Après reconnexion SSE, relire les ressources. Le serveur ne rejoue pas les événements manqués.
+Le flux ferme aussi lors de la perte du relais ou du dépassement de tampon. La réouverture peut renvoyer 503 `event_relay_unavailable`. Après reconnexion SSE, [relire les ressources](mobile-transition.md). Le serveur ne rejoue pas les événements manqués.
 Pour le push, dédupliquer par `notification_id`, car une réponse fournisseur perdue peut
 provoquer un doublon. Le contenu privé des messages reste dans les routes authentifiées.
 Hors mode discret, une alerte de match peut afficher le prénom actuel du partenaire.
@@ -618,7 +618,7 @@ Le push `data_request_replied` contient `request_id`. Un message d'équipe inclu
 | POST | `/api/users/me/data-subject-requests` | `{ type, details? }` → `201` avec la demande. `rectification` exige une précision non vide. |
 | GET | `/api/users/me/data-subject-requests` | `200 { requests: [...] }`. |
 | GET | `/api/users/me/data-export` | `200 application/json` en pièce jointe avec l’export portable du demandeur. |
-| GET | `/api/users/me/blocks` | `200 { blocks: [...] }`, toujours `photo: null`. |
+| GET | `/api/users/me/blocks` | `200 { blocks: [...], next_cursor? }`, toujours `photo: null`. [Pagination](mobile-transition.md) par `limit` et `cursor`. |
 | POST | `/api/users/me/blocks/:userId` | UUID → `204`, clôt les matchs entre les comptes et empêche leur recréation. |
 | DELETE | `/api/users/me/blocks/:userId` | UUID → `204`. |
 | POST | `/api/reports` | `{ reported_user_id, match_id?, reason, description? }` → `201` avec le signalement. |

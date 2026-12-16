@@ -201,3 +201,18 @@ tests:
       - eval_time: 4m
         alertname: HistaeStoreBillingDeadLetters
         exp_alerts: []
+  - name: disconnected subscription recovers independently of command health
+    interval: 1m
+    input_series:
+      - series: histae_realtime_relay_up
+        values: 1 0 0 1
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: HistaeRealtimeDisconnected
+        exp_alerts:
+          - exp_labels: { severity: critical, component: realtime }
+            exp_annotations:
+              summary: Mobile event subscription is unavailable
+      - eval_time: 3m
+        alertname: HistaeRealtimeDisconnected
+        exp_alerts: []

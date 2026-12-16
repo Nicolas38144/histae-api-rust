@@ -34,18 +34,61 @@ pub fn routes(state: PrivacyHttpState, auth: MobileAuthState) -> Router<HttpStat
 #[derive(Serialize)]
 struct BlocksResponse {
     blocks: Vec<BlockedUser>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlockQuery {
+    limit: Option<u16>,
+    cursor: Option<String>,
+}
+
+fn block_cursor(raw: &str) -> Option<(chrono::DateTime<chrono::Utc>, Uuid)> {
+    let (time, id) = raw.split_once(':')?;
+    let at = chrono::DateTime::from_timestamp_micros(time.parse().ok()?)?;
+    Some((at, canonical_uuid(id)?))
+}
+
+impl ApiDto for BlockQuery {
+    const ERROR_CODE: &'static str = "invalid_pagination";
+    const ERROR_MESSAGE: &'static str = "The block list pagination is invalid.";
+    fn is_valid(&self) -> bool {
+        self.limit.is_none_or(|limit| (1..=100).contains(&limit))
+            && self
+                .cursor
+                .as_deref()
+                .is_none_or(|raw| block_cursor(raw).is_some())
+    }
 }
 
 async fn list(
     OnboardedMobile(identity): OnboardedMobile,
     Extension(state): Extension<PrivacyHttpState>,
+    crate::http::extract::ValidatedQuery(query): crate::http::extract::ValidatedQuery<BlockQuery>,
 ) -> Result<Json<BlocksResponse>, ApiError> {
-    state
+    let legacy = query.limit.is_none() && query.cursor.is_none();
+    let page = super::domain::BlockPage {
+        limit: query.limit.unwrap_or(100),
+        before: query.cursor.as_deref().and_then(block_cursor),
+    };
+    let (blocks, next_cursor) = state
         .service
-        .blocked_users(identity.account.user_id)
+        .blocked_users(identity.account.user_id, page)
         .await
-        .map(|blocks| Json(BlocksResponse { blocks }))
-        .map_err(privacy_error)
+        .map_err(privacy_error)?;
+    if legacy && next_cursor.is_some() {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "block_pagination_required",
+            "Request the block list with an explicit limit.",
+        ));
+    }
+    Ok(Json(BlocksResponse {
+        blocks,
+        next_cursor,
+    }))
 }
 
 #[derive(Deserialize)]

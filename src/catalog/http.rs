@@ -1,3 +1,4 @@
+#[cfg(feature = "webauthn-probe")]
 use crate::localization::catalog::TranslationPatch;
 use crate::localization::http::Locale;
 #[cfg(feature = "webauthn-probe")]

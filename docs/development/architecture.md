@@ -55,3 +55,71 @@ sortie inattendue du worker remonte au processus qui le supervise.
 
 Les tests unitaires restent proches des invariants. Les [tests du dépôt](../../tests/README.md)
 exercent séparément les contrats HTTP et les scénarios avec PostgreSQL, Valkey ou S3.
+
+## Garanties transactionnelles et limites
+
+Les modules restent dans le même crate. L’adaptateur PostgreSQL de match reconnaît
+la contrainte de paire par son nom. Le service traite `PairExists` comme un
+rejeu possible. Un autre conflit d’unicité ne conduit plus à retourner la paire.
+Le port expose encore certaines erreurs génériques de base. Les isoler
+complètement demanderait de migrer les contrats d’erreur de tous les domaines.
+
+| Opération | Décision et état partagé |
+|---|---|
+| Création et blocage | Le verrou de paire ordonnée couvre le cas où le match n’existe pas encore. Le blocage ferme un match ouvert. Un déblocage ne le rouvre pas. |
+| Lecture mobile et partage | Vérification du participant, du groupe de revue, des blocages et du cycle de vie. Pour lire l’historique, marquer les messages lus ou changer le partage, verrouiller le match, les comptes ordonnés puis la famille de session. Le retrait de partage doit rester possible sans photo. |
+| Envoi | Après les gardes HTTP, le dépôt verrouille le match, les deux comptes puis la famille de session de l’expéditeur. Contrôle du JWT, de la famille et de l’échéance après attente. Même garde pour les rejeux avant la recherche de la clé. |
+| Continuation | Le match, les comptes et la famille précèdent la lecture des accords requis, des abonnements et des portefeuilles. La pause de découverte ne retire aucun droit sur une conversation existante. |
+| Clôture | Verrou du match, puis du compte et de la famille de la personne qui clôture. Un partenaire banni ne peut pas empêcher la clôture. |
+| Accord | Verrou de compte puis éditions dans l’ordre des types. La preuve, le retrait de l’ancienne décision et les effacements associés sont atomiques. |
+| Intention d’achat | Une opération du port `purchase_account` sérialise la vérification des droits et la création ou récupération de l’identifiant sur le compte. La validation distante demeure hors transaction. |
+
+Pour ces opérations de conversation, une révocation déjà validée lors de la
+prise du verrou entraîne un refus. Sinon, l’opération concurrente attend
+son commit ou son annulation. Une expiration après la dernière vérification
+ne peut pas annuler une réponse déjà émise. Les gardes HTTP restent nécessaires.
+La liste des matchs et la lecture du quota restent des lectures sans verrou de famille.
+Les lectures longue durée recontrôlent la session périodiquement. Ne pas déduire
+qu’un logout annule toutes les mutations démarrées dans les autres domaines.
+
+Les deux participants doivent être actifs pour que la conversation soit visible.
+Le ban suspend l’accès mobile du partenaire, y compris les photos. Il ne détruit
+pas l’historique, ne désactive pas la modération et ne supprime pas le droit
+d’effacement. La clôture volontaire reste possible pour le participant actif.
+Le déban ne restaure aucune session révoquée et ne rouvre aucun match terminé.
+Le partenaire retrouve les conversations encore éligibles dans leur délai
+initial. La décision d’ouvrir un historique expurgé distinct reste au produit.
+Les notifications en attente réévaluent les deux comptes. Les paiements déjà
+effectués doivent rester réconciliables même pendant un ban.
+
+## Du commit au téléphone
+
+| Signal | Mode | Récupération |
+|---|---|---|
+| Clôture et retrait de partage | Trigger PostgreSQL, une ligne `realtime.invalidate` par destinataire, `match.updated` avec les seuls champs autorisés | Invalidation locale, puis relecture |
+| Expiration, blocage ou déblocage, ban ou déban, suppression logique et retrait d’un consentement | Même outbox, `matches.invalidated` sans indication du motif ni de l’autre compte | Éviction des données privées et relecture |
+| Création du match, révélation positive, accord de continuation | Signal direct après commit | Relecture des droits avant affichage |
+| Création et lecture de messages | Signal direct et état canonique PostgreSQL. Les notifications push suivent leur propre file | Relire les pages, dédupliquer par identifiant |
+| Abonnement | `subscription.updated` opportuniste. Vérification et réconciliation des transactions persistantes indépendantes du SSE | Relire les droits et le quota |
+
+L’assemblage API active la livraison différée des invalidations pour éviter
+l’ancien envoi direct concurrent. Le worker publie sans s’abonner lui-même.
+Les tentatives réutilisent l’identifiant et la date de l’événement. Les
+charges ne contiennent ni texte privé, ni numéro, ni URL. Une publication
+reçue par une instance ne garantit aucune livraison au téléphone, ni à
+toutes les autres instances. Une publication sans abonné est réessayable.
+L’échec ultérieur de l’acquittement peut produire un doublon.
+
+Le relais d’API réabonne la connexion dédiée après fin de flux, expiration
+de la sonde, saturation ou message invalide. Un jeton annulable par génération
+ferme les flux concernés indépendamment du tampon plein. Un flux lent qui
+dépasse seulement son tampon de destinataire se ferme individuellement. La
+durée de vie du permis HTTP borne le registre. Aucun verrou du registre
+n’est conservé pendant une attente réseau.
+
+Le curseur par activité ou par message n’enregistre pas les retraits, les
+changements de lecture, ni une expiration sans écriture. Une révision simple
+par conversation laisserait encore les suppressions et révocations à résoudre.
+Un journal avec marqueurs de suppression introduirait de nouvelles règles de
+rétention et de visibilité. Sans mesure démontrant que le coût de la reprise
+le justifie, conserver la [relecture bornée](../api/mobile-transition.md).

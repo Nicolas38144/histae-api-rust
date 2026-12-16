@@ -596,7 +596,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"consents\": [\n    {\n      \"consent_type\": \"terms_of_service_acceptance\",\n      \"granted\": true\n    },\n    {\n      \"consent_type\": \"privacy_notice_acknowledgement\",\n      \"granted\": true\n    },\n    {\n      \"consent_type\": \"sensitive_data_consent\",\n      \"granted\": true\n    },\n    {\n      \"consent_type\": \"location_consent\",\n      \"granted\": true\n    }\n  ]\n}",
+                  "raw": "{\n  \"consents\": [\n    {\n      \"consent_type\": \"terms_of_service_acceptance\",\n      \"granted\": true,\n      \"document_version\": \"{{terms_of_service_acceptanceVersion}}\",\n      \"document_language\": \"{{terms_of_service_acceptanceLanguage}}\"\n    },\n    {\n      \"consent_type\": \"privacy_notice_acknowledgement\",\n      \"granted\": true,\n      \"document_version\": \"{{privacy_notice_acknowledgementVersion}}\",\n      \"document_language\": \"{{privacy_notice_acknowledgementLanguage}}\"\n    },\n    {\n      \"consent_type\": \"sensitive_data_consent\",\n      \"granted\": true,\n      \"document_version\": \"{{sensitive_data_consentVersion}}\",\n      \"document_language\": \"{{sensitive_data_consentLanguage}}\"\n    },\n    {\n      \"consent_type\": \"location_consent\",\n      \"granted\": true,\n      \"document_version\": \"{{location_consentVersion}}\",\n      \"document_language\": \"{{location_consentLanguage}}\"\n    }\n  ]\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -2143,7 +2143,7 @@
                     "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
                   }
                 ],
-                "url": "{{baseUrl}}/api/users/me/blocks",
+                "url": "{{baseUrl}}/api/users/me/blocks?limit=50",
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -5275,6 +5275,46 @@
     }
   ],
   "variable": [
+    {
+      "key": "terms_of_service_acceptanceVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "terms_of_service_acceptanceLanguage",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "privacy_notice_acknowledgementVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "privacy_notice_acknowledgementLanguage",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sensitive_data_consentVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "sensitive_data_consentLanguage",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "location_consentVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "location_consentLanguage",
+      "value": "",
+      "type": "string"
+    },
     {
       "key": "baseUrl",
       "value": "http://127.0.0.1:8080",

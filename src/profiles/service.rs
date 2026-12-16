@@ -40,6 +40,7 @@ pub enum ProfileError {
     InvalidPresence,
     PresenceUpdateLimited,
     InvalidConsentPayload,
+    DocumentConflict,
     RequiredConsentMissing,
     AccountNotFound,
     Database(DatabaseError),
@@ -260,6 +261,7 @@ impl ProfileService {
                 let consent_type = document.consent_type;
                 let current = by_type.get(&consent_type);
                 PublicConsent {
+                    document_confirmed: current.is_some_and(|record| record.document_confirmed),
                     consent_type,
                     granted: current.is_some_and(|consent| consent.granted),
                     document_version: current.map(|consent| consent.document_version.clone()),
@@ -303,18 +305,32 @@ impl ProfileService {
         {
             return Err(ProfileError::InvalidConsentPayload);
         }
-        let versioned = changes
+        let explicit = changes
+            .iter()
+            .any(|change| change.document_version.is_some() || change.document_language.is_some());
+        let mut versioned = changes
             .into_iter()
             .map(|change| {
                 let document = self.legal.document(change.consent_type, language);
-                VersionedConsentChange {
+                if explicit
+                    && change.granted
+                    && (change.document_version.as_ref()
+                        != Some(&document.required_document_version)
+                        || change.document_language != Some(document.document_language))
+                {
+                    return Err(ProfileError::DocumentConflict);
+                }
+                Ok(VersionedConsentChange {
+                    document_confirmed: explicit && change.granted,
                     consent_type: change.consent_type,
                     granted: change.granted,
                     document_version: document.required_document_version,
                     document_language: document.document_language,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
+        // Cross-account batches take publication locks in the same order.
+        versioned.sort_by_key(|item| item.consent_type.as_str());
         if !self
             .store
             .record_consents(user_id, versioned, ip_address, user_agent)

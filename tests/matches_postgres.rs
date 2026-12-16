@@ -1,5 +1,11 @@
 #![cfg(feature = "postgres-integration")]
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
+use match_actor::actor;
+
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -80,6 +86,9 @@ async fn account(database: &Database, user_id: Uuid, firstname: &str) -> Result<
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
+    match_session::open_session(&mut connection, user_id)
+        .await
+        .map_err(map_sqlx_error)?;
     sqlx::query(
         "INSERT INTO user_profile (user_id, firstname, birthdate, sex, bio)
          VALUES ($1, $2, DATE '2000-01-01', 'female', $3)",
@@ -268,7 +277,7 @@ async fn a_block_committed_during_match_creation_cannot_leave_an_active_match()
                 .create_message(
                     Uuid::new_v4(),
                     match_id,
-                    users[0],
+                    actor(users[0]),
                     "No bypass".into(),
                     Uuid::new_v4()
                 )
@@ -285,7 +294,7 @@ async fn a_block_committed_during_match_creation_cannot_leave_an_active_match()
                 .create_message(
                     Uuid::new_v4(),
                     match_id,
-                    users[0],
+                    actor(users[0]),
                     "No legacy bypass".into(),
                     Uuid::new_v4()
                 )
@@ -294,7 +303,7 @@ async fn a_block_committed_during_match_creation_cannot_leave_an_active_match()
         ));
         assert!(matches!(
             messages
-                .messages_for_user(match_id, users[1], 10, 0, None)
+                .messages_for_user(match_id, actor(users[1]), 10, 0, None)
                 .await?,
             MatchCommandResult::Unavailable(MatchAvailabilityFailure::NotFound)
         ));
@@ -341,7 +350,7 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
         // Membership is checked before photo eligibility, including withdrawal.
         for consent in [PhotoRevealConsent::Granted, PhotoRevealConsent::Withdrawn] {
             assert_eq!(
-                repository.record_reveal(match_record.id, Uuid::new_v4(), consent).await?,
+                repository.record_reveal(match_record.id, actor(Uuid::new_v4()), consent).await?,
                 MatchCommandResult::Unavailable(MatchAvailabilityFailure::NotFound)
             );
         }
@@ -359,14 +368,14 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
 
         assert_eq!(
             repository
-                .record_reveal(match_record.id, first, PhotoRevealConsent::Granted)
+                .record_reveal(match_record.id, actor(first), PhotoRevealConsent::Granted)
                 .await
                 .map_err(|_| FixtureError("first_reveal"))?,
             MatchCommandResult::Available(false)
         );
         assert_eq!(
             repository
-                .record_reveal(match_record.id, second, PhotoRevealConsent::Granted)
+                .record_reveal(match_record.id, actor(second), PhotoRevealConsent::Granted)
                 .await
                 .map_err(|_| FixtureError("second_reveal"))?,
             MatchCommandResult::Available(true)
@@ -378,7 +387,7 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
         assert_eq!(after[0].other_photo.as_deref(), Some(second_photo.as_str()));
         assert!(after[0].photos_revealed);
         assert_eq!(
-            repository.record_reveal(match_record.id, second, PhotoRevealConsent::Granted).await?,
+            repository.record_reveal(match_record.id, actor(second), PhotoRevealConsent::Granted).await?,
             MatchCommandResult::Available(true)
         );
         let initial_reveal: (i64, i64) = sqlx::query_as(
@@ -390,22 +399,28 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
         // A moderation change hides both directions without erasing agreements.
         sqlx::query("UPDATE content_moderation_case SET status='pending' WHERE photo_id=(SELECT id FROM user_photo WHERE user_id=$1 AND status='ready')")
             .bind(second).execute(database.acquire().await?.as_mut()).await?;
+        // A page fetched while the photo was still approved must no longer
+        // supply a key to the signer, even though its original row contained it.
+        let mut stale_page = after;
+        PgMatchRepository::revalidate_photos(database.acquire().await?.as_mut(), first, &mut stale_page).await?;
+        assert!(stale_page[0].other_photo.is_none());
+        assert!(!stale_page[0].photos_revealed);
         for participant in [first, second] {
             assert!(repository.list_for_user(participant, 20, 0, None).await?[0].other_photo.is_none());
         }
         assert_eq!(
-            repository.record_reveal(match_record.id, first, PhotoRevealConsent::Granted).await,
+            repository.record_reveal(match_record.id, actor(first), PhotoRevealConsent::Granted).await,
             Err(MatchStoreError::PhotoRequired)
         );
         assert_eq!(
             repository
-                .record_reveal(match_record.id, first, PhotoRevealConsent::Withdrawn)
+                .record_reveal(match_record.id, actor(first), PhotoRevealConsent::Withdrawn)
                 .await?,
             MatchCommandResult::Available(false)
         );
         assert_eq!(
             repository
-                .record_reveal(match_record.id, first, PhotoRevealConsent::Withdrawn)
+                .record_reveal(match_record.id, actor(first), PhotoRevealConsent::Withdrawn)
                 .await?,
             MatchCommandResult::Available(false)
         );
@@ -418,7 +433,7 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
             .bind(second).execute(database.acquire().await?.as_mut()).await?;
         assert_eq!(
             repository
-                .record_reveal(match_record.id, first, PhotoRevealConsent::Granted)
+                .record_reveal(match_record.id, actor(first), PhotoRevealConsent::Granted)
                 .await?,
             MatchCommandResult::Available(true)
         );
@@ -431,18 +446,24 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
             assert!(repository.list_for_user(participant, 20, 0, None).await?[0].other_photo.is_none());
         }
         assert_eq!(
-            repository.record_reveal(match_record.id, second, PhotoRevealConsent::Withdrawn).await?,
+            repository.record_reveal(match_record.id, actor(second), PhotoRevealConsent::Withdrawn).await?,
             MatchCommandResult::Available(false)
         );
         assert_eq!(
-            repository.record_reveal(match_record.id, second, PhotoRevealConsent::Granted).await,
+            repository.record_reveal(match_record.id, actor(second), PhotoRevealConsent::Granted).await,
             Err(MatchStoreError::PhotoRequired)
         );
         let replacement = approved_photo(&database, second).await?;
         assert_eq!(
-            repository.record_reveal(match_record.id, second, PhotoRevealConsent::Granted).await?,
+            repository.record_reveal(match_record.id, actor(second), PhotoRevealConsent::Granted).await?,
             MatchCommandResult::Available(true)
         );
+        // Both approvals are now current, but an old object must not be signed.
+        stale_page[0].other_photo = Some(second_photo.clone());
+        stale_page[0].photos_revealed = true;
+        PgMatchRepository::revalidate_photos(database.acquire().await?.as_mut(), first, &mut stale_page).await?;
+        assert!(stale_page[0].other_photo.is_none());
+        assert!(!stale_page[0].photos_revealed);
         let refreshed = repository.list_for_user(first, 20, 0, None).await?;
         assert_eq!(
             refreshed[0].other_photo.as_deref(),
@@ -496,14 +517,14 @@ async fn continuation_quota_is_atomic_and_a_zero_limit_does_not_allocate_usage()
             .map_err(|_| FixtureError("create_second_limited"))?;
         assert_eq!(
             repository
-                .record_continuation(first_match.id, initiator, 1)
+                .record_continuation(first_match.id, actor(initiator), 1)
                 .await
                 .map_err(|_| FixtureError("initiate_first"))?,
             ContinuationResult::Pending
         );
         assert_eq!(
             repository
-                .record_continuation(second_match.id, initiator, 1)
+                .record_continuation(second_match.id, actor(initiator), 1)
                 .await
                 .map_err(|_| FixtureError("initiate_second"))?,
             ContinuationResult::QuotaReached
@@ -512,8 +533,8 @@ async fn continuation_quota_is_atomic_and_a_zero_limit_does_not_allocate_usage()
         let first_repository = repository.clone();
         let second_repository = repository.clone();
         let (first_result, second_result) = tokio::join!(
-            first_repository.record_continuation(first_match.id, peers[0], 1),
-            second_repository.record_continuation(second_match.id, peers[1], 1)
+            first_repository.record_continuation(first_match.id, actor(peers[0]), 1),
+            second_repository.record_continuation(second_match.id, actor(peers[1]), 1)
         );
         let results = [
             first_result.map_err(|_| FixtureError("confirm_first"))?,
@@ -537,14 +558,14 @@ async fn continuation_quota_is_atomic_and_a_zero_limit_does_not_allocate_usage()
             .map_err(|_| FixtureError("create_zero"))?;
         assert_eq!(
             repository
-                .record_continuation(zero_match.id, peers[2], 1)
+                .record_continuation(zero_match.id, actor(peers[2]), 1)
                 .await
                 .map_err(|_| FixtureError("initiate_zero"))?,
             ContinuationResult::QuotaReached
         );
         assert_eq!(
             repository
-                .record_continuation(zero_match.id, peers[0], 1)
+                .record_continuation(zero_match.id, actor(peers[0]), 1)
                 .await
                 .map_err(|_| FixtureError("confirm_zero"))?,
             ContinuationResult::Pending
@@ -593,7 +614,7 @@ async fn expiration_clock_is_read_after_waiting_for_the_match_lock()
         let waiting_repository = repository.clone();
         let waiting = tokio::spawn(async move {
             waiting_repository
-                .record_continuation(match_record.id, first, 1)
+                .record_continuation(match_record.id, actor(first), 1)
                 .await
         });
         tokio::time::sleep(Duration::from_millis(700)).await;
@@ -647,14 +668,14 @@ async fn message_creation_is_concurrently_idempotent_and_notifies_without_privat
             first_messages.create_message(
                 Uuid::new_v4(),
                 match_record.id,
-                first,
+                actor(first),
                 "private hello".to_owned(),
                 key,
             ),
             second_messages.create_message(
                 Uuid::new_v4(),
                 match_record.id,
-                first,
+                actor(first),
                 "private hello".to_owned(),
                 key,
             )
@@ -695,7 +716,7 @@ async fn message_creation_is_concurrently_idempotent_and_notifies_without_privat
                 .create_message(
                     Uuid::new_v4(),
                     match_record.id,
-                    first,
+                    actor(first),
                     "different".to_owned(),
                     key,
                 )
@@ -766,7 +787,7 @@ async fn message_pagination_keeps_microseconds_and_read_through_skips_own_messag
         .await?;
 
         let first_page = match messages
-            .messages_for_user(match_record.id, first, 2, 0, None)
+            .messages_for_user(match_record.id, actor(first), 2, 0, None)
             .await
             .map_err(|_| FixtureError("first_message_page"))?
         {
@@ -786,7 +807,7 @@ async fn message_pagination_keeps_microseconds_and_read_through_skips_own_messag
             id: first_page[0].message.id,
         };
         let second_page = match messages
-            .messages_for_user(match_record.id, first, 2, 0, Some(cursor))
+            .messages_for_user(match_record.id, actor(first), 2, 0, Some(cursor))
             .await
             .map_err(|_| FixtureError("second_message_page"))?
         {
@@ -802,7 +823,7 @@ async fn message_pagination_keeps_microseconds_and_read_through_skips_own_messag
         );
 
         let read = messages
-            .mark_messages_read_through(match_record.id, ids[0], first)
+            .mark_messages_read_through(match_record.id, ids[0], actor(first))
             .await
             .map_err(|_| FixtureError("read_through"))?;
         assert!(matches!(
@@ -823,7 +844,7 @@ async fn message_pagination_keeps_microseconds_and_read_through_skips_own_messag
         }));
         assert_eq!(
             messages
-                .mark_message_read(match_record.id, ids[1], first)
+                .mark_message_read(match_record.id, ids[1], actor(first))
                 .await
                 .map_err(|_| FixtureError("read_own_message"))?,
             MatchCommandResult::Available(None)
@@ -861,7 +882,7 @@ async fn expired_match_transition_commits_while_the_new_message_is_refused()
             .create_message(
                 Uuid::new_v4(),
                 match_record.id,
-                first,
+                actor(first),
                 "too late".to_owned(),
                 Uuid::new_v4(),
             )
@@ -895,6 +916,161 @@ async fn expired_match_transition_commits_while_the_new_message_is_refused()
 }
 
 #[tokio::test]
+async fn conversation_actions_recheck_the_callers_session_after_waiting()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = Database::connect(&postgres_config()?).await?;
+    let matches = PgMatchRepository::new(database.clone());
+    let messages = PgMatchMessageRepository::new(database.clone());
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    account(&database, first, "Sender").await?;
+    account(&database, second, "Recipient").await?;
+    let item = record(first, second, Utc::now() + TimeDelta::hours(24));
+    matches.create(item.clone()).await?;
+    let key = Uuid::new_v4();
+    let family = Uuid::new_v4();
+    let revoked = histae_api_rust::matches::store::MatchActor {
+        session_id: family,
+        ..actor(first)
+    };
+    let mut connection = database.acquire().await?;
+    sqlx::query(
+        "INSERT INTO refresh_token_family(id,user_id,created_at,last_refreshed_at,expires_at)
+            VALUES($1,$2,now(),now(),now()+interval '1 day')",
+    )
+    .bind(family)
+    .bind(first)
+    .execute(&mut *connection)
+    .await?;
+    let mut tx = connection.begin().await?;
+    sqlx::query(
+        "UPDATE refresh_token_family SET revoked_at=now(),revocation_reason='logout' WHERE id=$1",
+    )
+    .bind(family)
+    .execute(&mut *tx)
+    .await?;
+    let blocked = messages.create_message(
+        Uuid::new_v4(),
+        item.id,
+        revoked,
+        "Before closure".into(),
+        key,
+    );
+    tokio::pin!(blocked);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut blocked)
+            .await
+            .is_err()
+    );
+    tx.commit().await?;
+    assert!(matches!(
+        blocked.await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    assert!(matches!(
+        matches
+            .record_reveal(item.id, revoked, PhotoRevealConsent::Granted)
+            .await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    assert!(matches!(
+        matches.record_continuation(item.id, revoked, 1).await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    assert!(matches!(
+        matches.record_end(item.id, revoked).await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    assert!(matches!(
+        messages
+            .messages_for_user(item.id, revoked, 20, 0, None)
+            .await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    assert!(matches!(
+        messages
+            .mark_messages_read_through(item.id, Uuid::new_v4(), revoked)
+            .await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    let mut expired = actor(first);
+    expired.access_expires_at_seconds = 0;
+    assert!(matches!(
+        matches.record_end(item.id, expired).await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+    let mut foreign = actor(first);
+    foreign.session_id = actor(second).session_id;
+    assert!(matches!(
+        matches.record_end(item.id, foreign).await,
+        Err(MatchStoreError::SessionRevoked)
+    ));
+
+    drop(connection);
+    assert!(
+        matches!(messages.create_message(Uuid::new_v4(),item.id,actor(first),"Before closure".into(),key).await?,
+        MessageCreationResult::Available(created) if created.created)
+    );
+    cleanup(&database, &[first, second], &[]).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn participant_ban_and_deletion_while_waiting_prevent_message_creation()
+-> Result<(), Box<dyn std::error::Error>> {
+    let database = Database::connect(&postgres_config()?).await?;
+    let matches = PgMatchRepository::new(database.clone());
+    let messages = PgMatchMessageRepository::new(database.clone());
+    for statement in [
+        "UPDATE user_account SET is_banned=true WHERE user_id=$1",
+        "UPDATE user_account SET deleted_at=now() WHERE user_id=$1",
+    ] {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        account(&database, first, "Sender").await?;
+        account(&database, second, "Recipient").await?;
+        let item = record(first, second, Utc::now() + TimeDelta::hours(24));
+        matches.create(item.clone()).await?;
+        let mut connection = database.acquire().await?;
+        let mut tx = connection.begin().await?;
+        sqlx::query(statement)
+            .bind(second)
+            .execute(&mut *tx)
+            .await?;
+        let blocked = messages.create_message(
+            Uuid::new_v4(),
+            item.id,
+            actor(first),
+            "Pending".into(),
+            Uuid::new_v4(),
+        );
+        tokio::pin!(blocked);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut blocked)
+                .await
+                .is_err()
+        );
+        tx.commit().await?;
+        assert!(matches!(
+            blocked.await,
+            Err(MatchStoreError::Database(DatabaseError::AccountUnavailable))
+                | Ok(MessageCreationResult::Unavailable(
+                    MatchAvailabilityFailure::NotFound
+                ))
+        ));
+        assert!(matches.list_for_user(first, 20, 0, None).await?.is_empty());
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM chat_message WHERE match_id=$1")
+            .bind(item.id)
+            .fetch_one(&mut *connection)
+            .await?;
+        assert_eq!(count, 0);
+        drop(connection);
+        cleanup(&database, &[first, second], &[]).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn ending_a_match_is_atomic_idempotent_and_revokes_all_mobile_conversation_access()
 -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::connect(&postgres_config()?).await?;
@@ -908,12 +1084,12 @@ async fn ending_a_match_is_atomic_idempotent_and_revokes_all_mobile_conversation
         let item = record(first, second, Utc::now() + TimeDelta::hours(24));
         matches.create(item.clone()).await.map_err(|_| FixtureError("create_end_match"))?;
         let key = Uuid::new_v4();
-        let created = messages.create_message(Uuid::new_v4(), item.id, first, "Before closure".to_owned(), key)
+        let created = messages.create_message(Uuid::new_v4(), item.id, actor(first), "Before closure".to_owned(), key)
             .await.map_err(|_| FixtureError("message_before_end"))?;
         let MessageCreationResult::Available(created) = created else { panic!("message must be created") };
-        assert_eq!(matches.record_end(item.id, Uuid::new_v4()).await.map_err(|_| FixtureError("foreign_end"))?, None);
-        assert_eq!(matches.record_end(Uuid::new_v4(), first).await.map_err(|_| FixtureError("missing_end"))?, None);
-        let (left, right) = tokio::join!(matches.record_end(item.id, first), matches.record_end(item.id, second));
+        assert_eq!(matches.record_end(item.id, actor(Uuid::new_v4())).await.map_err(|_| FixtureError("foreign_end"))?, None);
+        assert_eq!(matches.record_end(Uuid::new_v4(), actor(first)).await.map_err(|_| FixtureError("missing_end"))?, None);
+        let (left, right) = tokio::join!(matches.record_end(item.id, actor(first)), matches.record_end(item.id, actor(second)));
         let left = left.map_err(|_| FixtureError("end_first"))?.expect("match");
         let right = right.map_err(|_| FixtureError("end_second"))?.expect("match");
         assert_ne!(left.changed, right.changed, "only one concurrent caller changes the match");
@@ -923,21 +1099,21 @@ async fn ending_a_match_is_atomic_idempotent_and_revokes_all_mobile_conversation
             .bind(item.id).fetch_one(database.acquire().await?.as_mut()).await?;
         assert!((deadline - Utc::now()).num_days() >= 29);
         for participant in [first, second] {
-            assert!(!matches.record_end(item.id, participant).await.map_err(|_| FixtureError("end_retry"))?.expect("match").changed);
+            assert!(!matches.record_end(item.id, actor(participant)).await.map_err(|_| FixtureError("end_retry"))?.expect("match").changed);
             assert!(matches.list_for_user(participant, 20, 0, None).await.map_err(|_| FixtureError("ended_list"))?.is_empty());
-            assert_eq!(messages.messages_for_user(item.id, participant, 20, 0, None).await.map_err(|_| FixtureError("ended_messages"))?,
+            assert_eq!(messages.messages_for_user(item.id, actor(participant), 20, 0, None).await.map_err(|_| FixtureError("ended_messages"))?,
                 MatchCommandResult::Unavailable(MatchAvailabilityFailure::InvalidState));
-            assert_eq!(matches.record_reveal(item.id, participant, PhotoRevealConsent::Granted).await.map_err(|_| FixtureError("ended_reveal"))?,
+            assert_eq!(matches.record_reveal(item.id, actor(participant), PhotoRevealConsent::Granted).await.map_err(|_| FixtureError("ended_reveal"))?,
                 MatchCommandResult::Unavailable(MatchAvailabilityFailure::InvalidState));
-            assert_eq!(matches.record_continuation(item.id, participant, 1).await.map_err(|_| FixtureError("ended_continue"))?, ContinuationResult::InvalidState);
-            assert_eq!(messages.create_message(Uuid::new_v4(), item.id, participant, "After closure".to_owned(), Uuid::new_v4())
+            assert_eq!(matches.record_continuation(item.id, actor(participant), 1).await.map_err(|_| FixtureError("ended_continue"))?, ContinuationResult::InvalidState);
+            assert_eq!(messages.create_message(Uuid::new_v4(), item.id, actor(participant), "After closure".to_owned(), Uuid::new_v4())
                 .await.map_err(|_| FixtureError("ended_send"))?, MessageCreationResult::Unavailable(MatchAvailabilityFailure::InvalidState));
         }
-        assert_eq!(messages.create_message(Uuid::new_v4(), item.id, first, "Before closure".to_owned(), key)
+        assert_eq!(messages.create_message(Uuid::new_v4(), item.id, actor(first), "Before closure".to_owned(), key)
             .await.map_err(|_| FixtureError("ended_replay"))?, MessageCreationResult::Unavailable(MatchAvailabilityFailure::InvalidState));
-        assert_eq!(messages.mark_message_read(item.id, created.message.id, second).await.map_err(|_| FixtureError("ended_read"))?,
+        assert_eq!(messages.mark_message_read(item.id, created.message.id, actor(second)).await.map_err(|_| FixtureError("ended_read"))?,
             MatchCommandResult::Unavailable(MatchAvailabilityFailure::InvalidState));
-        assert_eq!(messages.mark_messages_read_through(item.id, created.message.id, second).await.map_err(|_| FixtureError("ended_read_through"))?,
+        assert_eq!(messages.mark_messages_read_through(item.id, created.message.id, actor(second)).await.map_err(|_| FixtureError("ended_read_through"))?,
             MatchCommandResult::Unavailable(MatchAvailabilityFailure::InvalidState));
         let row = sqlx::query("SELECT status, purge_after, (SELECT count(*) FROM chat_message WHERE match_id = $1) AS message_count,
             (SELECT count(*) FROM user_block WHERE blocker_id = ANY($2) OR blocked_id = ANY($2)) AS block_count FROM match_init WHERE id = $1")
@@ -971,7 +1147,7 @@ async fn ending_pending_confirmed_and_expired_matches_preserves_retention_and_us
             item.status = status;
             item.purge_after = (status == MatchStatus::Expired).then(|| Utc::now() + TimeDelta::days(1));
             matches.create(item.clone()).await.map_err(|_| FixtureError("create_end_state"))?;
-            assert!(matches.record_end(item.id, second).await.map_err(|_| FixtureError("end_state"))?.expect("match").changed);
+            assert!(matches.record_end(item.id, actor(second)).await.map_err(|_| FixtureError("end_state"))?.expect("match").changed);
             let deadline: chrono::DateTime<Utc> = sqlx::query_scalar("SELECT purge_after FROM match_init WHERE id = $1")
                 .bind(item.id).fetch_one(database.acquire().await?.as_mut()).await?;
             if let Some(expected) = item.purge_after { assert_eq!(deadline.timestamp_micros(), expected.timestamp_micros()); }
@@ -1005,7 +1181,7 @@ async fn messages_waiting_behind_a_closure_cannot_reopen_the_match()
         let mut connection = database.acquire().await?;
         let mut transaction = connection.begin().await?;
         sqlx::query("SELECT id FROM match_init WHERE id = $1 FOR UPDATE").bind(item.id).fetch_one(&mut *transaction).await?;
-        let end = matches.record_end(item.id, first);
+        let end = matches.record_end(item.id, actor(first));
         tokio::pin!(end);
         // Drive the real closure until it is blocked on our transaction.
         let wait = async {
@@ -1021,7 +1197,7 @@ async fn messages_waiting_behind_a_closure_cannot_reopen_the_match()
             result = &mut end => panic!("closure completed before lock release: {result:?}"),
             result = tokio::time::timeout(Duration::from_secs(3), wait) => { result??; }
         }
-        let send = messages.create_message(Uuid::new_v4(), item.id, second, "Queued message".to_owned(), Uuid::new_v4());
+        let send = messages.create_message(Uuid::new_v4(), item.id, actor(second), "Queued message".to_owned(), Uuid::new_v4());
         tokio::pin!(send);
         tokio::select! {
             result = &mut send => panic!("message completed before lock release: {result:?}"),
@@ -1065,13 +1241,15 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
         }
         for m in &matches[..1] {
             assert_eq!(
-                repository.record_continuation(m.id, owner, 1).await?,
+                repository
+                    .record_continuation(m.id, actor(owner), 1)
+                    .await?,
                 ContinuationResult::Pending
             );
         }
         assert_eq!(
             repository
-                .record_continuation(matches[0].id, owner, 1)
+                .record_continuation(matches[0].id, actor(owner), 1)
                 .await?,
             ContinuationResult::AlreadyRecorded
         );
@@ -1088,8 +1266,8 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
             "only the undecided partner is notified once"
         );
         let (a, b) = tokio::join!(
-            repository.record_continuation(matches[1].id, owner, 1),
-            repository.record_continuation(matches[2].id, owner, 1)
+            repository.record_continuation(matches[1].id, actor(owner), 1),
+            repository.record_continuation(matches[2].id, actor(owner), 1)
         );
         let results = [a?, b?];
         assert!(results.contains(&ContinuationResult::Pending));
@@ -1101,13 +1279,13 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
         );
         assert_eq!(
             repository
-                .record_continuation(matches[0].id, peers[0], 1)
+                .record_continuation(matches[0].id, actor(peers[0]), 1)
                 .await?,
             ContinuationResult::Confirmed
         );
         assert_eq!(
             repository
-                .record_continuation(matches[0].id, owner, 1)
+                .record_continuation(matches[0].id, actor(owner), 1)
                 .await?,
             ContinuationResult::AlreadyConfirmed
         );
@@ -1133,7 +1311,7 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
             2
         };
         repository
-            .record_end(matches[reserved_index].id, peers[reserved_index])
+            .record_end(matches[reserved_index].id, actor(peers[reserved_index]))
             .await?;
         let after = repository.quota_snapshot(owner, Utc::now()).await?;
         assert_eq!(
@@ -1162,17 +1340,17 @@ async fn decision_window_pauses_sends_keeps_history_and_never_reopens_old_matche
     let result: Result<(),Box<dyn std::error::Error>>=async {
         let m=record(users[0],users[1],Utc::now()+TimeDelta::hours(24)); repository.create(m.clone()).await?;
         let key=Uuid::new_v4();
-        assert!(matches!(messages.create_message(Uuid::new_v4(),m.id,users[0],"Before pause".into(),key).await?,MessageCreationResult::Available(_)));
+        assert!(matches!(messages.create_message(Uuid::new_v4(),m.id,actor(users[0]),"Before pause".into(),key).await?,MessageCreationResult::Available(_)));
         sqlx::query("UPDATE match_init SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE id=$1").bind(m.id).execute(database.acquire().await?.as_mut()).await?;
-        let replay=messages.create_message(Uuid::new_v4(),m.id,users[0],"Before pause".into(),key).await?;
+        let replay=messages.create_message(Uuid::new_v4(),m.id,actor(users[0]),"Before pause".into(),key).await?;
         assert_eq!(replay,MessageCreationResult::Unavailable(MatchAvailabilityFailure::InvalidState));
-        assert!(matches!(messages.messages_for_user(m.id,users[1],20,0,None).await?,MatchCommandResult::Available(rows) if rows.len()==1));
-        assert_eq!(repository.record_continuation(m.id,users[0],0).await?,ContinuationResult::PlanChanged);
-        assert_eq!(repository.record_continuation(m.id,users[0],1).await?,ContinuationResult::Pending);
-        assert_eq!(repository.record_continuation(m.id,users[1],1).await?,ContinuationResult::Confirmed);
-        assert!(matches!(messages.create_message(Uuid::new_v4(),m.id,users[0],"After agreement".into(),Uuid::new_v4()).await?,MessageCreationResult::Available(_)));
+        assert!(matches!(messages.messages_for_user(m.id,actor(users[1]),20,0,None).await?,MatchCommandResult::Available(rows) if rows.len()==1));
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),0).await?,ContinuationResult::PlanChanged);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[1]),1).await?,ContinuationResult::Confirmed);
+        assert!(matches!(messages.create_message(Uuid::new_v4(),m.id,actor(users[0]),"After agreement".into(),Uuid::new_v4()).await?,MessageCreationResult::Available(_)));
         sqlx::query("UPDATE match_init SET status='active',expires_at=clock_timestamp()-INTERVAL '25 hours' WHERE id=$1").bind(m.id).execute(database.acquire().await?.as_mut()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[0], 1).await?,ContinuationResult::Expired);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]), 1).await?,ContinuationResult::Expired);
         Ok(())
     }.await;
     let cleaned = cleanup(&database, &users, &[]).await;
@@ -1196,10 +1374,10 @@ async fn advertising_stock_expires_at_week_reset_and_free_redemptions_stop_at_fi
             sqlx::query("INSERT INTO continuation_usage(user_id,week_start,used_count,free_used_count) VALUES($1,date_trunc('week',clock_timestamp() AT TIME ZONE 'UTC')::date,2,2)").bind(user).execute(database.acquire().await?.as_mut()).await?;
         }
         let m=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1)); repository.create(m.clone()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[0], 1).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]), 1).await?,ContinuationResult::Pending);
         let reserved=repository.quota_snapshot(users[0],Utc::now()).await?;
         assert_eq!((reserved.advertising_balance,reserved.advertising_remaining),(3,2));
-        assert_eq!(repository.record_continuation(m.id,users[1], 1).await?,ContinuationResult::Confirmed);
+        assert_eq!(repository.record_continuation(m.id,actor(users[1]), 1).await?,ContinuationResult::Confirmed);
         assert_eq!(repository.quota_snapshot(users[0],Utc::now()).await?.advertising_balance,2);
         // Five successful continuations are a separate ceiling, even with stock.
         sqlx::query("UPDATE continuation_usage SET used_count=5 WHERE user_id=$1").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
@@ -1234,7 +1412,9 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
         let m = record(users[0], users[1], Utc::now() - TimeDelta::seconds(1));
         repository.create(m.clone()).await?;
         assert_eq!(
-            repository.record_continuation(m.id, users[0], 1).await?,
+            repository
+                .record_continuation(m.id, actor(users[0]), 1)
+                .await?,
             ContinuationResult::Pending
         );
         let week = start_of_utc_week(Utc::now());
@@ -1264,7 +1444,9 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
             (0, 2, 1)
         );
         assert_eq!(
-            repository.record_continuation(m.id, users[1], 1).await?,
+            repository
+                .record_continuation(m.id, actor(users[1]), 1)
+                .await?,
             ContinuationResult::Confirmed
         );
         let usage: Vec<(i16, i16)> = sqlx::query_as(
@@ -1309,7 +1491,7 @@ async fn previous_week_advertising_reservations_require_fresh_agreement()
         drop(connection);
         let m = record(users[0], users[1], Utc::now()-TimeDelta::seconds(1));
         repository.create(m.clone()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[0],1).await?, ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?, ContinuationResult::Pending);
         let mut connection = database.acquire().await?;
         for table in ["continuation_wallet", "continuation_usage", "continuation_reservation"] {
             sqlx::query(&format!("UPDATE {table} SET week_start=week_start-7 WHERE user_id=$1"))
@@ -1321,16 +1503,16 @@ async fn previous_week_advertising_reservations_require_fresh_agreement()
         let listed = repository.list_for_user(users[0],20,0,None).await?;
         assert!(!listed.iter().find(|row|row.record.id==m.id).ok_or(FixtureError("weekly match"))?.my_continued);
         // The owner can explicitly accept again using this week's free credit.
-        assert_eq!(repository.record_continuation(m.id,users[0],1).await?, ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?, ContinuationResult::Pending);
         let source: String = sqlx::query_scalar("SELECT source FROM continuation_reservation WHERE match_id=$1 AND user_id=$2")
             .bind(m.id).bind(users[0]).fetch_one(database.acquire().await?.as_mut()).await?;
         assert_eq!(source,"free");
         // Also exercise a partner accepting before the expired owner comes back.
         sqlx::query("UPDATE continuation_reservation SET source='advertising',week_start=week_start-7 WHERE match_id=$1 AND user_id=$2")
             .bind(m.id).bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[1],1).await?, ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[1]),1).await?, ContinuationResult::Pending);
         for user in users { assert_eq!(repository.quota_snapshot(user,Utc::now()).await?.used,0); }
-        assert_eq!(repository.record_continuation(m.id,users[0],1).await?, ContinuationResult::Confirmed);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?, ContinuationResult::Confirmed);
         for user in users {
             let quota = repository.quota_snapshot(user,Utc::now()).await?;
             assert_eq!((quota.used,quota.free_remaining,quota.advertising_balance),(1,1,0));
@@ -1575,14 +1757,14 @@ async fn final_agreement_rechecks_plans_and_consents_without_partial_debits()
     let result: Result<(),Box<dyn std::error::Error>>=async {
         sqlx::query("INSERT INTO user_subscription(user_id,plan) VALUES($1,'premium')").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
         let m=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1));repository.create(m.clone()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[0],0).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),0).await?,ContinuationResult::Pending);
         sqlx::query("DELETE FROM user_subscription WHERE user_id=$1").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[1],1).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[1]),1).await?,ContinuationResult::Pending);
         assert_eq!(repository.quota_snapshot(users[1],Utc::now()).await?.used,0);
         let continued: bool=sqlx::query_scalar("SELECT continued FROM match_state WHERE match_id=$1 AND user_id=$2").bind(m.id).bind(users[0]).fetch_one(database.acquire().await?.as_mut()).await?;
         assert!(!continued);
         sqlx::query("UPDATE user_consent SET withdrawn_at=clock_timestamp() WHERE user_id=$1 AND consent_type='privacy_notice_acknowledgement'").bind(users[1]).execute(database.acquire().await?.as_mut()).await?;
-        assert!(repository.record_continuation(m.id,users[0],1).await.is_err());
+        assert!(repository.record_continuation(m.id,actor(users[0]),1).await.is_err());
         assert_eq!(repository.quota_snapshot(users[0],Utc::now()).await?.used,0);
         assert_eq!(repository.quota_snapshot(users[1],Utc::now()).await?.used,0);
         Ok(())
@@ -1627,8 +1809,8 @@ async fn credits_export_and_erasure_include_own_data_and_release_partner_reserva
         sqlx::query("INSERT INTO continuation_wallet(user_id,advertising_credits) VALUES($1,2),($2,1)").bind(users[0]).bind(users[1]).execute(database.acquire().await?.as_mut()).await?;
         let partner_match=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1));repository.create(partner_match.clone()).await?;
         let own_match=record(users[0],users[2],Utc::now()-TimeDelta::seconds(1));repository.create(own_match.clone()).await?;
-        assert_eq!(repository.record_continuation(partner_match.id,users[1],1).await?,ContinuationResult::Pending);
-        assert_eq!(repository.record_continuation(own_match.id,users[0],1).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(partner_match.id,actor(users[1]),1).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(own_match.id,actor(users[0]),1).await?,ContinuationResult::Pending);
         let own_reward=rewards.create(users[0], RewardPlatform::Android).await?;
         let partner_reward=rewards.create(users[1], RewardPlatform::Android).await?;
         let transaction=Uuid::new_v4().simple().to_string();
@@ -1677,10 +1859,10 @@ async fn subscription_changes_wait_with_confirmation_and_require_fresh_paid_agre
     let result: Result<(),Box<dyn std::error::Error>>=async {
         sqlx::query("INSERT INTO user_subscription(user_id,plan) VALUES($1,'premium')").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
         let m=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1));repository.create(m.clone()).await?;
-        assert_eq!(repository.record_continuation(m.id,users[0],0).await?,ContinuationResult::Pending);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),0).await?,ContinuationResult::Pending);
         let mut connection=database.acquire().await?;let mut downgrade=connection.begin().await?;
         sqlx::query("DELETE FROM user_subscription WHERE user_id=$1").bind(users[0]).execute(&mut *downgrade).await?;
-        let other=repository.clone();let task=tokio::spawn(async move { other.record_continuation(m.id,users[1],1).await });
+        let other=repository.clone();let task=tokio::spawn(async move { other.record_continuation(m.id,actor(users[1]),1).await });
         let deadline=tokio::time::Instant::now()+Duration::from_secs(5);
         loop {
             let waiting: bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE application_name='histae-continuation-subscription-race' AND wait_event_type='Lock')")
@@ -1692,7 +1874,7 @@ async fn subscription_changes_wait_with_confirmation_and_require_fresh_paid_agre
         downgrade.commit().await?;
         assert_eq!(task.await??,ContinuationResult::Pending);
         for user in users { assert_eq!(repository.quota_snapshot(user,Utc::now()).await?.used,0); }
-        assert_eq!(repository.record_continuation(m.id,users[0],1).await?,ContinuationResult::Confirmed);
+        assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?,ContinuationResult::Confirmed);
         for user in users { assert_eq!(repository.quota_snapshot(user,Utc::now()).await?.used,1); }
         Ok(())
     }.await;

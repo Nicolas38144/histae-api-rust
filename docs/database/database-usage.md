@@ -2,11 +2,13 @@
 
 [Index](../README.md) · [Schéma et migrations](database.md)
 
-Les **68 tables applicatives** de `db/001_schema_postgres.sql` sont regroupées ci-dessous
+Les **68 tables du socle** de `db/001_schema_postgres.sql` et les deux tables de migration et de publication sont regroupées ci-dessous
 avec leur rôle et un point d’accès SQL dans le code.
 
 | Table | Utilisation | Point d’entrée SQL représentatif |
 | --- | --- | --- |
+| `histae_migration` | Historique des versions, empreintes et dates. | [Migrateur](../../src/infra/migrations.rs) |
+| `legal_publication` | Édition de référence pour valider un accord. | [Migration 003](../../db/003_consent_proof.sql) |
 | `user_account` | Identité, rôles, bannissement, pause et cycle de vie du compte. | [identity/mobile/account.rs](../../src/identity/mobile/account.rs) |
 | `swipe_decision` | Likes/passes, exclusions du feed et rétention des décisions. | [discovery/pg.rs](../../src/discovery/pg.rs) |
 | `account_tombstone` | Empreintes des comptes supprimés, contrôlées avant une réinscription. | [identity/mobile/account.rs](../../src/identity/mobile/account.rs) |
@@ -82,5 +84,5 @@ Les achats natifs et les Premium offerts utilisent leurs tables distinctes. Une 
 par une route actuelle ne suffit donc pas à considérer cette table comme inutilisée.
 
 PostGIS ajoute sa table d’extension `spatial_ref_sys`, utilisée pour les référentiels spatiaux.
-Elle porte le total à **69 tables dans `public`** sur une installation standard ; elle ne fait pas
-partie des 68 tables applicatives et doit rester gérée par PostGIS.
+Elle porte le total à **71 tables dans `public`** sur une installation standard ; elle ne fait pas
+partie des tables applicatives et doit rester gérée par PostGIS.

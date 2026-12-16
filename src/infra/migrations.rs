@@ -33,6 +33,10 @@ pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
 }
 
 async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, DatabaseError> {
+    connection
+        .execute("SET search_path=public,pg_catalog")
+        .await
+        .map_err(map_sqlx_error)?;
     let populated: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = current_schema()
@@ -47,46 +51,196 @@ async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, Databa
 
     if populated {
         verify_schema_compatibility_on(connection).await?;
-        let retention_installed: bool = sqlx::query_scalar(
-            "SELECT to_regprocedure(current_schema() ||
-              '.fct_run_privacy_retention(timestamptz,bigint,integer,integer)') IS NOT NULL",
+    }
+    let history: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
+    let versions = [
+        (1_i32, format!("{SCHEMA}\n{SEED}")),
+        (3, include_str!("../../db/003_consent_proof.sql").to_owned()),
+        (4, include_str!("../../db/004_realtime.sql").to_owned()),
+    ];
+    let applied = if history {
+        sqlx::query_as::<_, (i32, String)>(
+            "SELECT version,checksum FROM public.histae_migration ORDER BY version",
         )
-        .fetch_one(&mut *connection)
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(map_sqlx_error)?
+    } else {
+        Vec::new()
+    };
+    if (history && applied.is_empty())
+        || applied.len() > versions.len()
+        || applied
+            .iter()
+            .zip(&versions)
+            .any(|((version, digest), (expected, sql))| {
+                version != expected || digest != &super::crypto::sha256_hex(sql.as_bytes())
+            })
+    {
+        tracing::error!(target: "histae", event_code = "migration_history_mismatch");
+        return Err(DatabaseError::SchemaObjectsMissing);
+    }
+    if populated && !history {
+        // Reject unknown base objects before making non-transactional index
+        // repairs. Preview the supported retention upgrade without persisting it.
+        let mut preview = connection.begin().await.map_err(map_sqlx_error)?;
+        prepare_legacy_retention(&mut preview).await?;
+        verify_baseline(&mut preview, false).await?;
+        preview.rollback().await.map_err(map_sqlx_error)?;
+    }
+    if populated {
+        // Repair concurrent builds independently of the transactional ledger.
+        super::query_indexes::apply(connection).await?;
+    }
+    let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
+    if !populated {
+        tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.execute(sqlx::raw_sql(SCHEMA))
+            .await
+            .map_err(map_sqlx_error)?;
+        tx.execute(sqlx::raw_sql(SEED))
+            .await
+            .map_err(map_sqlx_error)?;
+    } else if !history {
+        prepare_legacy_retention(&mut tx).await?;
+    }
+    if !history {
+        verify_baseline(&mut tx, true).await?;
+        tx.execute(sqlx::raw_sql(
+            "CREATE TABLE public.histae_migration (
+          version integer PRIMARY KEY, checksum text NOT NULL,
+          applied_at timestamptz NOT NULL DEFAULT clock_timestamp());
+          REVOKE ALL ON public.histae_migration FROM PUBLIC, histae_app, histae_outbox,
+              histae_maintenance,histae_phone_sync;",
+        ))
         .await
         .map_err(map_sqlx_error)?;
-        if !retention_installed {
-            let (_, section) = SCHEMA
-                .split_once("-- BEGIN discovery location retention")
-                .ok_or(DatabaseError::SchemaObjectsMissing)?;
-            let (section, _) = section
-                .split_once("-- END discovery location retention")
-                .ok_or(DatabaseError::SchemaObjectsMissing)?;
-            let mut transaction = connection.begin().await.map_err(map_sqlx_error)?;
-            transaction
-                .execute(sqlx::raw_sql(section))
+    }
+    for (version, sql) in versions.iter().skip(applied.len()) {
+        if *version != 1 {
+            tx.execute(sqlx::raw_sql(sql))
                 .await
                 .map_err(map_sqlx_error)?;
-            transaction.commit().await.map_err(map_sqlx_error)?;
         }
-        // Concurrent index builds must run outside the schema transaction.
-        super::query_indexes::apply(connection).await?;
-        return Ok(0);
+        sqlx::query("INSERT INTO public.histae_migration(version,checksum) VALUES($1,$2)")
+            .bind(version)
+            .bind(super::crypto::sha256_hex(sql.as_bytes()))
+            .execute(&mut *tx)
+            .await
+            .map_err(map_sqlx_error)?;
     }
+    verify_schema_compatibility_on(&mut tx).await?;
+    verify_current_schema(&mut tx).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(u32::from(!populated))
+}
 
-    let mut transaction = connection.begin().await.map_err(map_sqlx_error)?;
-    sqlx::query("SELECT set_config('histae.seed_fake_users', 'off', true)")
-        .execute(&mut *transaction)
+async fn prepare_legacy_retention(
+    connection: &mut sqlx::PgConnection,
+) -> Result<(), DatabaseError> {
+    let installed: bool = sqlx::query_scalar("SELECT to_regprocedure('public.fct_run_privacy_retention(timestamptz,bigint,integer,integer)') IS NOT NULL")
+            .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
+    if !installed {
+        connection
+            .execute(sqlx::raw_sql(include_str!(
+                "../../db/legacy_location_retention.sql"
+            )))
+            .await
+            .map_err(map_sqlx_error)?;
+    }
+    Ok(())
+}
+
+async fn verify_baseline(
+    connection: &mut sqlx::PgConnection,
+    include_indexes: bool,
+) -> Result<(), DatabaseError> {
+    const EXPECTED: &[(&str, &str)] = &[
+        (
+            "columns",
+            "05799c1a1fe5a7245a8958fbe836f47be8abae8615a5e110a2b6b96cf21cb09f",
+        ),
+        (
+            "constraints",
+            "240779581b2c1798b1df648b7151c0a1e649a61f68eb504f226da738e291f5a5",
+        ),
+        (
+            "functions",
+            "fc6f645594ca0d162360353c9d34f8d0e2cf69b379d25329c33b1f76618021c4",
+        ),
+        (
+            "indexes",
+            "a728f3d80137a66841fa617ffc417bdeb2903d7209181b7271d3f1645a6c259d",
+        ),
+        (
+            "triggers",
+            "49b88673726ab051060b3798e7784e9755729c886c03af4cee09081fd16bda1e",
+        ),
+        (
+            "views",
+            "1d0722f42a464d12b78bd13b4384a7f14f403a635458004e7fd2bccc3e6e144c",
+        ),
+    ];
+    connection
+        .execute("SET LOCAL search_path=public,pg_catalog")
         .await
         .map_err(map_sqlx_error)?;
-    transaction
-        .execute(sqlx::raw_sql(SCHEMA))
-        .await
-        .map_err(map_sqlx_error)?;
-    transaction
-        .execute(sqlx::raw_sql(SEED))
-        .await
-        .map_err(map_sqlx_error)?;
-    verify_schema_compatibility_on(&mut transaction).await?;
-    transaction.commit().await.map_err(map_sqlx_error)?;
-    Ok(1)
+    let actual =
+        sqlx::query_as::<_, (String, String)>(include_str!("../../db/baseline_catalog.sql"))
+            .fetch_all(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
+    for &(kind, digest) in EXPECTED {
+        if kind == "indexes" && !include_indexes {
+            continue;
+        }
+        if !actual.iter().any(|(k, d)| k == kind && d == digest) {
+            tracing::error!(target: "histae", event_code = "migration_baseline_mismatch", category = kind);
+            return Err(DatabaseError::SchemaObjectsMissing);
+        }
+    }
+    let valid: bool = sqlx::query_scalar(
+        "SELECT
+        (SELECT count(*)=4 FROM pg_extension WHERE extname IN ('pgcrypto','uuid-ossp','pg_trgm','postgis'))
+        AND (SELECT count(*)=2 FROM subscription_plan WHERE code IN ('free','premium'))
+        AND (SELECT count(*)=8 FROM subscription_plan_feature WHERE plan_code IN ('free','premium'))
+        AND (SELECT count(*)=4 FROM pg_roles WHERE rolname IN
+          ('histae_app','histae_outbox','histae_maintenance','histae_phone_sync')
+          AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication))
+        AND (current_user <> 'histae_migrate' OR
+          (has_table_privilege('histae_app','public.user_account','SELECT')
+          AND NOT has_schema_privilege('histae_app','public','CREATE')
+          AND NOT has_table_privilege('histae_outbox','public.user_account','DELETE')))")
+        .fetch_one(connection).await.map_err(map_sqlx_error)?;
+    if !valid {
+        return Err(DatabaseError::SchemaObjectsMissing);
+    }
+    Ok(())
+}
+
+pub(super) async fn verify_current_schema(
+    connection: &mut sqlx::PgConnection,
+) -> Result<(), DatabaseError> {
+    let ready: bool = sqlx::query_scalar(
+        "SELECT to_regclass('public.legal_publication') IS NOT NULL AND to_regclass('public.histae_migration') IS NOT NULL
+       AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.user_consent'::regclass
+           AND attname='document_confirmed' AND attnotnull AND NOT attisdropped)
+       AND to_regprocedure('public.fct_confirm_publication(text,text,boolean)') IS NOT NULL
+       AND (SELECT count(*)=5 FROM pg_trigger WHERE tgenabled='O'
+          AND tgfoid=to_regprocedure('public.fct_invalidate_conversations()'))
+       AND to_regprocedure('public.fct_run_privacy_retention(timestamptz,bigint,integer,integer)') IS NOT NULL
+       AND NOT has_table_privilege('histae_app','public.histae_migration','INSERT,UPDATE,DELETE,TRUNCATE')
+       AND NOT has_table_privilege('histae_app','public.legal_publication','INSERT,UPDATE,DELETE,TRUNCATE')
+       AND has_function_privilege('histae_app',to_regprocedure('public.fct_confirm_publication(text,text,boolean)'),'EXECUTE')")
+        .fetch_one(connection).await.map_err(map_sqlx_error)?;
+    if !ready {
+        return Err(DatabaseError::SchemaObjectsMissing);
+    }
+    Ok(())
 }

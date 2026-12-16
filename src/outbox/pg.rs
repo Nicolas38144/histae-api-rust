@@ -84,7 +84,7 @@ impl PgOutboxRepository {
                  LIMIT $4
              )
              UPDATE outbox_event AS event
-             SET status = 'processing', attempts = event.attempts + 1,
+             SET status = 'processing', attempts = LEAST(event.attempts + 1, 100),
                  locked_at = $2, locked_by = $1
              FROM candidates
              WHERE event.id = candidates.id

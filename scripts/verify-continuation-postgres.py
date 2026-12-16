@@ -21,9 +21,9 @@ TESTS = (
     "maintenance_outbox_postgres", "notifications_postgres", "postgres_locks",
     "discovery_postgres", "profiles_postgres", "catalog_postgres", "otp_delivery", "localization_postgres", "store_billing_postgres",
 )
-# These fixtures create their own disposable databases; application-role suites
+# These fixtures create their own disposable databases or schemas; application-role suites
 # must continue to run separately with histae_app.
-ADMIN_TESTS = ("sms_safety_postgres", "outbox_postgres")
+ADMIN_TESTS = ("sms_safety_postgres", "outbox_postgres", "postgres_compatibility")
 # This target also contains a separate S3 integration test.
 POSTGRES_FILTERS = {"media_integration": "postgres_protocol_preserves_replay_replacement_and_consumption"}
 
@@ -143,9 +143,9 @@ def main():
                            "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                            "--entrypoint", "/app/bin/db-migrate", args.api_image,
                            failure_message=f"Migration with local API image {args.api_image} failed")
-            migrate()
-
-            if args.verify_discovery_location_upgrade:
+            if not args.verify_discovery_location_upgrade:
+                migrate()
+            else:
                 def location_sql(statement):
                     return docker(
                         "exec", "-i", name, "sh", "-ec",
@@ -155,6 +155,10 @@ def main():
                         failure_message="Discovery location upgrade verification failed",
                     )
 
+                # Install the historical schema before introducing the ledger.
+                location_sql("BEGIN; SET LOCAL histae.seed_fake_users='off';\n"
+                             + (ROOT / "db/001_schema_postgres.sql").read_text()
+                             + (ROOT / "db/002_insert_postgres.sql").read_text() + "\nCOMMIT;")
                 user = uuid.uuid4()
                 location_sql(f"""
                     INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
@@ -269,7 +273,7 @@ def main():
                 command.extend(["--", "--test-threads=1"])
                 test_environment = environment.copy()
                 if administrator_fixture:
-                    print("Running disposable database-creation fixtures with the temporary test administrator.", flush=True)
+                    print("Running disposable database and schema fixtures with the temporary test administrator.", flush=True)
                     test_environment.update(POSTGRES_USER="histae_admin", POSTGRES_PASSWORD=admin_password)
                 result = subprocess.run(command, cwd=ROOT, env=test_environment)
                 if result.returncode:

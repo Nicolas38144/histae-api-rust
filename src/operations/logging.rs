@@ -22,6 +22,7 @@ const ALLOWED_FIELDS: &[&str] = &[
     "photos_expired_requests",
     "port",
     "privacy_processed",
+    "processed_count",
     "request_id",
     "route",
     "status",

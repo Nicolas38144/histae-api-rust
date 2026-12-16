@@ -10,6 +10,12 @@ pub struct BlockedUser {
     pub blocked_at: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct BlockPage {
+    pub limit: u16,
+    pub before: Option<(DateTime<Utc>, Uuid)>,
+}
+
 #[derive(Clone, Debug)]
 pub struct BlockedUserRow {
     pub user_id: Uuid,

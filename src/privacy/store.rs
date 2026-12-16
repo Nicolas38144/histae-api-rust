@@ -12,5 +12,9 @@ pub type PrivacyStoreFuture<'a, T> =
 pub trait PrivacyStore: Send + Sync {
     fn block(&self, blocker_id: Uuid, blocked_id: Uuid) -> PrivacyStoreFuture<'_, bool>;
     fn unblock(&self, blocker_id: Uuid, blocked_id: Uuid) -> PrivacyStoreFuture<'_, ()>;
-    fn blocked_users(&self, blocker_id: Uuid) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>>;
+    fn blocked_users(
+        &self,
+        blocker_id: Uuid,
+        page: crate::privacy::domain::BlockPage,
+    ) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>>;
 }

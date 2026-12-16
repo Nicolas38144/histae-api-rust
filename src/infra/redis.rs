@@ -160,18 +160,17 @@ impl RedisService {
         }
     }
 
-    pub async fn publish(&self, channel: &str, message: &str) -> Result<(), RedisError> {
+    pub async fn publish(&self, channel: &str, message: &str) -> Result<u64, RedisError> {
         let inner = self.inner()?;
         let mut manager = inner.manager.clone();
-        let _: u64 = command_with_timeout(inner, async move {
+        command_with_timeout(inner, async move {
             redis::cmd("PUBLISH")
                 .arg(channel)
                 .arg(message)
                 .query_async(&mut manager)
                 .await
         })
-        .await?;
-        Ok(())
+        .await
     }
 
     pub async fn subscribe(
@@ -192,32 +191,46 @@ impl RedisService {
         let cancellation = CancellationToken::new();
         let task_cancellation = cancellation.clone();
         let command_timeout = inner.command_timeout;
+        let lost = CancellationToken::new();
+        let guard = lost.clone().drop_guard();
         let task = tokio::spawn(async move {
-            let mut stream = pubsub.on_message();
+            let _guard = guard;
+            let (mut commands, mut stream) = pubsub.split();
+            let mut probe = time::interval(Duration::from_secs(10));
+            probe.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+            probe.reset();
             loop {
                 tokio::select! {
+                    biased;
                     _ = task_cancellation.cancelled() => break,
+                    _ = messages.closed() => break,
+                    _ = probe.tick() => {
+                        // Require a SUBSCRIBE acknowledgement on this connection.
+                        if !matches!(time::timeout(command_timeout,commands.subscribe(&channel)).await,Ok(Ok(()))) {
+                            tracing::warn!(target: "histae", event_code="redis_subscription_probe_failed");
+                            break;
+                        }
+                    }
                     message = stream.next() => {
                         let Some(message) = message else { break; };
                         let Ok(payload) = message.get_payload::<String>() else {
-                            tracing::warn!(event_code = "redis_subscriber_failed", error_code = "invalid_payload");
-                            continue;
+                            tracing::warn!(target: "histae", event_code="redis_invalid_payload");
+                            break;
                         };
-                        match messages.try_send(payload) {
-                            Ok(()) => {}
-                            Err(mpsc::error::TrySendError::Full(_)) => {
-                                tracing::warn!(event_code = "redis_subscriber_failed", error_code = "subscriber_backpressure");
+                        if let Err(error)=messages.try_send(payload) {
+                            if matches!(error,mpsc::error::TrySendError::Full(_)) {
+                                SUBSCRIBER_OVERFLOW.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+                                tracing::warn!(target: "histae", event_code="redis_subscriber_failed",error_code="subscriber_backpressure");
                             }
-                            Err(mpsc::error::TrySendError::Closed(_)) => break,
+                            break;
                         }
                     }
                 }
             }
-            drop(stream);
-            let _ = time::timeout(command_timeout, pubsub.unsubscribe(channel)).await;
         });
         Ok(RedisSubscription {
             cancellation,
+            lost,
             task: Some(task),
         })
     }
@@ -227,12 +240,20 @@ impl RedisService {
     }
 }
 
+pub(crate) static SUBSCRIBER_OVERFLOW: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
 pub struct RedisSubscription {
+    pub(crate) lost: CancellationToken,
     cancellation: CancellationToken,
     task: Option<JoinHandle<()>>,
 }
 
 impl RedisSubscription {
+    pub async fn interrupted(&self) {
+        self.lost.cancelled().await;
+    }
+
     pub async fn close(mut self) {
         self.cancellation.cancel();
         if let Some(task) = self.task.take() {

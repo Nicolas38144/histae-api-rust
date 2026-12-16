@@ -520,6 +520,7 @@ async fn public_documents_match_the_authenticated_consent_requirements() {
 async fn document_dates_describe_current_requirements_without_rewriting_old_consent() {
     let store = FakeProfileStore::new();
     store.state.lock().expect("state").consents = vec![ConsentRecord {
+        document_confirmed: false,
         consent_type: ConsentType::TermsOfServiceAcceptance,
         granted: true,
         document_version: "terms-v0".to_owned(),
@@ -563,6 +564,7 @@ async fn document_dates_describe_current_requirements_without_rewriting_old_cons
 async fn consents_are_available_during_onboarding_and_keep_the_public_shape() {
     let store = FakeProfileStore::new();
     store.state.lock().expect("state").consents = vec![ConsentRecord {
+        document_confirmed: false,
         document_language: histae_api_rust::localization::Language::Fr,
         consent_type: ConsentType::TermsOfServiceAcceptance,
         granted: true,
@@ -947,6 +949,34 @@ async fn consent_payload_rules_and_version_assignment_are_preserved() {
             "invalid_consent_payload"
         );
     }
+    for body in [
+        r#"{"consents":[{"consent_type":"location_consent","granted":true,"document_version":"location-v1","document_language":"fr"},{"consent_type":"sensitive_data_consent","granted":true,"document_version":"stale","document_language":"fr"}]}"#,
+        r#"{"consents":[{"consent_type":"location_consent","granted":true,"document_version":"location-v1","document_language":"it"}]}"#,
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "PUT",
+                "/api/users/me/consents",
+                Some(&tokens.access_token),
+                body,
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert!(
+            store
+                .state
+                .lock()
+                .expect("state")
+                .last_consent_changes
+                .is_empty()
+        );
+    }
+    let response=app.clone().oneshot(request("PUT","/api/users/me/consents",Some(&tokens.access_token),
+      r#"{"consents":[{"consent_type":"location_consent","granted":true,"document_version":"location-v1","document_language":"fr"}]}"#)).await.expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(store.state.lock().expect("state").last_consent_changes[0].document_confirmed);
     let accepted = app
         .oneshot(
             Request::builder()

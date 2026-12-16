@@ -5,6 +5,7 @@ use crate::matches::domain::{
     ContinuationResult, EffectivePlan, LastMessageRow, MATCH_PURGE_DAYS, MatchCommandResult,
     MatchEnd, MatchRecord, MatchStatus, PageCursor, PhotoRevealConsent, UserMatchRow,
 };
+use crate::matches::store::MatchActor;
 use crate::matches::store::MatchStoreError;
 use crate::matches::store::{MatchStore, MatchStoreFuture};
 use crate::notifications::{domain::NotificationIntent, enqueue_notification};
@@ -21,6 +22,54 @@ pub struct PgMatchRepository {
 }
 
 impl PgMatchRepository {
+    /// Remove revoked or replaced keys from a previously fetched page. This
+    /// second snapshot authorizes signing, never grants access to a new key.
+    pub async fn revalidate_photos(
+        connection: &mut PgConnection,
+        user_id: Uuid,
+        rows: &mut [UserMatchRow],
+    ) -> Result<(), DatabaseError> {
+        let candidates: Vec<_> = rows
+            .iter()
+            .filter(|row| row.other_photo.is_some())
+            .map(|row| row.record.id)
+            .collect();
+        if !candidates.is_empty() {
+            // Recheck the page in one fresh snapshot, including object replacement.
+            let allowed = sqlx::query_as::<_, (Uuid, String)>(
+                    "SELECT m.id,p.object_key FROM match_init m
+                     JOIN user_account a ON a.user_id=m.user1_id AND NOT a.is_banned AND a.deleted_at IS NULL
+                     JOIN user_account b ON b.user_id=m.user2_id AND NOT b.is_banned AND b.deleted_at IS NULL
+                     JOIN user_photo p ON p.user_id=CASE WHEN m.user1_id=$1 THEN m.user2_id ELSE m.user1_id END
+                     JOIN content_moderation_case c ON c.photo_id=p.id AND c.status='approved'
+                     WHERE m.id=ANY($2) AND $1 IN(m.user1_id,m.user2_id) AND p.status='ready'
+                       AND a.is_review_account=b.is_review_account
+                       AND m.status IN ('active','awaiting_continuation','confirmed')
+                       AND m.expires_at + CASE WHEN m.status='active' THEN interval '24 hours' ELSE interval '0' END > statement_timestamp()
+                       AND (SELECT count(*)=2 AND bool_and(revealed) FROM match_state WHERE match_id=m.id)
+                       AND EXISTS (SELECT FROM user_photo own JOIN content_moderation_case check_own ON check_own.photo_id=own.id
+                          WHERE own.user_id=$1 AND own.status='ready' AND check_own.status='approved')
+                       AND NOT EXISTS (SELECT FROM user_block WHERE (blocker_id,blocked_id) IN ((m.user1_id,m.user2_id),(m.user2_id,m.user1_id)))",
+            )
+            .bind(user_id)
+            .bind(&candidates)
+            .fetch_all(connection)
+            .await
+            .map_err(map_sqlx_error)?
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
+            for row in rows {
+                if row.other_photo.is_some()
+                    && allowed.get(&row.record.id) != row.other_photo.as_ref()
+                {
+                    row.other_photo = None;
+                    row.photos_revealed = false;
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn new(database: Database) -> Self {
         Self {
             database,
@@ -90,7 +139,11 @@ impl MatchStore for PgMatchRepository {
                         .bind(record.last_message_at)
                         .execute(&mut *connection)
                         .await
-                        .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
+                        .map_err(|error| {
+                            if error.as_database_error().and_then(|db|db.constraint())==Some("match_init_user1_id_user2_id_key"){
+                                MatchStoreError::PairExists
+                            }else{MatchStoreError::Database(map_sqlx_error(error))}
+                        })?;
                         if inserted.rows_affected() != 1 {
                             let blocked: bool = sqlx::query_scalar(
                                 "SELECT EXISTS (
@@ -176,31 +229,37 @@ impl MatchStore for PgMatchRepository {
                 .fetch_all(&mut *connection)
                 .await
                 .map_err(map_sqlx_error)?;
-            rows.into_iter()
+            let mut rows = rows
+                .into_iter()
                 .map(map_user_match_row)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(MatchStoreError::from)
+                .collect::<Result<Vec<_>, _>>()?;
+            Self::revalidate_photos(&mut connection, user_id, &mut rows).await?;
+            Ok(rows)
         })
     }
 
     fn record_reveal(
         &self,
         match_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
         consent: PhotoRevealConsent,
     ) -> MatchStoreFuture<'_, MatchCommandResult<bool>> {
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
                     Box::pin(super::reveal::record_reveal(
-                        connection, match_id, user_id, consent,
+                        connection, match_id, actor, consent,
                     ))
                 })
                 .await
         })
     }
 
-    fn record_end(&self, match_id: Uuid, user_id: Uuid) -> MatchStoreFuture<'_, Option<MatchEnd>> {
+    fn record_end(
+        &self,
+        match_id: Uuid,
+        actor: MatchActor,
+    ) -> MatchStoreFuture<'_, Option<MatchEnd>> {
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
@@ -217,13 +276,21 @@ impl MatchStore for PgMatchRepository {
                              FOR UPDATE",
                         )
                         .bind(match_id)
-                        .bind(user_id)
+                        .bind(actor.user_id)
                         .fetch_optional(&mut *connection)
                         .await
                         .map_err(map_sqlx_error)?;
                         let Some(row) = row else {
                             return Ok(None);
                         };
+                        // Closure requires an active caller, even if the other party was banned.
+                        crate::identity::pg_guards::lock_eligible_accounts(
+                            connection,
+                            &[actor.user_id],
+                            None,
+                        )
+                        .await?;
+                        super::access::lock_session(connection, actor).await?;
                         let status = parse_status(row.try_get("status").map_err(map_sqlx_error)?)?;
                         let changed = status != MatchStatus::Ended;
                         if changed {
@@ -303,7 +370,7 @@ impl MatchStore for PgMatchRepository {
     fn record_continuation(
         &self,
         match_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
         cost: i32,
     ) -> MatchStoreFuture<'_, ContinuationResult> {
         let legal = self.legal.clone();
@@ -311,7 +378,7 @@ impl MatchStore for PgMatchRepository {
             self.database
                 .transaction(|connection| {
                     Box::pin(super::continuation::record(
-                        connection, match_id, user_id, legal, cost,
+                        connection, match_id, actor, legal, cost,
                     ))
                 })
                 .await
@@ -404,7 +471,7 @@ fn map_user_match_row(row: sqlx::postgres::PgRow) -> Result<UserMatchRow, Databa
 
 const LIST_FOR_USER_SQL: &str = r#"
 WITH viewer AS MATERIALIZED (
-  SELECT is_review_account FROM user_account WHERE user_id=$1
+  SELECT is_review_account FROM user_account WHERE user_id=$1 AND NOT is_banned AND deleted_at IS NULL
 ), page AS MATERIALIZED (
   SELECT participant_matches.*
   FROM (
@@ -417,7 +484,7 @@ WITH viewer AS MATERIALIZED (
     WHERE match_record.user1_id = $1 AND match_record.status <> 'ended'
       AND (match_record.status <> 'confirmed' OR match_record.expires_at > statement_timestamp())
       AND EXISTS (SELECT 1 FROM user_account
-                  WHERE user_id = match_record.user2_id AND deleted_at IS NULL
+                  WHERE user_id = match_record.user2_id AND deleted_at IS NULL AND NOT is_banned
                     AND is_review_account=(SELECT is_review_account FROM viewer))
       AND NOT EXISTS (
         SELECT 1 FROM user_block
@@ -440,7 +507,7 @@ WITH viewer AS MATERIALIZED (
     WHERE match_record.user2_id = $1 AND match_record.status <> 'ended'
       AND (match_record.status <> 'confirmed' OR match_record.expires_at > statement_timestamp())
       AND EXISTS (SELECT 1 FROM user_account
-                  WHERE user_id = match_record.user1_id AND deleted_at IS NULL
+                  WHERE user_id = match_record.user1_id AND deleted_at IS NULL AND NOT is_banned
                     AND is_review_account=(SELECT is_review_account FROM viewer))
       AND NOT EXISTS (
         SELECT 1 FROM user_block

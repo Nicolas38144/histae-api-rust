@@ -299,14 +299,18 @@ pub struct PresenceInput {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct ConsentChange {
     pub consent_type: ConsentType,
     pub granted: bool,
+    pub document_version: Option<String>,
+    pub document_language: Option<Language>,
 }
 
 #[derive(Clone, Debug)]
 pub struct VersionedConsentChange {
+    pub document_confirmed: bool,
     pub consent_type: ConsentType,
     pub granted: bool,
     pub document_version: String,
@@ -315,6 +319,7 @@ pub struct VersionedConsentChange {
 
 #[derive(Clone, Debug)]
 pub struct ConsentRecord {
+    pub document_confirmed: bool,
     pub consent_type: ConsentType,
     pub granted: bool,
     pub document_version: String,
@@ -340,6 +345,8 @@ pub struct PublicLegalDocument {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PublicConsent {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub document_confirmed: bool,
     pub consent_type: ConsentType,
     pub granted: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

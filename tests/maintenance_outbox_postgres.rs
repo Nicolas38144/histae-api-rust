@@ -226,13 +226,7 @@ async fn preserves_operator_safety_leadership_and_bounded_cleanup()
         )
         .await?;
         insert_dead_letter(&database, account_event, "account.erase", Uuid::new_v4()).await?;
-        insert_dead_letter(
-            &database,
-            unknown_event,
-            "test.unknown",
-            Uuid::new_v4(),
-        )
-        .await?;
+        insert_dead_letter(&database, unknown_event, "test.unknown", Uuid::new_v4()).await?;
         insert_dead_letter(&database, existing_photo_event, "photo.delete", photo_id).await?;
         insert_dead_letter(
             &database,

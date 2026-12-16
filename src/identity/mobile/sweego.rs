@@ -145,8 +145,10 @@ pub trait SmsDelivery: Send + Sync {
     fn send_otp(&self, message: SmsMessage) -> SmsDeliveryFuture<'_>;
 }
 
+#[cfg(feature = "webauthn-probe")]
 pub(crate) struct DisabledSmsDelivery;
 
+#[cfg(feature = "webauthn-probe")]
 impl SmsDelivery for DisabledSmsDelivery {
     fn send_otp(&self, _message: SmsMessage) -> SmsDeliveryFuture<'_> {
         Box::pin(async { Err(SmsDeliveryError::failed(SmsFailureReason::NotConfigured)) })

@@ -59,6 +59,8 @@ impl WebDataDeletionService {
                 vec![ConsentChange {
                     consent_type,
                     granted: false,
+                    document_version: None,
+                    document_language: None,
                 }],
                 ip_address,
                 user_agent,

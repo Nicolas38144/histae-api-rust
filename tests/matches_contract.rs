@@ -1,3 +1,8 @@
+#[path = "support/match_actor.rs"]
+mod match_actor;
+use histae_api_rust::matches::store::MatchActor;
+use match_actor::actor;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -232,7 +237,7 @@ impl MatchStore for FakeMatchStore {
     fn record_reveal(
         &self,
         _match_id: Uuid,
-        _user_id: Uuid,
+        _actor: MatchActor,
         consent: PhotoRevealConsent,
     ) -> MatchStoreFuture<'_, MatchCommandResult<bool>> {
         Box::pin(async move {
@@ -250,7 +255,11 @@ impl MatchStore for FakeMatchStore {
         })
     }
 
-    fn record_end(&self, match_id: Uuid, user_id: Uuid) -> MatchStoreFuture<'_, Option<MatchEnd>> {
+    fn record_end(
+        &self,
+        match_id: Uuid,
+        actor: MatchActor,
+    ) -> MatchStoreFuture<'_, Option<MatchEnd>> {
         Box::pin(async move {
             let mut state = self
                 .state
@@ -259,7 +268,7 @@ impl MatchStore for FakeMatchStore {
             state.calls += 1;
             let Some(row) = state.rows.iter_mut().find(|row| {
                 row.record.id == match_id
-                    && [row.record.user1_id, row.record.user2_id].contains(&user_id)
+                    && [row.record.user1_id, row.record.user2_id].contains(&actor.user_id)
             }) else {
                 return Ok(None);
             };
@@ -326,7 +335,7 @@ impl MatchStore for FakeMatchStore {
     fn record_continuation(
         &self,
         _match_id: Uuid,
-        _user_id: Uuid,
+        _actor: MatchActor,
         _credit_cost: i32,
     ) -> MatchStoreFuture<'_, ContinuationResult> {
         Box::pin(async move {
@@ -344,7 +353,7 @@ impl MatchMessageStore for FakeMatchStore {
     fn messages_for_user(
         &self,
         _match_id: Uuid,
-        _user_id: Uuid,
+        _actor: MatchActor,
         _limit: u32,
         _offset: u32,
         _cursor: Option<PageCursor>,
@@ -363,7 +372,7 @@ impl MatchMessageStore for FakeMatchStore {
         &self,
         message_id: Uuid,
         _match_id: Uuid,
-        _sender_id: Uuid,
+        _actor: MatchActor,
         content: String,
         idempotency_key: Uuid,
     ) -> MatchStoreFuture<'_, MessageCreationResult> {
@@ -384,7 +393,7 @@ impl MatchMessageStore for FakeMatchStore {
         &self,
         _match_id: Uuid,
         _message_id: Uuid,
-        _user_id: Uuid,
+        _actor: MatchActor,
     ) -> MatchStoreFuture<'_, MatchCommandResult<Option<MessageRead>>> {
         Box::pin(async move {
             let mut state = self
@@ -400,7 +409,7 @@ impl MatchMessageStore for FakeMatchStore {
         &self,
         _match_id: Uuid,
         _message_id: Uuid,
-        _user_id: Uuid,
+        _actor: MatchActor,
     ) -> MatchStoreFuture<'_, MatchCommandResult<Option<MessageRead>>> {
         Box::pin(async move {
             let mut state = self
@@ -1225,9 +1234,12 @@ async fn ending_a_match_publishes_only_one_status_event_to_both_participants() {
         Arc::new(MobileDeliveryService::new(realtime)),
         Arc::new(FixedClock(Utc::now())),
     );
-    service.end(match_id, participants[0]).await.expect("end");
     service
-        .end(match_id, participants[1])
+        .end(match_id, actor(participants[0]))
+        .await
+        .expect("end");
+    service
+        .end(match_id, actor(participants[1]))
         .await
         .expect("repeat end");
     for participant in participants {
@@ -1269,7 +1281,7 @@ async fn continuation_choices_stay_private_and_confirmed_retries_do_not_repeat_e
     store.state.lock().expect("state").continuation = ContinuationResult::Pending;
     assert!(
         !service
-            .continue_match(match_id, participants[0], 1)
+            .continue_match(match_id, actor(participants[0]), 1)
             .await
             .expect("pending")
     );
@@ -1280,7 +1292,7 @@ async fn continuation_choices_stay_private_and_confirmed_retries_do_not_repeat_e
     store.state.lock().expect("state").continuation = ContinuationResult::Confirmed;
     assert!(
         service
-            .continue_match(match_id, participants[1], 1)
+            .continue_match(match_id, actor(participants[1]), 1)
             .await
             .expect("confirmed")
     );
@@ -1295,7 +1307,7 @@ async fn continuation_choices_stay_private_and_confirmed_retries_do_not_repeat_e
     store.state.lock().expect("state").continuation = ContinuationResult::AlreadyConfirmed;
     assert!(
         service
-            .continue_match(match_id, participants[0], 1)
+            .continue_match(match_id, actor(participants[0]), 1)
             .await
             .expect("retry")
     );

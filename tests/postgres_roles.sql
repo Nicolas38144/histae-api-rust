@@ -29,12 +29,20 @@ BEGIN
     RAISE EXCEPTION 'unexpected runtime ownership or creation permission';
   END IF;
   FOR relation IN
-    SELECT c.oid, c.relowner FROM pg_class c
+    SELECT c.oid, c.relowner, c.relname FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
         AND d.objid = c.oid AND d.deptype = 'e')
   LOOP
+    IF relation.relname IN ('histae_migration','legal_publication') THEN
+      IF relation.relowner <> 'histae_migrate'::regrole
+        OR has_table_privilege(current_user,relation.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
+        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname='legal_publication') THEN
+        RAISE EXCEPTION 'unexpected control table privileges';
+      END IF;
+      CONTINUE;
+    END IF;
     IF relation.relowner <> 'histae_migrate'::regrole
       OR NOT has_table_privilege(current_user, relation.oid, 'SELECT')
       OR NOT has_table_privilege(current_user, relation.oid, 'INSERT')
@@ -67,7 +75,8 @@ BEGIN
     AND (p.proowner <> 'histae_migrate'::regrole
       OR (p.prosecdef AND NOT COALESCE(
         p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp'], false))
-      OR NOT has_function_privilege(current_user, p.oid, 'EXECUTE'))) THEN
+      OR has_function_privilege(current_user, p.oid, 'EXECUTE')
+         <> (p.oid <> 'public.fct_invalidate_conversations()'::regprocedure))) THEN
     RAISE EXCEPTION 'unexpected application function privileges';
   END IF;
 END;

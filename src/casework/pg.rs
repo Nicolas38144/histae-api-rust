@@ -128,10 +128,15 @@ impl CaseworkRepository {
             return Ok(MessageOutcome::Unavailable);
         }
         let open = sqlx::query_scalar::<_, Uuid>(
-        "SELECT r.id FROM data_subject_request r
+            "SELECT r.id FROM data_subject_request r
          WHERE r.id=$1 AND r.user_id=$2
-           AND r.status IN ('pending','in_progress') FOR UPDATE OF r")
-        .bind(id).bind(owner).fetch_optional(&mut *tx).await.map_err(map_sqlx_error)?;
+           AND r.status IN ('pending','in_progress') FOR UPDATE OF r",
+        )
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(map_sqlx_error)?;
         if open.is_none() {
             return Ok(MessageOutcome::Unavailable);
         }

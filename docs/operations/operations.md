@@ -65,7 +65,14 @@ reprises d’après le statut et les compteurs métier, disponibles dans `GET /a
 ## Reprendre l’outbox
 
 Le worker réclame les événements avec `SKIP LOCKED` et renouvelle les leases avant les effets
-externes. Les événements réessayables sont replanifiés avec backoff borné. Les échecs terminaux
+externes puis toutes les 100 secondes pendant un traitement long pour un bail
+de cinq minutes. Un échec de renouvellement abandonne le traitement sans
+acquittement. Les réservations non démarrées sont revalidées à leur tour.
+La mise à jour finale exige le même propriétaire. Le lot maximal est de 50
+pour cinq handlers simultanés. Un effet externe déjà accepté peut survivre à
+une interruption. Conserver les clés de déduplication et la réconciliation.
+Après dix tentatives en erreur, examiner les échecs définitifs. La rétention
+des tâches résolues est de sept jours. Les événements réessayables sont replanifiés avec backoff borné. Les échecs terminaux
 vont en dead letter. Le stockage durable et les checkpoints en PostgreSQL survivent au redémarrage.
 
 Corriger la dépendance, diagnostiquer l’événement avec les codes normalisés et utiliser les

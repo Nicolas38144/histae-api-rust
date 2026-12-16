@@ -1,3 +1,4 @@
+use crate::matches::store::MatchActor;
 use crate::{
     config::LegalConfig,
     identity::pg_guards::lock_eligible_accounts,
@@ -16,11 +17,12 @@ use crate::notifications::{domain::NotificationIntent, enqueue_notification};
 pub(super) async fn record(
     connection: &mut PgConnection,
     match_id: Uuid,
-    user_id: Uuid,
+    actor: MatchActor,
     legal: Option<LegalConfig>,
     acknowledged_cost: i32,
 ) -> Result<ContinuationResult, MatchStoreError> {
-    let available = super::access::lock_available_match(connection, match_id, user_id).await?;
+    let user_id = actor.user_id;
+    let available = super::access::lock_available_match(connection, match_id, actor).await?;
     let record = match available {
         MatchCommandResult::Available(record) => record,
         MatchCommandResult::Unavailable(

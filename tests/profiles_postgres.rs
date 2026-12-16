@@ -255,6 +255,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         let withdrawal = repository.record_consents(
             user_id,
             vec![VersionedConsentChange {
+            document_confirmed: false,
             document_language: histae_api_rust::localization::Language::Fr,
                 consent_type: ConsentType::SensitiveDataConsent,
                 granted: false,
@@ -318,6 +319,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                 .record_consents(
                     user_id,
                     vec![VersionedConsentChange {
+            document_confirmed: false,
             document_language: histae_api_rust::localization::Language::Fr,
                         consent_type: ConsentType::LocationConsent,
                         granted: false,
@@ -361,6 +363,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                 .record_consents(
                     user_id,
                     vec![VersionedConsentChange {
+            document_confirmed: false,
             document_language: histae_api_rust::localization::Language::Fr,
                         consent_type: ConsentType::LocationConsent,
                         granted: false,

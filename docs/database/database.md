@@ -33,8 +33,9 @@ les compteurs et les index qui séparent les parcours OTP.
 `CONCURRENTLY`. Un verrou consultatif sérialise ses exécutions. Un redéploiement conserve les données
 et le catalogue de la base.
 
-Pour déployer cette version sur une base de test d’un ancien schéma, repartir d’une base vide.
-Pour une base dont les données doivent être conservées, préparer une migration dédiée à partir d’une sauvegarde.
+Suivre la [procédure d’adoption](adoption.md) avant déploiement. Le registre
+`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 et 004.
+Toute base historique inconnue nécessite un diagnostic sur copie avant migration.
 
 Les tables de protection SMS conservent les décisions et la comptabilité d’envoi. Lors d’une restauration,
 conserver les tables de blocage téléphonique avec leur `PHONE_HASH_KEY`. Voir les [rôles](postgres-roles.md)

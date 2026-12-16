@@ -280,3 +280,33 @@ async fn an_account_has_a_bounded_number_of_open_streams_and_can_reconnect() {
         .expect("new stream");
     assert_eq!(reopened.status(), StatusCode::OK);
 }
+
+/// Keep a reference measurement for the former global fanout. The matching
+/// targeted test uses 512 admission slots, 512 events and the same buffer.
+#[tokio::test]
+async fn global_observers_measure_the_previous_filtering_cost() {
+    use histae_api_rust::notifications::sse::MobileEventType;
+    let service = RealtimeService::connect(RedisService::disabled())
+        .await
+        .expect("local");
+    let recipient = Uuid::new_v4();
+    let mut connections: Vec<_> = (0..512).map(|_| service.subscribe()).collect();
+    let mut filtered = 0;
+    for _ in 0..512 {
+        service
+            .emit(
+                &[recipient],
+                MobileEventType::MatchesInvalidated,
+                Default::default(),
+            )
+            .await
+            .expect("emit");
+        for (index, receiver) in connections.iter_mut().enumerate() {
+            let event = receiver.try_recv().expect("broadcast");
+            if index >= 3 && event.user_id == recipient.to_string() {
+                filtered += 1;
+            }
+        }
+    }
+    assert_eq!(filtered, 260_608);
+}

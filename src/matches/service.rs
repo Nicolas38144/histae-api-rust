@@ -12,7 +12,7 @@ use super::domain::{
     MatchCommandResult, MatchRecord, MatchStatus, MessageCreationResult, MessageRead, PageCursor,
     PhotoRevealConsent, PublicMatch, PublicMessage, PublicUserMatch,
 };
-use super::store::{MatchMessageStore, MatchStore, MatchStoreError};
+use super::store::{MatchActor, MatchMessageStore, MatchStore, MatchStoreError};
 use crate::infra::postgres::DatabaseError;
 use crate::profiles::service::ProfilePhotoUrlProvider;
 use crate::shared::clock::Clock;
@@ -92,6 +92,7 @@ impl MatchEventPublisher for NoopMatchEventPublisher {
 pub enum MatchError {
     InvalidRequest,
     InvalidMessageRequest,
+    SessionRevoked,
     InvalidIdempotencyKey,
     InvalidCursor,
     NotFound,
@@ -113,6 +114,8 @@ pub enum MatchError {
 impl From<MatchStoreError> for MatchError {
     fn from(error: MatchStoreError) -> Self {
         match error {
+            MatchStoreError::PairExists => Self::InvalidState,
+            MatchStoreError::SessionRevoked => Self::SessionRevoked,
             MatchStoreError::Blocked => Self::Blocked,
             MatchStoreError::ParticipantUnavailable => Self::CandidateNotFound,
             MatchStoreError::ContinuationExpired => Self::Expired,
@@ -191,7 +194,7 @@ impl MatchService {
                 self.events.created(&public).await;
                 Ok(public)
             }
-            Err(error) if error.is_unique() => self
+            Err(MatchStoreError::PairExists) => self
                 .store
                 .find_by_pair(user1_id, user2_id)
                 .await?
@@ -249,27 +252,31 @@ impl MatchService {
         Ok(MatchPage { items, next_cursor })
     }
 
-    pub async fn reveal(&self, match_id: Uuid, user_id: Uuid) -> Result<bool, MatchError> {
-        self.set_reveal(match_id, user_id, PhotoRevealConsent::Granted)
+    pub async fn reveal(&self, match_id: Uuid, actor: MatchActor) -> Result<bool, MatchError> {
+        self.set_reveal(match_id, actor, PhotoRevealConsent::Granted)
             .await
     }
 
-    pub async fn withdraw_reveal(&self, match_id: Uuid, user_id: Uuid) -> Result<bool, MatchError> {
-        self.set_reveal(match_id, user_id, PhotoRevealConsent::Withdrawn)
+    pub async fn withdraw_reveal(
+        &self,
+        match_id: Uuid,
+        actor: MatchActor,
+    ) -> Result<bool, MatchError> {
+        self.set_reveal(match_id, actor, PhotoRevealConsent::Withdrawn)
             .await
     }
 
     async fn set_reveal(
         &self,
         match_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
         consent: PhotoRevealConsent,
     ) -> Result<bool, MatchError> {
-        let revealed = match self.store.record_reveal(match_id, user_id, consent).await? {
+        let revealed = match self.store.record_reveal(match_id, actor, consent).await? {
             MatchCommandResult::Available(revealed) => revealed,
             MatchCommandResult::Unavailable(reason) => return Err(command_error(reason)),
         };
-        if let Some(participants) = self.store.participant_ids(match_id, user_id).await? {
+        if let Some(participants) = self.store.participant_ids(match_id, actor.user_id).await? {
             self.events
                 .updated(
                     match_id,
@@ -284,7 +291,7 @@ impl MatchService {
     pub async fn continue_match(
         &self,
         match_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
         credit_cost: i32,
     ) -> Result<bool, MatchError> {
         if !(0..=1).contains(&credit_cost) {
@@ -292,7 +299,7 @@ impl MatchService {
         }
         let outcome = self
             .store
-            .record_continuation(match_id, user_id, credit_cost)
+            .record_continuation(match_id, actor, credit_cost)
             .await?;
         let confirmed = match outcome {
             ContinuationResult::Confirmed | ContinuationResult::AlreadyConfirmed => true,
@@ -307,7 +314,7 @@ impl MatchService {
             ContinuationResult::InvalidState => return Err(MatchError::InvalidState),
         };
         if outcome == ContinuationResult::Confirmed
-            && let Some(participants) = self.store.participant_ids(match_id, user_id).await?
+            && let Some(participants) = self.store.participant_ids(match_id, actor.user_id).await?
         {
             self.events
                 .updated(match_id, participants, MatchUpdate::MatchConfirmed(true))
@@ -316,10 +323,10 @@ impl MatchService {
         Ok(confirmed)
     }
 
-    pub async fn end(&self, match_id: Uuid, user_id: Uuid) -> Result<(), MatchError> {
+    pub async fn end(&self, match_id: Uuid, actor: MatchActor) -> Result<(), MatchError> {
         let outcome = self
             .store
-            .record_end(match_id, user_id)
+            .record_end(match_id, actor)
             .await?
             .ok_or(MatchError::NotFound)?;
         if outcome.changed {
@@ -340,7 +347,7 @@ impl MatchService {
     pub async fn messages(
         &self,
         match_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
         limit: u32,
         offset: u32,
         raw_cursor: Option<&str>,
@@ -353,7 +360,7 @@ impl MatchService {
         let cursor = decode_cursor(raw_cursor)?;
         let rows = match self
             .messages
-            .messages_for_user(match_id, user_id, limit + 1, offset, cursor)
+            .messages_for_user(match_id, actor, limit + 1, offset, cursor)
             .await?
         {
             MatchCommandResult::Available(rows) => rows,
@@ -380,7 +387,7 @@ impl MatchService {
     pub async fn send_message(
         &self,
         match_id: Uuid,
-        sender_id: Uuid,
+        actor: MatchActor,
         raw_content: &str,
         idempotency_input: Option<&str>,
     ) -> Result<PublicMessage, MatchError> {
@@ -394,7 +401,7 @@ impl MatchService {
             .create_message(
                 Uuid::now_v7(),
                 match_id,
-                sender_id,
+                actor,
                 content.to_owned(),
                 idempotency_key,
             )
@@ -421,11 +428,11 @@ impl MatchService {
         &self,
         match_id: Uuid,
         message_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
     ) -> Result<(), MatchError> {
         let read = match self
             .messages
-            .mark_message_read(match_id, message_id, user_id)
+            .mark_message_read(match_id, message_id, actor)
             .await?
         {
             MatchCommandResult::Available(Some(read)) => read,
@@ -434,7 +441,7 @@ impl MatchService {
                 return Err(message_command_error(reason));
             }
         };
-        self.publish_read(match_id, user_id, read).await;
+        self.publish_read(match_id, actor.user_id, read).await;
         Ok(())
     }
 
@@ -442,11 +449,11 @@ impl MatchService {
         &self,
         match_id: Uuid,
         message_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
     ) -> Result<i32, MatchError> {
         let read = match self
             .messages
-            .mark_messages_read_through(match_id, message_id, user_id)
+            .mark_messages_read_through(match_id, message_id, actor)
             .await?
         {
             MatchCommandResult::Available(Some(read)) => read,
@@ -457,7 +464,7 @@ impl MatchService {
         };
         let updated_count = read.updated_count;
         if updated_count > 0 {
-            self.publish_read(match_id, user_id, read).await;
+            self.publish_read(match_id, actor.user_id, read).await;
         }
         Ok(updated_count)
     }

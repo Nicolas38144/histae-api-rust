@@ -77,12 +77,21 @@ impl PrivacyService {
         Ok(())
     }
 
-    pub async fn blocked_users(&self, blocker_id: Uuid) -> Result<Vec<BlockedUser>, PrivacyError> {
-        self.store
-            .blocked_users(blocker_id)
-            .await
-            .map(|rows| rows.into_iter().map(BlockedUser::from).collect())
-            .map_err(PrivacyError::from)
+    pub async fn blocked_users(
+        &self,
+        blocker_id: Uuid,
+        page: super::domain::BlockPage,
+    ) -> Result<(Vec<BlockedUser>, Option<String>), PrivacyError> {
+        let mut rows = self.store.blocked_users(blocker_id, page).await?;
+        let limit = usize::from(page.limit);
+        let cursor = if rows.len() > limit {
+            rows.truncate(limit);
+            rows.last()
+                .map(|row| format!("{}:{}", row.blocked_at.timestamp_micros(), row.user_id))
+        } else {
+            None
+        };
+        Ok((rows.into_iter().map(BlockedUser::from).collect(), cursor))
     }
 }
 
@@ -121,7 +130,11 @@ mod tests {
             })
         }
 
-        fn blocked_users(&self, _blocker: Uuid) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>> {
+        fn blocked_users(
+            &self,
+            _blocker: Uuid,
+            _page: crate::privacy::domain::BlockPage,
+        ) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>> {
             Box::pin(async { Ok(Vec::new()) })
         }
     }

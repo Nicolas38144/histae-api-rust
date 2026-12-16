@@ -174,11 +174,29 @@ impl PrivacyStore for FakePrivacyStore {
         })
     }
 
-    fn blocked_users(&self, _blocker_id: Uuid) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>> {
+    fn blocked_users(
+        &self,
+        _blocker_id: Uuid,
+        page: histae_api_rust::privacy::domain::BlockPage,
+    ) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>> {
         Box::pin(async move {
             self.0
                 .lock()
-                .map(|state| state.blocks.clone())
+                .map(|state| {
+                    state
+                        .blocks
+                        .iter()
+                        .filter(|row| {
+                            page.before.is_none_or(|(at, id)| {
+                                let time = row.blocked_at.timestamp_micros();
+                                time < at.timestamp_micros()
+                                    || (time == at.timestamp_micros() && row.user_id > id)
+                            })
+                        })
+                        .take(usize::from(page.limit) + 1)
+                        .cloned()
+                        .collect()
+                })
                 .map_err(|_| DatabaseError::QueryFailed)
         })
     }
@@ -445,6 +463,19 @@ async fn block_is_idempotent_and_the_list_never_contains_a_photo() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    for query in ["limit=0", "limit=101", "cursor=bad"] {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "GET",
+                &format!("/api/users/me/blocks?{query}"),
+                Some(&token),
+                "",
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
     let response = app
         .oneshot(request("GET", "/api/users/me/blocks", Some(&token), ""))
         .await
@@ -453,4 +484,46 @@ async fn block_is_idempotent_and_the_list_never_contains_a_photo() {
     let body = json_body(response).await;
     assert_eq!(body["blocks"][0]["user_id"], target_id().to_string());
     assert_eq!(body["blocks"][0]["photo"], Value::Null);
+}
+
+#[tokio::test]
+async fn block_pages_are_bounded_without_truncating_the_legacy_list() {
+    let store = FakePrivacyStore::default();
+    let (app, token) = fixture(store.clone(), FakeReportStore::default(), true);
+    let list = |path: &str| app.clone().oneshot(request("GET", path, Some(&token), ""));
+    let empty = json_body(list("/api/users/me/blocks").await.expect("empty")).await;
+    assert_eq!(empty, serde_json::json!({"blocks":[]}));
+    let timestamp = Utc::now();
+    let mut ids = (0..101).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
+    ids.sort_unstable();
+    store.0.lock().expect("store").blocks = ids
+        .iter()
+        .map(|&user_id| BlockedUserRow {
+            user_id,
+            firstname: None,
+            blocked_at: timestamp,
+        })
+        .collect();
+    let legacy = list("/api/users/me/blocks").await.expect("legacy");
+    assert_eq!(legacy.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(legacy).await["error"]["code"],
+        "block_pagination_required"
+    );
+    let page = json_body(list("/api/users/me/blocks?limit=100").await.expect("page")).await;
+    assert_eq!(page["blocks"].as_array().expect("blocks").len(), 100);
+    let cursor = page["next_cursor"].as_str().expect("cursor");
+    assert_eq!(
+        cursor,
+        format!("{}:{}", timestamp.timestamp_micros(), ids[99])
+    );
+    let next = json_body(
+        list(&format!("/api/users/me/blocks?limit=100&cursor={cursor}"))
+            .await
+            .expect("page"),
+    )
+    .await;
+    assert_eq!(next["blocks"].as_array().expect("blocks").len(), 1);
+    assert_eq!(next["blocks"][0]["user_id"], ids[100].to_string());
+    assert!(next.get("next_cursor").is_none());
 }

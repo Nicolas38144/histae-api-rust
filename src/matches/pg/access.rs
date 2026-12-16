@@ -2,19 +2,44 @@ use crate::infra::postgres::{DatabaseError, map_sqlx_error};
 use crate::matches::domain::{
     MATCH_PURGE_DAYS, MatchAvailabilityFailure, MatchCommandResult, MatchRecord, MatchStatus,
 };
+use crate::matches::store::MatchActor;
 use crate::matches::store::MatchStoreError;
 use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
+/// Lock order: match, accounts in UUID order, session. Read the database
+/// clock after the last wait. A later logout must wait for this transaction.
+pub(super) async fn lock_session(
+    connection: &mut PgConnection,
+    actor: MatchActor,
+) -> Result<DateTime<Utc>, MatchStoreError> {
+    let (expires_at, now) = sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>)>(
+        "WITH family AS MATERIALIZED (
+            SELECT expires_at FROM refresh_token_family
+            WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE
+         )
+         SELECT expires_at, clock_timestamp() FROM family",
+    )
+    .bind(actor.session_id)
+    .bind(actor.user_id)
+    .fetch_optional(connection)
+    .await
+    .map_err(map_sqlx_error)?
+    .ok_or(MatchStoreError::SessionRevoked)?;
+    if expires_at <= now || now.timestamp().unsigned_abs() >= actor.access_expires_at_seconds {
+        return Err(MatchStoreError::SessionRevoked);
+    }
+    Ok(now)
+}
+
 pub(super) async fn lock_available_match(
     connection: &mut PgConnection,
     match_id: Uuid,
-    user_id: Uuid,
+    actor: MatchActor,
 ) -> Result<MatchCommandResult<MatchRecord>, MatchStoreError> {
     let row = sqlx::query(
-        "WITH locked AS MATERIALIZED (
-           SELECT id, user1_id, user2_id, status, expires_at, purge_after,
+        "SELECT id, user1_id, user2_id, status, expires_at, purge_after,
                   continuation_initiator_id, created_at, last_message_at
            FROM match_init
              WHERE id = $1 AND (user1_id = $2 OR user2_id = $2)
@@ -31,14 +56,12 @@ pub(super) async fn lock_available_match(
              AND NOT EXISTS (
                SELECT 1 FROM user_account
                WHERE user_id IN (match_init.user1_id, match_init.user2_id)
-                 AND deleted_at IS NOT NULL
+                 AND (deleted_at IS NOT NULL OR is_banned)
              )
-           FOR UPDATE
-         )
-         SELECT locked.*, clock_timestamp() AS database_now FROM locked",
+           FOR UPDATE",
     )
     .bind(match_id)
-    .bind(user_id)
+    .bind(actor.user_id)
     .fetch_optional(&mut *connection)
     .await
     .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
@@ -47,10 +70,14 @@ pub(super) async fn lock_available_match(
             MatchAvailabilityFailure::NotFound,
         ));
     };
-    let now: DateTime<Utc> = row
-        .try_get("database_now")
-        .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
     let mut record = map_match_record(&row).map_err(MatchStoreError::from)?;
+    crate::identity::pg_guards::lock_eligible_accounts(
+        connection,
+        &[record.user1_id, record.user2_id],
+        None,
+    )
+    .await?;
+    let now = lock_session(connection, actor).await?;
     if record.status == MatchStatus::Confirmed && record.expires_at <= now {
         // Access expires at the deadline even when the bounded purge job is late.
         sqlx::query("UPDATE match_init SET status='ended',purge_after=$2 WHERE id=$1")

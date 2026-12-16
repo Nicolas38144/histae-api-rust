@@ -17,6 +17,10 @@ use crate::{
     },
 };
 
+type OtpReceiptRow = (String, Vec<u8>, bool, String, Option<Uuid>);
+
+type ExistingRequestRow = (String, bool, String, DateTime<Utc>, Option<Uuid>);
+
 #[derive(Clone)]
 pub struct PgOtpRequestStore {
     database: Database,
@@ -64,7 +68,7 @@ impl OtpRequestStore for PgOtpRequestStore {
 
     fn pending(&self, id: Uuid) -> RequestFuture<'_, Option<PendingOtpRequest>> {
         Box::pin(async move {
-            let row: Option<(String, Vec<u8>, bool, String, Option<Uuid>)> = sqlx::query_as(
+            let row: Option<OtpReceiptRow> = sqlx::query_as(
                 "SELECT phone_hash, encrypted_phone, registration, language, challenge_id FROM mobile_otp_request r
                  WHERE id=$1 AND encrypted_phone IS NOT NULL AND expires_at > clock_timestamp()
                  AND (r.challenge_id IS NOT NULL OR NOT EXISTS (
@@ -112,7 +116,7 @@ async fn enqueue_locked(
         .execute(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
-    let existing: Option<(String, bool, String, DateTime<Utc>, Option<Uuid>)> = sqlx::query_as(
+    let existing: Option<ExistingRequestRow> = sqlx::query_as(
         "SELECT phone_hash, registration, language, resend_at, challenge_id FROM mobile_otp_request WHERE id=$1",
     )
     .bind(request.id)

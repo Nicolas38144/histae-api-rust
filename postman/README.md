@@ -52,6 +52,15 @@ résolues avant l’envoi. Après les essais, supprimer les tokens/cookies/jeton
 5. Tester catalogues, photo, feed, swipes, matchs et messages avec plusieurs comptes fictifs.
 6. Tester ensuite les erreurs, révocations et effacements sur des comptes jetables.
 
+### Éditions et blocages
+
+Dans chaque collection, remplir les variables `<consent_type>Version` et
+`<consent_type>Language` à partir de `required_document_version` et
+`document_language` du GET. Exemple pour la localisation, `location_consentVersion`
+et `location_consentLanguage`. Les valeurs sont vides à l’import. Consulter
+[les exemples](../docs/api/mobile-transition.md) pour le retrait, les conflits
+et la pagination de la liste des blocages.
+
 ### OTP et idempotence
 
 La collection utilise `{{$guid}}` pour une nouvelle intention d’envoi et transmet `challenge_bound: true`.

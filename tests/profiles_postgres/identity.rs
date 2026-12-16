@@ -148,6 +148,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         assert_eq!(audit, 1);
         drop(connection);
         let change_consent = |granted| VersionedConsentChange {
+            document_confirmed: false,
             consent_type: ConsentType::SensitiveDataConsent,
             granted,
             document_version: "sensitive-v1".to_owned(),

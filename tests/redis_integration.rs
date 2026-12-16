@@ -107,3 +107,114 @@ async fn realtime_events_cross_instances_without_replay() {
     assert_eq!(event.kind, MobileEventType::MatchCreated);
     assert_eq!(event.data.get("match_id"), Some(&json!(match_id)));
 }
+
+#[tokio::test]
+async fn overflow_interrupts_even_when_the_queue_cannot_accept_a_signal() {
+    let config = test_config();
+    assert_loopback_target(&config.address);
+    let redis = RedisService::connect(&config, true)
+        .await
+        .expect("local Valkey");
+    let channel = format!("histae:test:overflow:{}", Uuid::new_v4());
+    let (tx, mut rx) = mpsc::channel(1);
+    let subscription = redis
+        .subscribe(channel.clone(), tx)
+        .await
+        .expect("subscribe");
+    for message in ["first", "revocation", "later"] {
+        redis.publish(&channel, message).await.expect("publish");
+    }
+    time::timeout(Duration::from_secs(2), subscription.interrupted())
+        .await
+        .expect("loss signal");
+    assert_eq!(rx.recv().await.as_deref(), Some("first"));
+    assert!(rx.recv().await.is_none());
+    subscription.close().await;
+}
+
+#[tokio::test]
+async fn relay_recovers_from_socket_loss_and_malformed_payload() {
+    assert_eq!(
+        std::env::var("HISTAE_TEST_VALKEY_ISOLATED").as_deref(),
+        Ok("true"),
+        "run bash scripts/verify-local-services.sh with a disposable Valkey"
+    );
+    use histae_api_rust::notifications::sse::MOBILE_EVENTS_CHANNEL;
+    use tokio::net::{TcpListener, TcpStream};
+    let mut config = test_config();
+    assert_loopback_target(&config.address);
+    let publisher = RedisService::connect(&config, true).await.expect("Valkey");
+    let target = config.address.clone();
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("listen");
+    config.address = listener.local_addr().expect("address").to_string();
+    let (control, mut offline) = tokio::sync::watch::channel(false);
+    let proxy = tokio::spawn(async move {
+        let mut clients = tokio::task::JoinSet::new();
+        loop {
+            tokio::select! {
+                changed=offline.changed()=>{
+                    if changed.is_err(){break}
+                    if *offline.borrow(){clients.abort_all();}
+                }
+                Ok((mut incoming,_))=listener.accept()=>{
+                    if *offline.borrow(){continue}
+                    let address=target.clone();
+                    clients.spawn(async move {
+                        if let Ok(mut outgoing)=TcpStream::connect(address).await {
+                            let _=tokio::io::copy_bidirectional(&mut incoming,&mut outgoing).await;
+                        }
+                    });
+                }
+                Some(_)=clients.join_next(),if !clients.is_empty()=>{}
+            }
+        }
+    });
+    let subscriber =
+        RealtimeService::connect(RedisService::connect(&config, true).await.expect("proxy"))
+            .await
+            .expect("subscribe");
+    let mut events = subscriber.subscribe();
+    let wait_for = |expected| {
+        let relay = subscriber.clone();
+        async move {
+            time::timeout(Duration::from_secs(6), async {
+                while relay.relay_available() != expected {
+                    time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("relay transition");
+        }
+    };
+    control.send(true).expect("interrupt");
+    wait_for(false).await;
+    time::sleep(Duration::from_millis(500)).await;
+    assert!(!subscriber.relay_available());
+    let resumed = time::Instant::now();
+    control.send(false).expect("resume");
+    wait_for(true).await;
+    eprintln!("Relay recovered in {:?}", resumed.elapsed());
+    publisher
+        .publish(MOBILE_EVENTS_CHANNEL, "invalid")
+        .await
+        .expect("malformed fixture");
+    wait_for(false).await;
+    wait_for(true).await;
+    // The health probe on the subscriber connection must not tear down an idle subscription.
+    time::sleep(Duration::from_secs(11)).await;
+    let user = Uuid::new_v4();
+    subscriber
+        .emit(&[user], MobileEventType::MatchesInvalidated, Map::new())
+        .await
+        .expect("recovered publisher");
+    let event = time::timeout(Duration::from_secs(2), events.recv())
+        .await
+        .expect("delivery")
+        .expect("event");
+    assert_eq!(event.user_id, user.to_string());
+    assert!(events.try_recv().is_err());
+    subscriber.shutdown();
+    assert!(!subscriber.relay_available());
+    drop(control);
+    proxy.await.expect("proxy shutdown");
+}

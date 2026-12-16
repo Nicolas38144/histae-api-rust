@@ -41,9 +41,9 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
     let redis = RedisService::connect(&config.redis, true)
         .await
         .map_err(|_| "redis_connection_failed")?;
-    let realtime = RealtimeService::connect(redis)
+    let realtime = RealtimeService::publisher(redis)
         .await
-        .map_err(|_| "redis_subscription_failed")?;
+        .map_err(|_| "redis_publisher_failed")?;
     let storage: Arc<dyn PhotoObjectStorage> = Arc::new(
         S3ObjectStorage::new(&config.object_storage)
             .map_err(|_| "object_storage_invalid_configuration")?,
@@ -109,6 +109,7 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
     );
     let dispatcher = Arc::new(
         OutboxEventDispatcher::new(photo_handler, push_handler, erasure)
+            .with_realtime(delivery)
             .with_store_billing(native_billing)
             .with_mobile_otp(otp_handler)
             .with_web_otp(web_otp_handler),

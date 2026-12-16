@@ -302,6 +302,14 @@ pub(crate) fn profile_error(error: ProfileError) -> ApiError {
             "Please wait before changing your location again.",
         )
         .with_retry_after(super::location::LOCATION_CHANGE_INTERVAL_SECONDS as u64),
+        ProfileError::DocumentConflict
+        | ProfileError::Database(crate::infra::postgres::DatabaseError::LegalDocumentConflict) => {
+            ApiError::new(
+                StatusCode::CONFLICT,
+                "legal_document_version_conflict",
+                "Reload the legal documents before accepting them.",
+            )
+        }
         ProfileError::InvalidConsentPayload => ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_consent_payload",

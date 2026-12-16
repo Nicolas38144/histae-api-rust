@@ -655,7 +655,7 @@ mod tests {
             .send(PushMessage {
                 firstname: Some("Lucas"),
                 expires_at: now + ChronoDuration::minutes(10),
-                data: data,
+                data,
                 ..fixture_message(NotificationType::ContinuationRequested, now)
             })
             .await

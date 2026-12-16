@@ -33,6 +33,7 @@ pub enum DatabaseError {
     TransactionCommitFailed,
     TransactionRollbackFailed,
     SchemaObjectsMissing,
+    LegalDocumentConflict,
 }
 
 impl DatabaseError {
@@ -52,6 +53,7 @@ impl DatabaseError {
             Self::TransactionBeginFailed => "postgres_transaction_begin_failed",
             Self::TransactionCommitFailed => "postgres_transaction_commit_failed",
             Self::TransactionRollbackFailed => "postgres_transaction_rollback_failed",
+            Self::LegalDocumentConflict => "legal_document_version_conflict",
             Self::SchemaObjectsMissing => "postgres_schema_objects_missing",
         }
     }
@@ -185,6 +187,7 @@ impl Database {
     pub async fn verify_schema_compatibility(&self) -> Result<(), DatabaseError> {
         let mut connection = self.acquire().await?;
         verify_schema_compatibility_on(&mut connection).await?;
+        super::migrations::verify_current_schema(&mut connection).await?;
         let spatial_index_ready: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_index index
                JOIN pg_class relation ON relation.oid = index.indexrelid

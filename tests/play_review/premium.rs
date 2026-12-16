@@ -46,7 +46,10 @@ fn assert_complimentary_premium(subscription: &SubscriptionView) {
 
 async fn assert_no_purchase(database: &Database, user_id: Uuid) -> TestResult {
     let stores = StoreRepository::new(database.clone(), SecretString::new("01".repeat(32)));
-    assert!(!stores.purchase_allowed(user_id).await?);
+    assert!(matches!(
+        stores.purchase_account(user_id).await,
+        Err(histae_api_rust::billing::stores::StoreError::AlreadySubscribed)
+    ));
 
     let no_billing: bool = sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM user_subscription WHERE user_id=$1)

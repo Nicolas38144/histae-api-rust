@@ -44,6 +44,7 @@ pub struct OutboxEventDispatcher {
     photo_delete: Arc<dyn OutboxHandler>,
     notification_push: Arc<dyn OutboxHandler>,
     account_erase: Arc<dyn OutboxHandler>,
+    realtime: Option<Arc<dyn OutboxHandler>>,
     store_billing: Option<Arc<dyn OutboxHandler>>,
     mobile_otp: Option<Arc<dyn OutboxHandler>>,
     web_otp: Option<Arc<dyn OutboxHandler>>,
@@ -59,10 +60,16 @@ impl OutboxEventDispatcher {
             photo_delete,
             notification_push,
             account_erase,
+            realtime: None,
             store_billing: None,
             mobile_otp: None,
             web_otp: None,
         }
+    }
+
+    pub fn with_realtime(mut self, handler: Arc<dyn OutboxHandler>) -> Self {
+        self.realtime = Some(handler);
+        self
     }
 
     pub fn with_mobile_otp(mut self, handler: Arc<dyn OutboxHandler>) -> Self {
@@ -95,6 +102,10 @@ impl OutboxDispatcher for OutboxEventDispatcher {
                 None => {
                     Box::pin(async { Err(DispatchFailure::transient("otp_handler_unavailable")) })
                 }
+            },
+            OutboxEventType::RealtimeInvalidate => match &self.realtime {
+                Some(handler) => handler.handle(event, worker_id),
+                None => Box::pin(async { Err(DispatchFailure::transient("realtime_unavailable")) }),
             },
             OutboxEventType::PhotoDelete => self.photo_delete.handle(event, worker_id),
             OutboxEventType::NotificationPush => self.notification_push.handle(event, worker_id),
@@ -199,6 +210,7 @@ impl OutboxWorker {
         let dispatcher = self.dispatcher.clone();
         let worker_id = self.worker_id;
         let max_attempts = self.config.max_attempts;
+        let lease = self.config.lock_timeout;
         let max_retry_delay = self.config.max_retry_delay;
         let outcomes = stream::iter(events)
             .map(|event| {
@@ -212,6 +224,7 @@ impl OutboxWorker {
                         worker_id,
                         max_attempts,
                         max_retry_delay,
+                        lease,
                     )
                     .await
                 }
@@ -351,6 +364,7 @@ async fn process_event(
     worker_id: Uuid,
     max_attempts: u16,
     max_retry_delay: Duration,
+    lease: Duration,
 ) -> Result<ProcessResult, DatabaseError> {
     let operation: Result<ProcessResult, DispatchFailure> = async {
         let renewed = store
@@ -360,7 +374,24 @@ async fn process_event(
         if !renewed {
             return Ok(ProcessResult::NoChange);
         }
-        match dispatcher.dispatch(&event, worker_id).await? {
+        let dispatch = dispatcher.dispatch(&event, worker_id);
+        tokio::pin!(dispatch);
+        let interval = (lease / 3).max(Duration::from_millis(1));
+        let outcome = loop {
+            tokio::select! {
+                result=&mut dispatch => break result?,
+                _=time::sleep(interval)=>{
+                    match time::timeout(interval,store.renew_claim(event.id,worker_id)).await {
+                        Ok(Ok(true))=>{},
+                        _=>{
+                            tracing::warn!(target: "histae", event_code="outbox_lease_lost");
+                            return Ok(ProcessResult::NoChange);
+                        }
+                    }
+                }
+            }
+        };
+        match outcome {
             DispatchOutcome::Deferred => Ok(ProcessResult::Deferred),
             DispatchOutcome::Completed => {
                 let completed = store
@@ -684,6 +715,29 @@ mod tests {
             MaintenanceTracker::new(Arc::new(NullMaintenanceStore)),
             config,
         )
+    }
+
+    #[tokio::test]
+    async fn losing_a_lease_during_dispatch_prevents_acknowledgement() {
+        let store = Arc::new(FakeStore::new(vec![event()]));
+        let dispatcher =
+            Arc::new(FakeDispatcher::new(FakeDispatch::Complete).delayed(Duration::from_secs(5)));
+        let mut settings = config();
+        settings.lock_timeout = Duration::from_millis(90);
+        let mut worker = worker(store.clone(), dispatcher.clone(), settings);
+        let revoke = async {
+            while dispatcher.calls.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+            store.renew.store(false, Ordering::SeqCst);
+        };
+        let (result, ()) = time::timeout(Duration::from_secs(2), async {
+            tokio::join!(worker.run_once(Utc::now()), revoke)
+        })
+        .await
+        .expect("lease loss interrupts dispatch");
+        assert_eq!(result.expect("batch").completed, 0);
+        assert_eq!(store.complete_calls.load(Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

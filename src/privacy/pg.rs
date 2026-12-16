@@ -82,7 +82,11 @@ impl PrivacyStore for PgPrivacyStore {
         })
     }
 
-    fn blocked_users(&self, blocker_id: Uuid) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>> {
+    fn blocked_users(
+        &self,
+        blocker_id: Uuid,
+        page: crate::privacy::domain::BlockPage,
+    ) -> PrivacyStoreFuture<'_, Vec<BlockedUserRow>> {
         Box::pin(async move {
             let rows = sqlx::query(
                 "SELECT block.blocked_id AS user_id, profile.firstname,
@@ -92,9 +96,14 @@ impl PrivacyStore for PgPrivacyStore {
                    AND EXISTS (SELECT 1 FROM user_account
                                WHERE user_id = block.blocked_id AND deleted_at IS NULL)
                  WHERE block.blocker_id = $1
-                 ORDER BY block.created_at DESC",
+                   AND ($2::timestamptz IS NULL OR block.created_at < $2 OR
+                        (block.created_at=$2 AND block.blocked_id>$3))
+                 ORDER BY block.created_at DESC, block.blocked_id ASC LIMIT $4",
             )
             .bind(blocker_id)
+            .bind(page.before.map(|key| key.0))
+            .bind(page.before.map(|key| key.1))
+            .bind(i64::from(page.limit) + 1)
             .fetch_all(self.database.pool())
             .await
             .map_err(map_sqlx_error)?;

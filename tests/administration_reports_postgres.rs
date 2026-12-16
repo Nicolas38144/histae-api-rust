@@ -169,7 +169,53 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
                 .await?;
         drop(connection);
         assert_eq!(match_status, "ended");
-        assert_eq!(privacy.blocked_users(reporter_id).await?.len(), 1);
+        assert_eq!(
+            privacy
+                .blocked_users(
+                    reporter_id,
+                    histae_api_rust::privacy::domain::BlockPage {
+                        limit: 100,
+                        before: None
+                    }
+                )
+                .await?
+                .len(),
+            1
+        );
+
+        use histae_api_rust::privacy::domain::BlockPage;
+        let page = BlockPage {
+            limit: 1,
+            before: None,
+        };
+        assert!(privacy.blocked_users(target_id, page).await?.is_empty());
+        sqlx::query(
+            "INSERT INTO user_block(blocker_id,blocked_id,created_at)
+                     SELECT $1,$2,created_at FROM user_block WHERE blocker_id=$1 AND blocked_id=$3",
+        )
+        .bind(reporter_id)
+        .bind(admin_id)
+        .bind(target_id)
+        .execute(database.acquire().await?.as_mut())
+        .await?;
+        let rows = privacy.blocked_users(reporter_id, page).await?;
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].user_id < rows[1].user_id);
+        let cursor = Some((rows[0].blocked_at, rows[0].user_id));
+        privacy.unblock(reporter_id, rows[0].user_id).await?;
+        assert!(privacy.block(reporter_id, rows[0].user_id).await?);
+        let next = privacy
+            .blocked_users(
+                reporter_id,
+                BlockPage {
+                    before: cursor,
+                    ..page
+                },
+            )
+            .await?;
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].user_id, rows[1].user_id);
+        privacy.unblock(reporter_id, admin_id).await?;
 
         let reports = PgReportStore::new(database.clone());
         let report = ReportRecord {

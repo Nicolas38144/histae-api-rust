@@ -84,23 +84,23 @@ Pour les privilèges des rôles, suivre [Rôles PostgreSQL](../docs/database/pos
 
 ## Valkey, S3 et codec
 
-Préparer la [pile dev](../docs/deployment/container-deployment.md#developpement-local), son bucket privé et
-les adresses accessibles depuis l’hôte dans `.env`. Installer les dépendances du codec :
+Les tests de panne interrompent une connexion TCP de test et publient un message
+mal formé sur le canal mobile. Utiliser uniquement le lanceur isolé, jamais une
+instance qui héberge des clients. Docker doit pouvoir exécuter les images du dépôt.
 
 ```bash
 pnpm --dir tools/photo-codec install --frozen-lockfile
 cargo test --locked --test photo_codec
-cargo test --locked --features redis-integration --test redis_integration
-cargo test --locked --features postgres-integration --test media_integration
+bash scripts/verify-local-services.sh
 ```
 
-Les fixtures doivent être locales. Si une suite utilise la file outbox de la pile dev, arrêter son
-worker pour qu’il ne consomme pas les événements de test ; préférer le lanceur isolé pour les suites SQL.
-Vérifier les prérequis de chaque suite avant d’exécuter toutes les fonctionnalités :
-
-```bash
-cargo test --locked --all-targets --all-features
-```
+Le lanceur valide Compose avec un fichier temporaire, exécute promtool, crée
+Valkey et RustFS sur des ports éphémères de bouclage, teste le quota, les
+abonnements et les URL privées, puis arrête ses propres conteneurs. Il positionne
+`HISTAE_TEST_VALKEY_ISOLATED=true` uniquement pour cette cible jetable.
+La suite SQL de `media_integration` est exécutée par le lanceur PostgreSQL.
+Ne pas lancer globalement `cargo test --all-features` contre un `.env` local.
+Les suites de création de bases et les suites applicatives requièrent des rôles différents.
 
 ## Vérificateur des achats et supervision
 

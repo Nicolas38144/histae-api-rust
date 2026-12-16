@@ -123,29 +123,46 @@ impl StoreRepository {
             .map_err(map_sqlx_error)
             .map_err(Into::into)
     }
-    pub async fn account(&self, user_id: Uuid) -> Result<StoreAccount, StoreError> {
-        let id = Uuid::new_v4();
-        let google = sha256_hex(format!("histae-play:{id}").as_bytes());
-        let row = sqlx::query(UPSERT_ACCOUNT_SQL)
-            .bind(id)
-            .bind(user_id)
-            .bind(google)
-            .fetch_optional(self.database.pool())
+    /// Recheck eligibility after acquiring the same owner lock used by payment
+    /// persistence. Returning a binding is not a reservation at either store.
+    pub async fn purchase_account(&self, user_id: Uuid) -> Result<StoreAccount, StoreError> {
+        self.database
+            .transaction(|connection| {
+                Box::pin(async move {
+                    sqlx::query_scalar::<_, Uuid>(
+                        "SELECT user_id FROM user_account WHERE user_id=$1
+                           AND deleted_at IS NULL AND NOT is_banned FOR UPDATE",
+                    )
+                    .bind(user_id)
+                    .fetch_optional(&mut *connection)
+                    .await
+                    .map_err(map_sqlx_error)?
+                    .ok_or(StoreError::AccountUnavailable)?;
+                    let busy: bool = sqlx::query_scalar(PURCHASE_BUSY_SQL)
+                        .bind(user_id)
+                        .fetch_one(&mut *connection)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                    if busy {
+                        return Err(StoreError::AlreadySubscribed);
+                    }
+                    let id = Uuid::new_v4();
+                    let google = sha256_hex(format!("histae-play:{id}").as_bytes());
+                    let row = sqlx::query(UPSERT_ACCOUNT_SQL)
+                        .bind(id)
+                        .bind(user_id)
+                        .bind(google)
+                        .fetch_optional(connection)
+                        .await
+                        .map_err(map_sqlx_error)?
+                        .ok_or(StoreError::AccountUnavailable)?;
+                    Ok(StoreAccount {
+                        id: row.try_get("id").map_err(map_sqlx_error)?,
+                        google_id: row.try_get("google_account_id").map_err(map_sqlx_error)?,
+                    })
+                })
+            })
             .await
-            .map_err(map_sqlx_error)?
-            .ok_or(StoreError::AccountUnavailable)?;
-        Ok(StoreAccount {
-            id: row.try_get("id").map_err(map_sqlx_error)?,
-            google_id: row.try_get("google_account_id").map_err(map_sqlx_error)?,
-        })
-    }
-    pub async fn purchase_allowed(&self, user_id: Uuid) -> Result<bool, StoreError> {
-        let busy: bool = sqlx::query_scalar(PURCHASE_BUSY_SQL)
-            .bind(user_id)
-            .fetch_one(self.database.pool())
-            .await
-            .map_err(map_sqlx_error)?;
-        Ok(!busy)
     }
     pub async fn apply(
         &self,
@@ -354,11 +371,8 @@ impl super::StorePersistence for StoreRepository {
     fn observed_at(&self) -> super::StoreFuture<'_, DateTime<Utc>> {
         Box::pin(StoreRepository::observed_at(self))
     }
-    fn account(&self, user: Uuid) -> super::StoreFuture<'_, StoreAccount> {
-        Box::pin(StoreRepository::account(self, user))
-    }
-    fn purchase_allowed(&self, user: Uuid) -> super::StoreFuture<'_, bool> {
-        Box::pin(StoreRepository::purchase_allowed(self, user))
+    fn purchase_account(&self, user: Uuid) -> super::StoreFuture<'_, StoreAccount> {
+        Box::pin(StoreRepository::purchase_account(self, user))
     }
     fn apply(
         &self,

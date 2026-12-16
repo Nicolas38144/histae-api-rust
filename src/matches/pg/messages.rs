@@ -5,6 +5,7 @@ use crate::matches::domain::{
     CursorMessageRow, MatchCommandResult, MessageCreation, MessageCreationResult, MessageRead,
     MessageRecord, PageCursor,
 };
+use crate::matches::store::MatchActor;
 use crate::matches::store::MatchStoreError;
 use crate::matches::store::{MatchMessageStore, MatchStoreFuture};
 use crate::notifications::{domain::NotificationIntent, enqueue_notification};
@@ -26,7 +27,7 @@ impl MatchMessageStore for PgMatchMessageRepository {
     fn messages_for_user(
         &self,
         match_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
         limit: u32,
         offset: u32,
         cursor: Option<PageCursor>,
@@ -36,7 +37,7 @@ impl MatchMessageStore for PgMatchMessageRepository {
                 .transaction(|connection| {
                     Box::pin(async move {
                         if let MatchCommandResult::Unavailable(reason) =
-                            lock_available_match(connection, match_id, user_id).await?
+                            lock_available_match(connection, match_id, actor).await?
                         {
                             return Ok(MatchCommandResult::Unavailable(reason));
                         }
@@ -78,7 +79,7 @@ impl MatchMessageStore for PgMatchMessageRepository {
         &self,
         message_id: Uuid,
         match_id: Uuid,
-        sender_id: Uuid,
+        actor: MatchActor,
         content: String,
         idempotency_key: Uuid,
     ) -> MatchStoreFuture<'_, MessageCreationResult> {
@@ -86,9 +87,10 @@ impl MatchMessageStore for PgMatchMessageRepository {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
+                        let sender_id = actor.user_id;
                         // Replays must obey the same access rules after a match ends.
                         let available =
-                            match lock_available_match(connection, match_id, sender_id).await? {
+                            match lock_available_match(connection, match_id, actor).await? {
                                 MatchCommandResult::Available(record) => record,
                                 MatchCommandResult::Unavailable(reason) => {
                                     return Ok(MessageCreationResult::Unavailable(reason));
@@ -186,14 +188,14 @@ impl MatchMessageStore for PgMatchMessageRepository {
         &self,
         match_id: Uuid,
         message_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
     ) -> MatchStoreFuture<'_, MatchCommandResult<Option<MessageRead>>> {
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
                         let available =
-                            match lock_available_match(connection, match_id, user_id).await? {
+                            match lock_available_match(connection, match_id, actor).await? {
                                 MatchCommandResult::Available(record) => record,
                                 MatchCommandResult::Unavailable(reason) => {
                                     return Ok(MatchCommandResult::Unavailable(reason));
@@ -205,7 +207,7 @@ impl MatchMessageStore for PgMatchMessageRepository {
                         )
                         .bind(message_id)
                         .bind(match_id)
-                        .bind(user_id)
+                        .bind(actor.user_id)
                         .execute(&mut *connection)
                         .await
                         .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
@@ -225,14 +227,14 @@ impl MatchMessageStore for PgMatchMessageRepository {
         &self,
         match_id: Uuid,
         message_id: Uuid,
-        user_id: Uuid,
+        actor: MatchActor,
     ) -> MatchStoreFuture<'_, MatchCommandResult<Option<MessageRead>>> {
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
                         let available =
-                            match lock_available_match(connection, match_id, user_id).await? {
+                            match lock_available_match(connection, match_id, actor).await? {
                                 MatchCommandResult::Available(record) => record,
                                 MatchCommandResult::Unavailable(reason) => {
                                     return Ok(MatchCommandResult::Unavailable(reason));
@@ -258,7 +260,7 @@ impl MatchMessageStore for PgMatchMessageRepository {
                         )
                         .bind(match_id)
                         .bind(message_id)
-                        .bind(user_id)
+                        .bind(actor.user_id)
                         .fetch_one(&mut *connection)
                         .await
                         .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
@@ -300,7 +302,7 @@ async fn find_idempotent_message(
            AND NOT EXISTS (
              SELECT 1 FROM user_account
              WHERE user_id IN (match_record.user1_id, match_record.user2_id)
-               AND deleted_at IS NOT NULL
+               AND (deleted_at IS NOT NULL OR is_banned)
            )",
     )
     .bind(sender_id)

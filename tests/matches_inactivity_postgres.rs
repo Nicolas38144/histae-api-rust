@@ -3,6 +3,12 @@
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
+use match_actor::actor;
+
 use chrono::{DateTime, TimeDelta, Utc};
 use histae_api_rust::{
     config::{AppConfig, Environment},
@@ -60,6 +66,7 @@ impl Fixture {
             .bind(format!("inactivity-{user}"))
             .execute(&mut *transaction)
             .await?;
+            match_session::open_session(&mut transaction, user).await?;
             sqlx::query(
                 "INSERT INTO user_profile(user_id,firstname,birthdate,sex)
                  VALUES($1,'Inactivity test',DATE '2000-01-01','female')",
@@ -101,11 +108,11 @@ impl Fixture {
             })
             .await?;
         assert_eq!(
-            matches.record_continuation(id, users[0], 1).await?,
+            matches.record_continuation(id, actor(users[0]), 1).await?,
             ContinuationResult::Pending
         );
         assert_eq!(
-            matches.record_continuation(id, users[1], 1).await?,
+            matches.record_continuation(id, actor(users[1]), 1).await?,
             ContinuationResult::Confirmed
         );
         Ok(Self {
@@ -149,7 +156,13 @@ impl Fixture {
     async fn send(&self, user: Uuid, key: Uuid) -> TestResult<MessageCreationResult> {
         Ok(self
             .messages
-            .create_message(Uuid::new_v4(), self.id, user, "A new message".into(), key)
+            .create_message(
+                Uuid::new_v4(),
+                self.id,
+                actor(user),
+                "A new message".into(),
+                key,
+            )
             .await?)
     }
 
@@ -213,7 +226,7 @@ async fn archived_matches_reopen_only_on_new_messages_without_charging_again() -
             let before = fixture.expiry().await?;
             let messages = fixture
                 .messages
-                .messages_for_user(fixture.id, fixture.users[0], 20, 0, None)
+                .messages_for_user(fixture.id, actor(fixture.users[0]), 20, 0, None)
                 .await?;
             assert!(matches!(messages, MatchCommandResult::Available(_)));
             assert_eq!(
@@ -254,7 +267,7 @@ async fn archived_matches_reopen_only_on_new_messages_without_charging_again() -
             assert_eq!(
                 fixture
                     .matches
-                    .record_continuation(fixture.id, fixture.users[0], 1)
+                    .record_continuation(fixture.id, actor(fixture.users[0]), 1)
                     .await?,
                 ContinuationResult::AlreadyConfirmed
             );
@@ -336,7 +349,7 @@ async fn inactivity_deadline_revokes_access_and_purges_without_an_extra_retentio
         let sent = fixture.send(fixture.users[1], Uuid::new_v4()).await?;
         assert!(matches!(sent, MessageCreationResult::Unavailable(_)));
         let messages = fixture.messages
-            .messages_for_user(fixture.id, fixture.users[0], 20, 0, None).await?;
+            .messages_for_user(fixture.id, actor(fixture.users[0]), 20, 0, None).await?;
         assert!(matches!(messages, MatchCommandResult::Unavailable(_)));
         let result = fixture.maintain(Utc::now(), 1, 30).await?;
         assert_eq!(result.purged, 1);
@@ -383,7 +396,7 @@ async fn a_message_holding_the_match_lock_is_not_purged_by_a_stale_maintenance_s
                 .create_message(
                     Uuid::new_v4(),
                     id,
-                    user,
+                    actor(user),
                     "A timely message".into(),
                     Uuid::new_v4(),
                 )

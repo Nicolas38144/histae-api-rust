@@ -48,10 +48,7 @@ impl StoreBillingService {
         provider: StoreProvider,
     ) -> Result<PurchaseIntent, StoreError> {
         self.enabled(provider)?;
-        if !self.repository.purchase_allowed(user).await? {
-            return Err(StoreError::AlreadySubscribed);
-        }
-        let account = self.repository.account(user).await?;
+        let account = self.repository.purchase_account(user).await?;
         let offers = self.products(provider)?;
         Ok(PurchaseIntent {
             provider,
@@ -230,10 +227,7 @@ mod tests {
         fn observed_at(&self) -> StoreFuture<'_, DateTime<Utc>> {
             Box::pin(async { Ok(Utc::now()) })
         }
-        fn account(&self, _user: Uuid) -> StoreFuture<'_, StoreAccount> {
-            Box::pin(async { Err(StoreError::Unavailable) })
-        }
-        fn purchase_allowed(&self, _user: Uuid) -> StoreFuture<'_, bool> {
+        fn purchase_account(&self, _user: Uuid) -> StoreFuture<'_, StoreAccount> {
             Box::pin(async { Err(StoreError::Unavailable) })
         }
         fn apply(

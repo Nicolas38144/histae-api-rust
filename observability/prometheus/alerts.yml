@@ -193,3 +193,16 @@ groups:
         annotations:
           summary: Store billing verification contains failed jobs
           runbook_url: docs/features/store-billing.md#exploitation
+  - name: histae-realtime
+    rules:
+      - alert: HistaeRealtimeDisconnected
+        expr: histae_realtime_relay_up == 0
+        for: 1m
+        labels: { severity: critical, component: realtime }
+        annotations:
+          summary: Mobile event subscription is unavailable
+      - alert: HistaeRealtimeLoss
+        expr: increase(histae_realtime_overflow_total[5m]) + increase(histae_realtime_invalid_total[5m]) + increase(histae_sse_lagged_total[5m]) > 0
+        labels: { severity: warning, component: realtime }
+        annotations:
+          summary: Mobile streams required resynchronization

@@ -1,3 +1,4 @@
+use crate::matches::store::MatchActor;
 use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
@@ -11,10 +12,11 @@ use crate::matches::store::MatchStoreError;
 pub(super) async fn record_reveal(
     connection: &mut PgConnection,
     match_id: Uuid,
-    user_id: Uuid,
+    actor: MatchActor,
     consent: PhotoRevealConsent,
 ) -> Result<MatchCommandResult<bool>, MatchStoreError> {
-    let record = match lock_available_match(connection, match_id, user_id).await? {
+    let user_id = actor.user_id;
+    let record = match lock_available_match(connection, match_id, actor).await? {
         MatchCommandResult::Available(record) => record,
         MatchCommandResult::Unavailable(reason) => {
             return Ok(MatchCommandResult::Unavailable(reason));

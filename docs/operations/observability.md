@@ -286,3 +286,37 @@ Voir le [guide complet](../features/sms-safety.md) pour le mode secours et les l
 ## Achats natifs
 
 File outbox `store_billing`, acquittements Google et relectures en retard : [runbook](../features/store-billing.md#exploitation).
+
+## Relais des événements mobiles
+
+Le probe HTTP de readiness continue de tester les commandes Valkey nécessaires
+aux quotas. Une panne isolée d’abonnement ne retire pas des endpoints HTTP
+utilisables du trafic. Une nouvelle ouverture SSE reçoit 503 pendant cette
+panne. Une panne de commandes reste soumise à la politique de refus des quotas.
+
+| Mesure | Utilisation |
+|---|---|
+| `histae_realtime_relay_up` | État du relais de l’instance API, distinct du PING de commandes |
+| `histae_realtime_interruptions_total`, `histae_realtime_reconnects_total`, `histae_realtime_reconnect_errors_total` | Coupures, retours et échecs de réabonnement |
+| `histae_realtime_overflow_total`, `histae_realtime_invalid_total` | Débordement du tampon de 256 messages et événement non interprétable |
+| `histae_sse_active`, `histae_sse_lagged_total`, `histae_sse_rejected_total` | Occupation, retard dépassant 128 événements et refus |
+| `histae_realtime_published_total`, `histae_realtime_publication_errors_total` | Publications du processus et échecs après éventuel rejeu technique |
+
+Ces métriques ne portent aucun identifiant de compte ou de match. Le listener
+de métriques de l’API ne collecte pas les compteurs d’un autre processus.
+Vérifier également le retard et les échecs définitifs de l’outbox.
+
+`HistaeRealtimeDisconnected` signale un relais à zéro pendant une minute.
+Contrôler le réseau interne, TLS et l’autorisation SUBSCRIBE du canal mobile.
+La sonde demande un acquittement sur ce socket toutes les dix secondes.
+La reprise commence à 250 ms, double jusqu’à 10 s et ajoute moins de 50 %
+d’aléa. Vérifier la remontée du relais puis une publication avec deux
+clients de test. `HistaeRealtimeLoss` signale des pertes connues sur cinq
+minutes. Séparer la saturation globale des clients trop lents avant toute
+modification de capacité. Une reconnexion déclenche une relecture HTTP.
+
+Les plafonds de 512 flux par processus et trois par compte sont locaux.
+Le service Compose API est unique par pile. Avec N réplicas, un compte
+peut ouvrir jusqu’à 3 × N flux. Une limite globale demanderait un bail
+distribué, son renouvellement et une politique de partition. Ne pas présenter
+ce plafond local comme une garantie globale contre les abus.

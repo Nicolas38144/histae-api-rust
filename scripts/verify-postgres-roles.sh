@@ -19,7 +19,14 @@ trap cleanup EXIT
 
 command -v openssl >/dev/null
 docker image inspect "$ROLE_TEST_IMAGE" >/dev/null
-docker image inspect "$ROLE_TEST_API_IMAGE" >/dev/null
+network=(--network none)
+if [[ -n ${HISTAE_ROLE_NATIVE_MIGRATOR:-} ]]; then
+  native=$(realpath "$HISTAE_ROLE_NATIVE_MIGRATOR")
+  [[ -x $native ]] || exit 1
+  network=(--publish 127.0.0.1::5432)
+else
+  docker image inspect "$ROLE_TEST_API_IMAGE" >/dev/null
+fi
 umask 077
 {
   printf 'POSTGRES_DB=histae-roles-test\nPOSTGRES_USER=histae_admin\n'
@@ -31,7 +38,7 @@ umask 077
   printf 'HISTAE_BOOTSTRAP_MAINTENANCE_PASSWORD=%s\n' "$(openssl rand -hex 32)"
 } > "$ROLE_TEST_DIRECTORY/postgres.env"
 
-docker run -d --name "$ROLE_TEST_CONTAINER" --network none \
+docker run -d --name "$ROLE_TEST_CONTAINER" "${network[@]}" \
   --env-file "$ROLE_TEST_DIRECTORY/postgres.env" \
   --tmpfs /var/lib/postgresql:rw,size=512m \
   --mount "type=bind,src=$PROJECT_DIR/db,dst=/etc/histae/db,readonly" \
@@ -76,6 +83,16 @@ as_role() {
 } > "$ROLE_TEST_DIRECTORY/migrate.env"
 migrate() {
   local phase=$1
+  if [[ -n ${HISTAE_ROLE_NATIVE_MIGRATOR:-} ]]; then
+    (
+      cd "$ROLE_TEST_DIRECTORY"
+      while IFS= read -r entry; do export "$entry"; done < migrate.env
+      address=$(docker port "$ROLE_TEST_CONTAINER" 5432/tcp)
+      export POSTGRES_PORT="${address##*:}"
+      "$native"
+    )
+    return
+  fi
   if ! docker run --rm --network "container:$ROLE_TEST_CONTAINER" \
     --env-file "$ROLE_TEST_DIRECTORY/migrate.env" --user 1000:1000 \
     --read-only --cap-drop ALL --security-opt no-new-privileges:true \

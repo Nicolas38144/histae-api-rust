@@ -164,14 +164,26 @@ fn payload_string(
 #[derive(Clone)]
 pub struct MobileDeliveryService {
     realtime: RealtimeService,
+    durable_invalidations: bool,
 }
 
 impl MobileDeliveryService {
     pub fn new(realtime: RealtimeService) -> Self {
-        Self { realtime }
+        Self {
+            realtime,
+            durable_invalidations: false,
+        }
+    }
+
+    pub fn with_durable_invalidations(mut self) -> Self {
+        self.durable_invalidations = true;
+        self
     }
 
     pub async fn matches_invalidated(&self, user_ids: [Uuid; 2]) {
+        if self.durable_invalidations {
+            return;
+        }
         self.deliver(
             &user_ids,
             MobileEventType::MatchesInvalidated,
@@ -211,6 +223,14 @@ impl MatchEventPublisher for MobileDeliveryService {
         update: MatchUpdate,
     ) -> MatchEventFuture<'a> {
         Box::pin(async move {
+            if self.durable_invalidations
+                && matches!(
+                    update,
+                    MatchUpdate::Ended | MatchUpdate::PhotosRevealed(false)
+                )
+            {
+                return;
+            }
             let (name, value) = match update {
                 MatchUpdate::PhotosRevealed(value) => ("photos_revealed", Value::Bool(value)),
                 MatchUpdate::MatchConfirmed(value) => ("match_confirmed", Value::Bool(value)),
@@ -288,6 +308,56 @@ impl crate::billing::stores::StoreEvents for MobileDeliveryService {
 
 fn json_value(id: Uuid) -> Value {
     Value::String(id.hyphenated().to_string())
+}
+
+impl OutboxHandler for MobileDeliveryService {
+    fn handle<'a>(&'a self, event: &'a OutboxEvent, _worker: Uuid) -> DispatchFuture<'a> {
+        Box::pin(async move {
+            let user_id = event
+                .payload
+                .get("user_id")
+                .and_then(Value::as_str)
+                .and_then(|id| Uuid::parse_str(id).ok())
+                .ok_or_else(|| DispatchFailure::permanent("realtime_invalid_recipient"))?;
+            let occurred_at = event
+                .payload
+                .get("occurred_at")
+                .and_then(Value::as_str)
+                .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
+                .ok_or_else(|| DispatchFailure::permanent("realtime_invalid_time"))?;
+            let mut data = serde_json::Map::new();
+            let kind = if let Some(id) = event.payload.get("match_id") {
+                let id = id
+                    .as_str()
+                    .and_then(|s| Uuid::parse_str(s).ok())
+                    .ok_or_else(|| DispatchFailure::permanent("realtime_invalid_match"))?;
+                data.insert("match_id".into(), json_value(id));
+                if event.payload.get("status").and_then(Value::as_str) == Some("ended") {
+                    data.insert("status".into(), Value::String("ended".into()));
+                } else if event.payload.get("photos_revealed") == Some(&Value::Bool(false)) {
+                    data.insert("photos_revealed".into(), Value::Bool(false));
+                } else {
+                    return Err(DispatchFailure::permanent("realtime_invalid_change"));
+                }
+                MobileEventType::MatchUpdated
+            } else {
+                MobileEventType::MatchesInvalidated
+            };
+            self.realtime
+                .publish(super::sse::MobileEvent {
+                    id: event.id.to_string(),
+                    user_id: user_id.to_string(),
+                    kind,
+                    occurred_at: occurred_at
+                        .with_timezone(&Utc)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    data,
+                })
+                .await
+                .map_err(|_| DispatchFailure::transient("realtime_unavailable"))?;
+            Ok(DispatchOutcome::Completed)
+        })
+    }
 }
 
 #[cfg(test)]

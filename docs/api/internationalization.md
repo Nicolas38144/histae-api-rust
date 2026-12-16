@@ -41,7 +41,7 @@ Content-Type: application/json
 | `GET`, `PUT /api/users/me/consents` | URL et langue réelle du document proposé, langue historique du consentement. |
 | `POST /api/auth/otp/send` | Texte SMS dans la langue négociée ; numéros français `+33` uniquement, comme auparavant. |
 | `POST`, `GET /api/users/me/devices` | Préférence facultative `language` par appareil. |
-| `GET /api/users/me/data-export` | Le fichier exporté conserve ses clés techniques et inclut la langue du compte, les preuves de consentement et les métadonnées d’appareil (sans jeton push). |
+| `GET /api/users/me/data-export` | Le fichier exporté conserve ses clés techniques et inclut la langue du compte, l’historique des choix avec leur version et langue enregistrées et les métadonnées d’appareil (sans jeton push). |
 
 Les notifications push sont localisées à la livraison ; le flux SSE reste un protocole technique sans traduction.
 
@@ -73,7 +73,7 @@ Seuls les catalogues publics sont mis en cache en mémoire, pendant 15 secondes.
 
 ## Documents et consentements
 
-`document_language` indique la langue **réellement disponible** du document à l’URL fournie. `accepted_document_language` indique la langue enregistrée avec le consentement existant ; ce champ est absent avant toute décision. La version documentaire reste commune aux quatre traductions et doit être augmentée lors d’un changement juridique de fond.
+`document_language` indique la langue **réellement disponible** du document à l’URL fournie. `accepted_document_language` indique la langue enregistrée avec le consentement existant ; ce champ est absent avant toute décision. La version documentaire reste commune aux quatre traductions. Changer la version à chaque modification du texte publié, traduction comprise.
 
 Pour les chemins juridiques connus sur `histae.com` / `www.histae.com`, l’API sélectionne le chemin existant `/fr/…`, `/en/…`, `/es/…` ou `/it/…`. Les URL personnalisées gardent leur langue française, sauf configuration explicite :
 
@@ -84,7 +84,21 @@ SENSITIVE_DATA_CONSENT_URL_EN=https://example.org/en/sensitive-data
 LOCATION_CONSENT_URL_EN=https://example.org/en/location
 ```
 
-Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). Le document effectivement présenté est enregistré à chaque nouvelle décision. Répéter une même décision/version conserve la preuve initiale, y compris sa langue. Les traductions juridiques doivent rester cohérentes avec la version validée ; la préférence linguistique ne vaut pas consentement.
+Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). La préférence linguistique ne vaut pas consentement.
+
+Une acceptation explicite porte sur une édition et sa traduction. Rejouer
+un accord identique conserve la preuve précédente. Confirmer explicitement
+la même édition dans une autre traduction crée une nouvelle décision et
+conserve la première dans l’historique. Un rejeu par un client historique
+ne change pas la traduction d’une décision identique. Pour ces clients, les
+métadonnées enregistrées côté serveur ne prouvent pas le texte présenté.
+
+Dans la réponse de consentement, seul `document_confirmed: true` identifie
+une acceptation explicite versionnée. La section `legal_choices` de l’export
+fournit les décisions, éditions, langues et dates sans ce marqueur. Ne pas
+en déduire qu’une édition historique a été présentée. Voir la
+[transition des clients](mobile-transition.md) et la
+[publication coordonnée des versions](../database/adoption.md).
 
 ## OTP et push
 

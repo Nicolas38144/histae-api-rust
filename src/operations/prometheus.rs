@@ -128,6 +128,50 @@ pub fn render_snapshot(
     ] {
         counter(&mut output, name, help, value, "");
     }
+    use crate::notifications::sse;
+    use std::sync::atomic::Ordering::Relaxed;
+    gauge(
+        &mut output,
+        "histae_realtime_relay_up",
+        "Current subscription generation is live.",
+        sse::RELAY_UP.load(Relaxed) as f64,
+        "",
+    );
+    gauge(
+        &mut output,
+        "histae_sse_active",
+        "Admitted HTTP streams.",
+        sse::ACTIVE.load(Relaxed) as f64,
+        "",
+    );
+    for (name, metric) in [
+        ("histae_realtime_published_total", &sse::PUBLISHED),
+        (
+            "histae_realtime_publication_errors_total",
+            &sse::PUBLICATION_ERRORS,
+        ),
+        (
+            "histae_realtime_reconnect_errors_total",
+            &sse::RECONNECT_ERRORS,
+        ),
+        ("histae_realtime_interruptions_total", &sse::INTERRUPTIONS),
+        ("histae_realtime_reconnects_total", &sse::RECONNECTS),
+        ("histae_realtime_invalid_total", &sse::INVALID),
+        (
+            "histae_realtime_overflow_total",
+            &crate::infra::redis::SUBSCRIBER_OVERFLOW,
+        ),
+        ("histae_sse_lagged_total", &sse::LAGGED),
+        ("histae_sse_rejected_total", &sse::REJECTED),
+    ] {
+        counter(
+            &mut output,
+            name,
+            "Process-local realtime counter.",
+            metric.load(Relaxed),
+            "",
+        );
+    }
     for route in &snapshot.http {
         let labels = format!(
             "method=\"{}\",route=\"{}\"",

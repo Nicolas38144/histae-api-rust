@@ -78,54 +78,212 @@ pub struct RealtimeService {
     inner: Arc<RealtimeInner>,
 }
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+pub(crate) static INTERRUPTIONS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RECONNECTS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static PUBLISHED: AtomicU64 = AtomicU64::new(0);
+pub(crate) static PUBLICATION_ERRORS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RECONNECT_ERRORS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static RELAY_UP: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ACTIVE: AtomicU64 = AtomicU64::new(0);
+pub(crate) static LAGGED: AtomicU64 = AtomicU64::new(0);
+pub(crate) static INVALID: AtomicU64 = AtomicU64::new(0);
+pub(crate) static REJECTED: AtomicU64 = AtomicU64::new(0);
+
 struct RealtimeInner {
     shutdown: CancellationToken,
     redis: RedisService,
-    events: broadcast::Sender<MobileEvent>,
-    _subscription: Option<RedisSubscription>,
-    relay: Option<JoinHandle<()>>,
+    relay: Arc<Relay>,
+    task: Option<JoinHandle<()>>,
+}
+
+struct Relay {
+    generation: Mutex<CancellationToken>,
+    admission: Arc<StreamAdmission>,
+    // Explicit observers only. HTTP connections subscribe by recipient.
+    observers: broadcast::Sender<MobileEvent>,
+}
+
+impl Relay {
+    fn deliver(&self, event: MobileEvent) {
+        if let Ok(id) = Uuid::parse_str(&event.user_id)
+            && let Ok(users) = self.admission.users.lock()
+            && let Some((_, sender)) = users.get(&id)
+        {
+            let _ = sender.send(event.clone());
+        }
+        if self.observers.receiver_count() > 0 {
+            let _ = self.observers.send(event);
+        }
+    }
+
+    async fn supervise(
+        &self,
+        redis: RedisService,
+        mut subscription: RedisSubscription,
+        mut messages: mpsc::Receiver<String>,
+    ) {
+        loop {
+            let guard = subscription.lost.clone().drop_guard();
+            loop {
+                tokio::select! {
+                    biased;
+                    _=subscription.lost.cancelled()=>break,
+                    msg=messages.recv()=>{
+                        let Some(msg)=msg else {break};
+                        let Some(event)=parse_event(&msg) else {
+                            INVALID.fetch_add(1,Relaxed);
+                            break;
+                        };
+                        self.deliver(event);
+                    }
+                }
+            }
+            drop(guard);
+            RELAY_UP.store(0, Relaxed);
+            INTERRUPTIONS.fetch_add(1, Relaxed);
+            subscription.close().await;
+            let mut delay = 250u64;
+            loop {
+                let jitter = Uuid::new_v4().as_u128() as u64 % (delay / 2);
+                time::sleep(Duration::from_millis(delay + jitter)).await;
+                let (sender, receiver) = mpsc::channel(VALKEY_RELAY_CAPACITY);
+                match redis
+                    .subscribe(MOBILE_EVENTS_CHANNEL.to_owned(), sender)
+                    .await
+                {
+                    Ok(next) => {
+                        let Ok(mut generation) = self.generation.lock() else {
+                            return;
+                        };
+                        *generation = next.lost.clone();
+                        subscription = next;
+                        messages = receiver;
+                        RELAY_UP.store(1, Relaxed);
+                        RECONNECTS.fetch_add(1, Relaxed);
+                        break;
+                    }
+                    Err(error) => {
+                        RECONNECT_ERRORS.fetch_add(1, Relaxed);
+                        tracing::warn!(target: "histae",
+                            event_code = "realtime_resubscribe_failed",
+                            error_code = error.safe_code()
+                        );
+                        delay = (delay * 2).min(10_000);
+                    }
+                }
+            }
+        }
+    }
 }
 
 impl Drop for RealtimeInner {
     fn drop(&mut self) {
-        if let Some(relay) = self.relay.take() {
-            relay.abort();
+        self.shutdown.cancel();
+        if let Some(task) = self.task.take() {
+            task.abort();
         }
     }
 }
 
 impl RealtimeService {
     pub async fn connect(redis: RedisService) -> Result<Self, RedisError> {
-        let (events, _) = broadcast::channel(BROADCAST_CAPACITY);
-        let (subscription, relay) = if redis.enabled() {
-            let (sender, mut receiver) = mpsc::channel(VALKEY_RELAY_CAPACITY);
+        Self::start(redis, true).await
+    }
+
+    pub(crate) async fn publisher(redis: RedisService) -> Result<Self, RedisError> {
+        Self::start(redis, false).await
+    }
+
+    pub fn relay_available(&self) -> bool {
+        !self.inner.shutdown.is_cancelled()
+            && self
+                .inner
+                .relay
+                .generation
+                .lock()
+                .is_ok_and(|token| !token.is_cancelled())
+    }
+
+    async fn start(redis: RedisService, subscribe: bool) -> Result<Self, RedisError> {
+        let shutdown = CancellationToken::new();
+        let (observers, _) = broadcast::channel(BROADCAST_CAPACITY);
+        let relay = Arc::new(Relay {
+            generation: Mutex::new(CancellationToken::new()),
+            admission: Arc::new(StreamAdmission {
+                total: Arc::new(Semaphore::new(MAX_STREAMS_PER_INSTANCE)),
+                users: Mutex::default(),
+            }),
+            observers,
+        });
+        let task = if subscribe && redis.enabled() {
+            let (sender, receiver) = mpsc::channel(VALKEY_RELAY_CAPACITY);
             let subscription = redis
                 .subscribe(MOBILE_EVENTS_CHANNEL.to_owned(), sender)
                 .await?;
-            let local = events.clone();
-            let relay = tokio::spawn(async move {
-                while let Some(message) = receiver.recv().await {
-                    match parse_event(&message) {
-                        Some(event) => {
-                            let _ = local.send(event);
-                        }
-                        None => tracing::warn!(event_code = "realtime_event_invalid"),
-                    }
+            *relay
+                .generation
+                .lock()
+                .map_err(|_| RedisError::SubscriptionFailed)? = subscription.lost.clone();
+            let local = relay.clone();
+            let client = redis.clone();
+            let stop = shutdown.clone();
+            Some(tokio::spawn(async move {
+                tokio::select! {
+                    _=stop.cancelled()=>{},
+                    _=local.supervise(client,subscription,receiver)=>{},
                 }
-            });
-            (Some(subscription), Some(relay))
+            }))
         } else {
-            (None, None)
+            None
         };
+        if subscribe {
+            RELAY_UP.store(1, Relaxed);
+        } else {
+            relay
+                .generation
+                .lock()
+                .map_err(|_| RedisError::SubscriptionFailed)?
+                .cancel();
+        }
         Ok(Self {
             inner: Arc::new(RealtimeInner {
-                shutdown: CancellationToken::new(),
+                shutdown,
                 redis,
-                events,
-                _subscription: subscription,
                 relay,
+                task,
             }),
         })
+    }
+
+    pub(super) async fn publish(&self, event: MobileEvent) -> Result<(), RedisError> {
+        if self.inner.redis.enabled() {
+            let encoded = serde_json::to_string(&event).map_err(|_| RedisError::CommandFailed)?;
+            // The first write on a stale manager can initiate reconnection.
+            // Only retry the exact same event, never a quota or other mutation.
+            let publish = || self.inner.redis.publish(MOBILE_EVENTS_CHANNEL, &encoded);
+            let result = match publish().await {
+                Err(RedisError::CommandFailed) => publish().await,
+                result => result,
+            };
+            match result {
+                Ok(1..) => {
+                    PUBLISHED.fetch_add(1, Relaxed);
+                    Ok(())
+                }
+                Ok(0) => {
+                    PUBLICATION_ERRORS.fetch_add(1, Relaxed);
+                    Err(RedisError::SubscriptionFailed)
+                }
+                Err(error) => {
+                    PUBLICATION_ERRORS.fetch_add(1, Relaxed);
+                    Err(error)
+                }
+            }
+        } else {
+            self.inner.relay.deliver(event);
+            Ok(())
+        }
     }
 
     pub async fn emit(
@@ -146,22 +304,13 @@ impl RealtimeService {
                 occurred_at: occurred_at.clone(),
                 data: data.clone(),
             };
-            if self.inner.redis.enabled() {
-                let encoded =
-                    serde_json::to_string(&event).map_err(|_| RedisError::CommandFailed)?;
-                self.inner
-                    .redis
-                    .publish(MOBILE_EVENTS_CHANNEL, &encoded)
-                    .await?;
-            } else {
-                let _ = self.inner.events.send(event);
-            }
+            self.publish(event).await?;
         }
         Ok(())
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<MobileEvent> {
-        self.inner.events.subscribe()
+        self.inner.relay.observers.subscribe()
     }
 
     /// Close HTTP streams before draining the server and closing its database pools.
@@ -172,7 +321,10 @@ impl RealtimeService {
 
 fn parse_event(value: &str) -> Option<MobileEvent> {
     let event = serde_json::from_str::<MobileEvent>(value).ok()?;
-    if event.id.is_empty() || event.user_id.is_empty() || event.occurred_at.is_empty() {
+    if Uuid::parse_str(&event.id).is_err()
+        || Uuid::parse_str(&event.user_id).is_err()
+        || event.occurred_at.is_empty()
+    {
         return None;
     }
     Some(event)
@@ -211,21 +363,25 @@ pub struct SseHttpState {
     realtime: RealtimeService,
     sessions: Arc<dyn SessionActivity>,
     policy: SsePolicy,
-    admission: Arc<StreamAdmission>,
 }
 
 struct StreamAdmission {
     total: Arc<Semaphore>,
-    users: Mutex<HashMap<Uuid, usize>>,
+    users: Mutex<HashMap<Uuid, (usize, broadcast::Sender<MobileEvent>)>>,
 }
 
 impl StreamAdmission {
-    fn acquire(self: &Arc<Self>, user: Uuid) -> Result<StreamPermit, ApiError> {
+    fn acquire(
+        self: &Arc<Self>,
+        user: Uuid,
+    ) -> Result<(StreamPermit, broadcast::Receiver<MobileEvent>), ApiError> {
         let slot = Arc::clone(&self.total)
             .try_acquire_owned()
             .map_err(|_| ApiError::busy("event_stream_capacity_reached"))?;
         let mut users = self.users.lock().map_err(|_| ApiError::internal())?;
-        let active = users.entry(user).or_default();
+        let (active, sender) = users
+            .entry(user)
+            .or_insert_with(|| (0, broadcast::channel(BROADCAST_CAPACITY).0));
         if *active >= MAX_STREAMS_PER_USER {
             return Err(ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -235,11 +391,15 @@ impl StreamAdmission {
             .with_retry_after(5));
         }
         *active += 1;
-        Ok(StreamPermit {
-            admission: Arc::clone(self),
-            user,
-            _slot: slot,
-        })
+        ACTIVE.fetch_add(1, Relaxed);
+        Ok((
+            StreamPermit {
+                admission: Arc::clone(self),
+                user,
+                _slot: slot,
+            },
+            sender.subscribe(),
+        ))
     }
 }
 
@@ -255,8 +415,9 @@ impl Drop for StreamPermit {
             return;
         };
         if let std::collections::hash_map::Entry::Occupied(mut entry) = users.entry(self.user) {
-            *entry.get_mut() -= 1;
-            if *entry.get() == 0 {
+            ACTIVE.fetch_sub(1, Relaxed);
+            entry.get_mut().0 -= 1;
+            if entry.get().0 == 0 {
                 entry.remove();
             }
         }
@@ -269,10 +430,6 @@ impl SseHttpState {
             realtime,
             sessions,
             policy: SsePolicy::default(),
-            admission: Arc::new(StreamAdmission {
-                total: Arc::new(Semaphore::new(MAX_STREAMS_PER_INSTANCE)),
-                users: Mutex::default(),
-            }),
         }
     }
 }
@@ -288,9 +445,24 @@ async fn events(
     OnboardedMobile(identity): OnboardedMobile,
     Extension(state): Extension<SseHttpState>,
 ) -> Result<Sse<BoxStream<'static, Result<Event, Infallible>>>, ApiError> {
-    let permit = state.admission.acquire(identity.account.user_id)?;
+    let relay = &state.realtime.inner.relay;
+    let generation = relay
+        .generation
+        .lock()
+        .map_err(|_| ApiError::internal())?
+        .clone();
+    if generation.is_cancelled() || state.realtime.inner.shutdown.is_cancelled() {
+        REJECTED.fetch_add(1, Relaxed);
+        return Err(ApiError::busy("event_relay_unavailable"));
+    }
+    let (permit, receiver) = relay
+        .admission
+        .acquire(identity.account.user_id)
+        .inspect_err(|_| {
+            REJECTED.fetch_add(1, Relaxed);
+        })?;
     let stream = event_stream(
-        state.realtime.subscribe(),
+        receiver,
         state.sessions,
         identity.account.user_id,
         identity.session_id,
@@ -300,8 +472,11 @@ async fn events(
     );
     Ok(Sse::new(
         stream
+            .take_until(generation.cancelled_owned())
             .map(move |event| {
-                let _permit = &permit;
+                // The response can outlive the router that accepted it.
+                // Explicit shutdown and generation loss still close this stream.
+                let _lifetime = (&permit, &state.realtime);
                 event
             })
             .boxed(),
@@ -378,7 +553,7 @@ fn event_stream(
                             return Some((Ok(mobile_event(event)), state));
                         }
                         Ok(_) => {}
-                        Err(broadcast::error::RecvError::Lagged(_)) => return None,
+                        Err(broadcast::error::RecvError::Lagged(_)) => {LAGGED.fetch_add(1,Relaxed);return None;},
                         Err(broadcast::error::RecvError::Closed) => return None,
                     }
                 }
@@ -428,6 +603,51 @@ mod tests {
                 std::future::pending().await
             })
         }
+    }
+
+    #[tokio::test]
+    async fn targeted_fanout_isolates_lag_and_retires_idle_recipients() {
+        let local = RealtimeService::connect(RedisService::disabled())
+            .await
+            .expect("local");
+        let remote = RealtimeService::connect(RedisService::disabled())
+            .await
+            .expect("other instance");
+        let hot = Uuid::new_v4();
+        let admission = &local.inner.relay.admission;
+        let (slow, mut stalled) = admission.acquire(hot).expect("slow");
+        let (fast, mut live) = admission.acquire(hot).expect("fast");
+        let (third, _) = admission.acquire(hot).expect("third");
+        assert!(admission.acquire(hot).is_err());
+        assert!(remote.inner.relay.admission.acquire(hot).is_ok());
+        let mut others = (0..MAX_STREAMS_PER_INSTANCE - 3)
+            .map(|_| admission.acquire(Uuid::new_v4()).expect("slot"))
+            .collect::<Vec<_>>();
+        assert!(admission.acquire(Uuid::new_v4()).is_err());
+        let count = BROADCAST_CAPACITY * 4;
+        for _ in 0..count {
+            local
+                .emit(&[hot], MobileEventType::MatchesInvalidated, Map::new())
+                .await
+                .expect("emit");
+            assert_eq!(live.try_recv().expect("local").user_id, hot.to_string());
+        }
+        assert!(matches!(
+            stalled.try_recv(),
+            Err(broadcast::error::TryRecvError::Lagged(_))
+        ));
+        for (_, rx) in &mut others {
+            assert!(matches!(
+                rx.try_recv(),
+                Err(broadcast::error::TryRecvError::Empty)
+            ));
+        }
+        drop((slow, fast, third, others));
+        assert!(admission.users.lock().expect("registry").is_empty());
+        assert_eq!(
+            admission.total.available_permits(),
+            MAX_STREAMS_PER_INSTANCE
+        );
     }
 
     #[tokio::test]

@@ -73,6 +73,9 @@ fn local_config() -> Result<PostgresConfig, FixtureError> {
 
 #[tokio::test]
 async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error::Error>> {
+    let _ = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::ERROR)
+        .try_init();
     // The claim query intentionally sees the whole queue. A private database prevents this
     // test from claiming or completing unrelated events left by another run or the local API.
     let mut config = local_config()?;
@@ -86,6 +89,7 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
         .await?;
     config.database = name.clone();
     let result = AssertUnwindSafe(async {
+        assert_failed_initialization_rolls_back(&config).await?;
         // Use the real migrator, never fabricate schema history for a fixture.
         migrations::apply(&config).await?;
         let database = Database::connect(&config).await?;
@@ -93,7 +97,8 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
             assert_repeated_initialization_preserves_schema(&config, &database).await?;
             assert_event_identifiers(&config, &database).await?;
             assert_index_repair(&config, &database).await?;
-            assert_claim_protocol(&database).await
+            assert_claim_protocol(&database).await?;
+            assert_durable_revocation(&database).await
         })
         .catch_unwind()
         .await;
@@ -156,6 +161,24 @@ async fn assert_repeated_initialization_preserves_schema(
     database: &Database,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let initial = schema_snapshot(database).await?;
+    assert_eq!(
+        tokio::try_join!(migrations::apply(config), migrations::apply(config))?,
+        (0, 0)
+    );
+    let mut connection = database.acquire().await?;
+    let digest: String =
+        sqlx::query_scalar("SELECT checksum FROM histae_migration WHERE version=3")
+            .fetch_one(&mut *connection)
+            .await?;
+    sqlx::query("UPDATE histae_migration SET checksum='invalid' WHERE version=3")
+        .execute(&mut *connection)
+        .await?;
+    assert!(migrations::apply(config).await.is_err());
+    sqlx::query("UPDATE histae_migration SET checksum=$1 WHERE version=3")
+        .bind(digest)
+        .execute(&mut *connection)
+        .await?;
+    drop(connection);
     for _ in 0..2 {
         assert_eq!(migrations::apply(config).await?, 0);
         assert_eq!(schema_snapshot(database).await?, initial);
@@ -356,5 +379,147 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
     assert_eq!(reclaimed.len(), 1);
     assert_eq!(reclaimed[0].id, third.id);
     assert_eq!(reclaimed[0].attempts, 2);
+    Ok(())
+}
+
+async fn assert_failed_initialization_rolls_back(
+    config: &PostgresConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use sqlx::{Connection, PgConnection, postgres::PgConnectOptions};
+    let options = PgConnectOptions::new()
+        .host(&config.host)
+        .port(config.port)
+        .username(&config.user)
+        .password(config.password.expose_secret())
+        .database(&config.database);
+    let mut connection = PgConnection::connect_with(&options).await?;
+    sqlx::query("CREATE TABLE unexpected(id int)")
+        .execute(&mut connection)
+        .await?;
+    assert!(migrations::apply(config).await.is_err());
+    sqlx::query("DROP TABLE unexpected")
+        .execute(&mut connection)
+        .await?;
+    // Force an error in migration 003, after the base schema and ledger were created.
+    sqlx::query("CREATE TYPE legal_publication AS ENUM ('collision')")
+        .execute(&mut connection)
+        .await?;
+    assert!(migrations::apply(config).await.is_err());
+    let clean: bool = sqlx::query_scalar(
+        "SELECT to_regclass('user_account') IS NULL AND to_regclass('histae_migration') IS NULL",
+    )
+    .fetch_one(&mut connection)
+    .await?;
+    assert!(clean);
+    sqlx::query("DROP TYPE legal_publication")
+        .execute(&mut connection)
+        .await?;
+    connection.close().await?;
+    Ok(())
+}
+
+async fn assert_durable_revocation(database: &Database) -> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::{
+        infra::redis::RedisService,
+        notifications::{
+            delivery::MobileDeliveryService,
+            sse::{MobileEventType, RealtimeService},
+        },
+        outbox::{types::DispatchOutcome, worker::OutboxHandler},
+    };
+    let user = Uuid::new_v4();
+    let mut connection = database.acquire().await?;
+    sqlx::query(
+        "INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
+                 VALUES($1,$1::uuid::text,''::bytea)",
+    )
+    .bind(user)
+    .execute(&mut *connection)
+    .await?;
+    let update = "UPDATE user_account SET is_banned=true WHERE user_id=$1";
+    let mut tx = connection.begin().await?;
+    sqlx::query(update).bind(user).execute(&mut *tx).await?;
+    tx.rollback().await?;
+    let count = "SELECT count(*) FROM outbox_event WHERE event_type='realtime.invalidate'";
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(count)
+            .fetch_one(&mut *connection)
+            .await?,
+        0
+    );
+    sqlx::query(update)
+        .bind(user)
+        .execute(&mut *connection)
+        .await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(count)
+            .fetch_one(&mut *connection)
+            .await?,
+        1
+    );
+    drop(connection);
+    let worker = Uuid::new_v4();
+    let now = Utc::now() + TimeDelta::seconds(1);
+    let repository = PgOutboxRepository::new(database.clone());
+    let claimed = repository
+        .claim_batch(
+            worker,
+            ClaimWindow {
+                now,
+                stale_before: now - TimeDelta::minutes(5),
+            },
+            50,
+        )
+        .await?;
+    let event = claimed
+        .iter()
+        .find(|event| event.event_type == OutboxEventType::RealtimeInvalidate)
+        .expect("durable invalidation");
+    // Simulate process death before publication, then a different worker
+    // reclaiming the committed event. Fence the original worker even on retry.
+    let first_worker = worker;
+    let original = event;
+    let worker = Uuid::new_v4();
+    let now = now + TimeDelta::minutes(6);
+    let reclaimed = repository
+        .claim_batch(
+            worker,
+            ClaimWindow {
+                now,
+                stale_before: now - TimeDelta::minutes(5),
+            },
+            50,
+        )
+        .await?;
+    let event = reclaimed
+        .iter()
+        .find(|row| row.id == original.id)
+        .expect("reclaimed invalidation");
+    assert_eq!(event.payload, original.payload);
+    assert_eq!(event.attempts, original.attempts + 1);
+    assert!(!repository.complete(event.id, first_worker, now).await?);
+    assert!(!repository.renew_claim(event.id, first_worker).await?);
+    assert_eq!(
+        repository
+            .reschedule(event.id, first_worker, now, "handler_failed", 10)
+            .await?,
+        RetryResult::NotOwned
+    );
+    assert_eq!(event.payload.len(), 2);
+    let relay = RealtimeService::connect(RedisService::disabled()).await?;
+    let mut rx = relay.subscribe();
+    for _ in 0..2 {
+        let handler = MobileDeliveryService::new(relay.clone());
+        assert_eq!(
+            handler.handle(event, worker).await,
+            Ok(DispatchOutcome::Completed)
+        );
+        let delivered = rx.try_recv()?;
+        assert_eq!(delivered.id, event.id.to_string());
+        assert_eq!(delivered.user_id, user.to_string());
+        assert_eq!(delivered.kind, MobileEventType::MatchesInvalidated);
+        assert!(delivered.data.is_empty());
+    }
+    assert!(repository.complete(event.id, worker, now).await?);
     Ok(())
 }

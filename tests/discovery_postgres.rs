@@ -1,5 +1,11 @@
 #![cfg(feature = "postgres-integration")]
 
+#[path = "support/match_actor.rs"]
+mod match_actor;
+#[path = "support/match_session.rs"]
+mod match_session;
+use match_actor::actor;
+
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
@@ -116,6 +122,9 @@ async fn ready_user(
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
+    match_session::open_session(&mut connection, user_id)
+        .await
+        .map_err(map_sqlx_error)?;
     let sex = if ordinal % 2 == 0 { "female" } else { "male" };
     sqlx::query(
         "INSERT INTO user_profile (user_id, firstname, birthdate, sex, bio)
@@ -302,7 +311,7 @@ async fn a_like_replay_returns_the_existing_live_match_without_reopening_an_ende
             .execute(database.acquire().await?.as_mut())
             .await?;
         PgMatchRepository::new(database.clone())
-            .record_end(match_id, users[0])
+            .record_end(match_id, actor(users[0]))
             .await?;
         assert_eq!(
             service
@@ -727,6 +736,7 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         assert!(public.get("updated_at").is_none());
 
         let withdrawn = VersionedConsentChange {
+            document_confirmed: false,
             consent_type: ConsentType::LocationConsent, granted: false,
             document_version: legal().location_consent_version,
             document_language: Language::Fr,
@@ -932,7 +942,7 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
                     .create_message(
                         Uuid::new_v4(),
                         match_id,
-                        *user,
+                        actor(*user),
                         "Existing conversation stays open".to_owned(),
                         Uuid::new_v4(),
                     )

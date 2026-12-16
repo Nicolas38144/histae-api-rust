@@ -191,7 +191,9 @@ impl ApiResources {
             CatalogService::new(Arc::new(PgCatalogRepository::new(self.database.clone())))
                 .with_advertising(config.advertising.enabled);
 
-        let delivery = Arc::new(MobileDeliveryService::new(self.realtime.clone()));
+        let delivery = Arc::new(
+            MobileDeliveryService::new(self.realtime.clone()).with_durable_invalidations(),
+        );
         let match_events: Arc<dyn MatchEventPublisher> = delivery.clone();
         let matches = MatchService::new(
             Arc::new(
