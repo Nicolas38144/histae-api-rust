@@ -200,7 +200,20 @@ async fn verify_baseline(
         if kind == "indexes" && !include_indexes {
             continue;
         }
-        if !actual.iter().any(|(k, d)| k == kind && d == digest) {
+        // PostgreSQL 18 flattens the leading BETWEEN into two AND terms
+        // during pg_dump/pg_restore. Only accept the two verified whole-group
+        // fingerprints, never a partial match or a rewritten SQL expression.
+        let restored = match kind {
+            // admin_webauthn_credential credential_id length check.
+            "constraints" => "55816a6a7db59e926e4fbaabee4640b7ef0d4a4b926c5f605288d8cf38487848",
+            // idx_user_presence_discovery_geography latitude predicate.
+            "indexes" => "7aedd95c6f35d15046106f2956e31a8a2a81163348a5e9c02fca7d5d4ac3d2de",
+            _ => digest,
+        };
+        if !actual
+            .iter()
+            .any(|(k, d)| k == kind && (d == digest || d == restored))
+        {
             tracing::error!(target: "histae", event_code = "migration_baseline_mismatch", category = kind);
             return Err(DatabaseError::SchemaObjectsMissing);
         }

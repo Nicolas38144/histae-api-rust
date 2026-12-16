@@ -30,6 +30,11 @@ et de suppression ne font jamais partie des migrations de l’application.
   quatre extensions, les deux plans et huit fonctionnalités, les rôles
   d’exécution et des privilèges sensibles. Ce contrôle ne compare pas chaque
   ligne de traduction ni l’intégralité des ACL. Aucun rejeu du catalogue.
+  PostgreSQL 18 peut regrouper autrement les conditions `AND` après
+  `pg_dump` et `pg_restore`. Deux empreintes complètes supplémentaires sont
+  reconnues pour la contrainte de longueur de l’identifiant WebAuthn et le
+  prédicat de latitude de l’index géographique de découverte. Les autres
+  définitions restent contrôlées et les sommes des migrations restent strictes.
 - Base avec registre, les migrations connues sont ignorées après contrôle
   de leurs empreintes. Des contrôles de présence et de privilèges complètent
   la vérification à l’ouverture des connexions applicatives. Les sommes de
@@ -39,6 +44,52 @@ Les index concurrents sont indépendants du rollback SQL. Une réparation
 peut subsister si le contrôle final refuse la base. Un index invalide connu
 est reconstruit au prochain lancement. Un écart hors de cette liste doit
 faire l’objet d’une analyse sur copie. Ne pas forcer de ligne dans le registre.
+
+## Répétition locale sur une sauvegarde existante
+
+Utiliser une machine de test autorisée, avec Docker local sur disque chiffré.
+Prévoir la place pour la base décompressée, ses index et son journal WAL.
+Choisir une archive de confiance `pg_dump -Fc` complète, avec propriétaires et
+droits, antérieure au registre. Conserver cette archive hors du dépôt et du
+contexte de build. Ne pas copier le fichier `.env` de production.
+Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
+`PHONE_HASH_KEY` d’origine via le coffre de sauvegarde sur une machine
+autorisée à la manipuler. Saisir uniquement sa valeur dans l’invite masquée
+du script, sans guillemets. La clé est transmise sur l’entrée standard
+du conteneur de migration. Ne jamais la mettre dans une commande, un fichier
+de test, les journaux ou la conversation. Sans cette clé, interrompre le test
+plutôt que de modifier ou de supprimer l’empreinte.
+
+Depuis la racine du dépôt cible, dans le même terminal Bash, exécuter chaque
+étape après réussite de la précédente. Les images ne sont pas taguées.
+
+```bash
+LOCAL=(sudo docker --host unix:///var/run/docker.sock)
+PG=$("${LOCAL[@]}" build --quiet docker/postgres)
+API=$("${LOCAL[@]}" build --quiet .)
+sudo bash scripts/verify-migration-copy.sh --fixture "$PG" "$API"
+
+DUMP="$HOME/histae-backups/avant-migration.dump"
+test -s "$DUMP" && sudo bash scripts/verify-migration-copy.sh "$DUMP" "$PG" "$API"
+```
+
+Le [script](../../scripts/verify-migration-copy.sh) crée un PostgreSQL sans
+réseau externe ni port publié. Le migrateur partage uniquement son réseau
+isolé. Les identifiants de connexion PostgreSQL sont temporaires. Aucun worker, fournisseur ou service
+applicatif n’est lancé. Le premier essai génère une archive fictive contenant
+un accord historique. Le second lit l’archive indiquée, sans la modifier.
+
+La restauration transactionnelle conserve les propriétaires et ACL. Le script
+refuse une archive déjà migrée, vérifie le propriétaire de `user_account`,
+compare les comptages des tables historiques avant et après chacun des deux
+passages, puis contrôle versions, empreintes, dates du registre, triggers et
+absence de preuve explicite fabriquée. Si le contrôle des numéros ne comportait
+aucune empreinte, la seule variation attendue est son initialisation à une
+ligne avec une clé aléatoire sur la copie jetable. Les comptages ne comparent pas chaque
+valeur métier. Le test ne valide ni le stockage objet ni les accès TLS réels.
+Le conteneur temporaire et son volume anonyme sont supprimés à la sortie.
+Après une interruption brutale de l’hôte, vérifier leur suppression à partir
+de l’identifiant affiché. En cas d’écart, interrompre la livraison.
 
 ## Avant toute livraison
 

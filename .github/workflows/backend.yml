@@ -56,6 +56,11 @@ jobs:
           docker build -t histae-api:ci .
           docker build -t histae-store-verifier:ci services/store-verifier
           HISTAE_API_IMAGE=histae-api:ci bash scripts/verify-postgres-roles.sh
+      - name: Rehearse adoption after a logical PostgreSQL restore
+        run: |
+          bash scripts/verify-migration-copy.sh --fixture \
+            "$(docker image inspect -f '{{.Id}}' histae-postgres:18.7-postgis3.7.0)" \
+            "$(docker image inspect -f '{{.Id}}' histae-api:ci)"
       - name: Locked dependency advisories
         run: |
           npm --prefix services/store-verifier audit --omit=dev --audit-level=high
