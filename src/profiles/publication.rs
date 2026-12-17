@@ -1,5 +1,10 @@
 //! Administrative publication is separate from collecting a user's decision.
-use axum::{Router, extract::Extension, http::StatusCode, routing::get};
+use axum::{
+    Router,
+    extract::Extension,
+    http::StatusCode,
+    routing::{get, patch},
+};
 use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Deserializer, de::Error};
 
@@ -41,6 +46,10 @@ pub fn routes(
         .route(
             "/api/admin/legal/documents",
             get(admin_documents).patch(publish),
+        )
+        .route(
+            "/api/admin/legal/documents/review-reference",
+            patch(update_review_reference),
         )
         .layer(Extension(state))
         .layer(Extension(auth))
@@ -85,6 +94,16 @@ pub(super) struct Publication {
     pub document_date: Option<NaiveDate>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ReviewReferenceUpdate {
+    pub consent_type: ConsentType,
+    pub expected_version: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub expected_review_reference: Option<String>,
+    pub review_reference: String,
+}
+
 // Require the key, including an explicit null when removing a date.
 fn calendar_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
     Option::<String>::deserialize(input)?
@@ -109,15 +128,27 @@ fn valid_version(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
+fn valid_review_reference(value: &str) -> bool {
+    !value.is_empty()
+        && value.trim() == value
+        && value.chars().count() <= 128
+        && !value.chars().any(char::is_control)
+}
+
+impl ApiDto for ReviewReferenceUpdate {
+    fn is_valid(&self) -> bool {
+        valid_version(&self.expected_version)
+            && valid_review_reference(&self.review_reference)
+            && self.expected_review_reference.as_deref() != Some(self.review_reference.as_str())
+    }
+}
+
 impl ApiDto for Publication {
     fn is_valid(&self) -> bool {
         self.expected_version.as_deref().is_none_or(valid_version)
             && valid_version(&self.document_version)
             && self.expected_version.as_deref() != Some(self.document_version.as_str())
-            && !self.review_reference.is_empty()
-            && self.review_reference.trim() == self.review_reference
-            && self.review_reference.chars().count() <= 128
-            && !self.review_reference.chars().any(char::is_control)
+            && valid_review_reference(&self.review_reference)
     }
 }
 
@@ -141,8 +172,27 @@ async fn publish(
         .repository
         .publish_document(&actor, state.recent_ms, &body)
         .await?;
-    match status.as_str() {
-        "published" => Ok(StatusCode::NO_CONTENT),
+    write_response(&status)
+}
+
+async fn update_review_reference(
+    RecentAdminIdentity(actor): RecentAdminIdentity,
+    Extension(state): Extension<PublicationState>,
+    ValidatedJson(body): ValidatedJson<ReviewReferenceUpdate>,
+) -> Result<StatusCode, ApiError> {
+    if actor.role != AdminRole::Superadmin {
+        return Err(forbidden());
+    }
+    let status = state
+        .repository
+        .update_review_reference(&actor, state.recent_ms, &body)
+        .await?;
+    write_response(&status)
+}
+
+fn write_response(status: &str) -> Result<StatusCode, ApiError> {
+    match status {
+        "published" | "updated" => Ok(StatusCode::NO_CONTENT),
         "forbidden" => Err(forbidden()),
         "session_invalid" => Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
@@ -160,6 +210,11 @@ async fn publish(
             "legal_document_version_conflict",
             "Reload the document and check the published version.",
         )),
+        "reference_conflict" => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "legal_review_reference_conflict",
+            "Reload the document and check the current review reference.",
+        )),
         "reused" => Err(ApiError::new(
             StatusCode::CONFLICT,
             "legal_document_version_reused",
@@ -173,6 +228,37 @@ async fn publish(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn correction_requires_a_version_and_an_explicit_previous_reference() {
+        let body = json!({"consent_type":"location_consent", "expected_version":"v1",
+            "expected_review_reference":null, "review_reference":"DPO-1"});
+        let accepts = |value| {
+            serde_json::from_value::<ReviewReferenceUpdate>(value).is_ok_and(|dto| dto.is_valid())
+        };
+        assert!(accepts(body.clone()));
+        let mut missing = body.clone();
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("expected_review_reference");
+        assert!(!accepts(missing));
+        for (field, invalid) in [
+            ("expected_version", json!(null)),
+            ("expected_version", json!(" v1")),
+            ("expected_review_reference", json!("DPO-1")),
+            ("document_version", json!("v2")),
+            ("document_date", json!(null)),
+            ("review_reference", json!("")),
+            ("review_reference", json!("ref ")),
+            ("review_reference", json!("ref\n123")),
+            ("review_reference", json!("é".repeat(129))),
+        ] {
+            let mut change = body.clone();
+            change[field] = invalid;
+            assert!(!accepts(change));
+        }
+    }
 
     #[test]
     fn version_and_date_must_match_the_dashboard_contract() {

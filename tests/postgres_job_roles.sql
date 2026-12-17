@@ -16,6 +16,8 @@ DECLARE
     'SELECT rotation_result FROM refresh_tokens',
     'SELECT * FROM admin_webauthn_credential',
     'SELECT * FROM public.legal_publication_history',
+    'SELECT * FROM public.legal_review_reference_history',
+    'SELECT public.fct_update_legal_review_reference(NULL,NULL,NULL,600000,NULL,NULL,NULL,NULL)',
     'SELECT public.fct_publish_legal_document(NULL,NULL,NULL,600000,NULL,NULL,NULL,NULL,NULL)',
     'SELECT * FROM billing_store_finance',
     'SELECT body, response FROM support_case',

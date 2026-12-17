@@ -54,7 +54,7 @@ proofs > "$safe/at-import.sha256"
 cmp "$safe/before.sha256" "$safe/at-import.sha256"
 echo 'Import du catalogue validé pour 006…'
 prod run --rm --no-deps -T migrate --legal-import < "$dump.legal.json"
-[[ $(sql 'SELECT max(version) FROM public.histae_migration') == 7 ]] || die 'Migration 007 absente'
+[[ $(sql 'SELECT EXISTS(SELECT FROM public.histae_migration WHERE version=7)') == t ]] || die 'Migration 007 absente'
 proofs > "$safe/after.sha256"
 cmp "$safe/before.sha256" "$safe/after.sha256" || die 'Preuves modifiées'
 [[ $(sql "SELECT count(*) FROM public.legal_publication WHERE document_version='v1' AND document_date=DATE '2026-10-26' AND require_explicit AND review_reference IS NOT NULL") == 4 ]] || die 'Contrôle des publications en échec'

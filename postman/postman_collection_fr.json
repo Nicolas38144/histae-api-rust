@@ -4217,6 +4217,45 @@
               "response": []
             },
             {
+              "name": "⚠️ PATCH /api/admin/legal/documents/review-reference",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/review-reference",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Modifie uniquement la référence interne de validation. Reprendre la version et la référence actuelle du GET /api/admin/legal/documents. Si la référence est absente, utiliser null sans guillemets. Authentification superadmin récente requise.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"expected_review_reference\": \"{{currentLegalReviewReference}}\",\n  \"review_reference\": \"{{legalReviewReference}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
               "name": "⚠️ PATCH /api/admin/sms-safety",
               "request": {
                 "method": "PATCH",
@@ -5336,6 +5375,11 @@
     }
   ],
   "variable": [
+    {
+      "key": "currentLegalReviewReference",
+      "value": "",
+      "type": "string"
+    },
     {
       "key": "legalReviewReference",
       "value": "",

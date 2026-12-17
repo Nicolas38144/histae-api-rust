@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **159 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **160 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -772,6 +772,33 @@ Reprendre `required_document_version` du GET administratif comme `expected_versi
 Après une perte de réponse, relire avant toute nouvelle tentative.
 Voir la [procédure](../database/legal-catalog.md).
 
+### Correction de la référence juridique
+
+`PATCH /api/admin/legal/documents/review-reference` exige le même cookie, la même
+origine et une authentification WebAuthn récente du superadmin. Lire d’abord
+`GET /api/admin/legal/documents`. Exemple fictif pour un document déjà publié.
+
+```json
+{
+  "consent_type": "terms_of_service_acceptance",
+  "expected_version": "v1",
+  "expected_review_reference": "DPO-2026-42",
+  "review_reference": "DPO-2026-43"
+}
+```
+
+Les quatre champs sont obligatoires. Si la référence actuelle est absente,
+envoyer explicitement `null` pour `expected_review_reference`. La nouvelle
+référence suit les mêmes règles que lors de la publication. Le serveur
+refuse les champs supplémentaires et les corrections sans changement (400).
+Un document non publié ou une version périmée donne `409 legal_document_version_conflict`.
+Une référence périmée donne `409 legal_review_reference_conflict`. Relire avant
+toute nouvelle tentative. Les règles 401 et 403 sont les mêmes que pour la publication.
+
+Le succès renvoie 204, sans corps. Seule la référence courante change et la
+correction est journalisée. La publication originale, les dates, les versions
+et les consentements restent intacts.
+
 ### Comptes, signalements et droits
 
 | Méthode | Route | Entrée → résultat |
@@ -780,6 +807,7 @@ Voir la [procédure](../database/legal-catalog.md).
 | GET | `/api/admin/user-names` | `ids` : 1 à 100 UUID séparés par des virgules → `200 { users: [{ user_id, firstname }] }`. Comptes actifs uniquement. |
 | GET | `/api/admin/legal/documents` | Superadmin. Même structure que le catalogue public, avec `review_reference` (chaîne ou null). Avant publication, version, date et référence sont nulles. |
 | PATCH | `/api/admin/legal/documents` | Superadmin, WebAuthn récent. Corps décrit dans [Publication des documents légaux](#publication-des-documents-légaux). Succès 204. |
+| PATCH | `/api/admin/legal/documents/review-reference` | Superadmin, WebAuthn récent. [Corriger la référence interne](#correction-de-la-référence-juridique) sans republier. 204. |
 | GET | `/api/admin/users/:id` | UUID + query `reason?` → détail administratif audité. |
 | PATCH | `/api/admin/users/:id/status` | `{ is_banned, reason? }` → bannissement/débannissement. Motif requis pour bannir par un admin. |
 | PATCH | `/api/admin/users/:id/profile-identity` | **Récente** ; `{ firstname, birthdate: "YYYY-MM-DD", sex: "male" \| "female" \| "other" \| null, reason }` → `200 { message: "profile identity corrected" }`. Les quatre champs sont obligatoires, même `sex: null`. Correction atomique et auditée ; majorité et consentement sensible courant contrôlés. |

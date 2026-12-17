@@ -77,6 +77,10 @@ async fn apply_locked(
             include_str!("../../db/006_legal_versions.sql").to_owned(),
         ),
         (7, include_str!("../../db/007_legal_catalog.sql").to_owned()),
+        (
+            8,
+            include_str!("../../db/008_legal_review_reference.sql").to_owned(),
+        ),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -277,6 +281,10 @@ pub(super) async fn verify_current_schema(
           AND tgrelid='public.outbox_event'::regclass AND tgfoid=to_regprocedure('public.fct_mark_realtime_loss()'))
        AND has_table_privilege('histae_app','public.realtime_loss','SELECT')
        AND NOT has_table_privilege('histae_app','public.realtime_loss','INSERT,UPDATE,DELETE,TRUNCATE')
+       AND to_regclass('public.legal_review_reference_history') IS NOT NULL
+       AND NOT has_table_privilege('histae_app','public.legal_review_reference_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+       AND has_function_privilege('histae_app',to_regprocedure(
+          'public.fct_update_legal_review_reference(uuid,uuid,uuid,bigint,text,text,text,text)'),'EXECUTE')
        AND to_regclass('public.legal_publication_history') IS NOT NULL
        AND NOT has_table_privilege('histae_app','public.legal_publication_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass

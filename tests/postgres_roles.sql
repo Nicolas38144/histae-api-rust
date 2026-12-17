@@ -35,10 +35,10 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
         AND d.objid = c.oid AND d.deptype = 'e')
   LOOP
-    IF relation.relname IN ('histae_migration','legal_publication','legal_publication_history','realtime_loss') THEN
+    IF relation.relname IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','realtime_loss') THEN
       IF relation.relowner <> 'histae_migrate'::regrole
         OR has_table_privilege(current_user,relation.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
-        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname NOT IN ('histae_migration','legal_publication_history')) THEN
+        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname NOT IN ('histae_migration','legal_publication_history','legal_review_reference_history')) THEN
         RAISE EXCEPTION 'unexpected control table privileges';
       END IF;
       CONTINUE;

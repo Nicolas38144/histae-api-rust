@@ -138,13 +138,13 @@ if [[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NOT NULL") == t
   if [[ $1 == --fixture-v[456] ]]; then
     [[ $previous == "${1##*v}" ]] || die 'Version de la fixture source incorrecte'
   fi
-  [[ $previous == 4 || $previous == 5 || $previous == 6 || $previous == 7 ]] || die 'Version de départ non couverte par cette répétition'
+  [[ $previous == 4 || $previous == 5 || $previous == 6 || $previous == 7 || $previous == 8 ]] || die 'Version de départ non couverte par cette répétition'
 fi
 [[ $(sql -c "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.user_account'::regclass") == histae_migrate ]] || die 'Propriétaire de user_account inattendu'
 snapshot() {
   sql <<'SQL'
 SELECT format('SELECT %L, count(*) FROM %I.%I;', tablename, schemaname, tablename)
-FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication','legal_publication_history','realtime_loss')
+FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','realtime_loss')
 ORDER BY tablename
 \gexec
 SQL
@@ -159,6 +159,12 @@ history() {
   sql -c "COPY (SELECT sha256(convert_to((jsonb_build_object('review_reference',null) || to_jsonb(h))::text,'UTF8'))
     FROM public.legal_publication_history h WHERE published_at IS NOT NULL ORDER BY consent_type,document_version) TO STDOUT" | sha256sum
 }
+corrections() {
+  sql -c "COPY (SELECT sha256(convert_to(to_jsonb(h)::text,'UTF8'))
+    FROM public.legal_review_reference_history h ORDER BY id) TO STDOUT" | sha256sum
+}
+before_corrections=$(sha256sum </dev/null)
+if ((previous >= 8)); then before_corrections=$(corrections); fi
 before_proofs=$(proofs)
 if ((previous >= 6)); then before_history=$(history); fi
 if ((previous >= 7)); then
@@ -202,9 +208,10 @@ fi
 ledger() { sql -c 'SELECT version, checksum, applied_at FROM public.histae_migration ORDER BY version'; }
 verify() {
   [[ $(proofs) == "$before_proofs" ]] || die 'Preuves de consentement modifiées'
+  [[ $(corrections) == "$before_corrections" ]] || die 'Historique des corrections juridiques modifié'
   snapshot >"$work/apres"
   cmp -s "$work/avant" "$work/apres" || die 'Le nombre de lignes ou les tables historiques ont changé'
-  [[ $(sql -c "SELECT array_agg(version ORDER BY version)=ARRAY[1,3,4,5,6,7] AND bool_and(length(checksum)=64) FROM public.histae_migration") == t ]] || die 'Registre incorrect'
+  [[ $(sql -c "SELECT array_agg(version ORDER BY version)=ARRAY[1,3,4,5,6,7,8] AND bool_and(length(checksum)=64) FROM public.histae_migration") == t ]] || die 'Registre incorrect'
   [[ $(sql -c "SELECT count(*) FROM pg_trigger WHERE tgfoid='public.fct_invalidate_conversations()'::regprocedure AND tgenabled='O'") == 5 ]] || die 'Triggers absents ou désactivés'
   [[ $(sql -c "SELECT count(*) FILTER (WHERE tgfoid='public.fct_invalidate_subscription()'::regprocedure)=3
           AND count(*) FILTER (WHERE tgfoid='public.fct_mark_realtime_loss()'::regprocedure)=1
@@ -260,4 +267,4 @@ verify
 ledger >"$work/registre2"
 cmp -s "$work/registre1" "$work/registre2" || die 'Historique modifié au deuxième passage'
 sql -c 'SELECT version, length(checksum), applied_at FROM public.histae_migration ORDER BY version'
-echo '[5/5] SUCCÈS — versions 1, 3, 4, 5, 6 et 7, triggers, comptages et registre stables. Nettoyage de la copie.'
+echo '[5/5] SUCCÈS — versions 1, 3, 4, 5, 6, 7 et 8, triggers, comptages et registre stables. Nettoyage de la copie.'

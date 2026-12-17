@@ -32,6 +32,29 @@ impl PgProfileRepository {
     }
 
     #[cfg(feature = "webauthn-probe")]
+    pub(super) async fn update_review_reference(
+        &self,
+        actor: &crate::identity::admin::service::AuthenticatedAdmin,
+        recent_ms: i64,
+        body: &super::publication::ReviewReferenceUpdate,
+    ) -> Result<String, DatabaseError> {
+        sqlx::query_scalar(
+            "SELECT public.fct_update_legal_review_reference($1,$2,$3,$4,$5,$6,$7,$8)",
+        )
+        .bind(actor.user_id)
+        .bind(actor.session_id)
+        .bind(actor.credential_id)
+        .bind(recent_ms)
+        .bind(body.consent_type.as_str())
+        .bind(&body.expected_version)
+        .bind(&body.expected_review_reference)
+        .bind(&body.review_reference)
+        .fetch_one(self.database.pool())
+        .await
+        .map_err(map_sqlx_error)
+    }
+
+    #[cfg(feature = "webauthn-probe")]
     pub(super) async fn publish_document(
         &self,
         actor: &crate::identity::admin::service::AuthenticatedAdmin,

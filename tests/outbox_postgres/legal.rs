@@ -109,10 +109,29 @@ async fn read_catalog(app: &Router, status: StatusCode) -> Result<Value> {
 }
 
 async fn patch(app: &Router, origin: &str, payload: &Value) -> Result<(u16, String)> {
+    patch_path(app, "/api/admin/legal/documents", origin, payload).await
+}
+
+async fn correct(app: &Router, origin: &str, payload: &Value) -> Result<(u16, String)> {
+    patch_path(
+        app,
+        "/api/admin/legal/documents/review-reference",
+        origin,
+        payload,
+    )
+    .await
+}
+
+async fn patch_path(
+    app: &Router,
+    path: &str,
+    origin: &str,
+    payload: &Value,
+) -> Result<(u16, String)> {
     let response = app
         .clone()
         .oneshot(
-            Request::patch("/api/admin/legal/documents")
+            Request::patch(path)
                 .header("Cookie", format!("histae_admin_session={TOKEN}"))
                 .header("Origin", origin)
                 .header("Content-Type", "application/json")
@@ -134,6 +153,58 @@ async fn patch(app: &Router, origin: &str, payload: &Value) -> Result<(u16, Stri
 
 fn publication(kind: &str, expected: &str, version: &str) -> Value {
     json!({"consent_type":kind,"expected_version":expected,"document_version":version,"review_reference":"DPO-test","document_date":null})
+}
+
+fn correction(version: &str, previous: Option<&str>, reference: &str) -> Value {
+    json!({"consent_type": TERMS, "expected_version":version,
+        "expected_review_reference":previous, "review_reference":reference})
+}
+
+async fn assert_reference_correction(
+    app: &Router,
+    replica: &Router,
+    c: &mut sqlx::PgConnection,
+    actor: Uuid,
+) -> Result<()> {
+    // All existing evidence, publication records, dates and strictness must remain identical.
+    let snapshot = "SELECT jsonb_build_array(
+        (SELECT jsonb_agg(to_jsonb(c) ORDER BY event_sequence) FROM user_consent c),
+        (SELECT jsonb_agg(to_jsonb(h) ORDER BY consent_type, document_version) FROM legal_publication_history h),
+        (SELECT jsonb_agg(to_jsonb(p)-'review_reference' ORDER BY consent_type) FROM legal_publication p))";
+    let before: Value = sqlx::query_scalar(snapshot).fetch_one(&mut *c).await?;
+    let a = correction("terms-v2", Some("DPO-test"), "DPO-A");
+    let b = correction("terms-v2", Some("DPO-test"), "DPO-B");
+    let (a, b) = tokio::try_join!(correct(app, ORIGIN, &a), correct(replica, ORIGIN, &b))?;
+    let (loser, winner) = if a.0 == 204 {
+        (b, "DPO-A")
+    } else {
+        assert_eq!(b.0, 204);
+        (a, "DPO-B")
+    };
+    assert_eq!(loser, (409, "legal_review_reference_conflict".into()));
+    assert_eq!(
+        sqlx::query_scalar::<_, Value>(snapshot)
+            .fetch_one(&mut *c)
+            .await?,
+        before
+    );
+    let history: Vec<(String, String, Uuid)> = sqlx::query_as(
+        "SELECT previous_reference,review_reference,changed_by FROM legal_review_reference_history
+         WHERE consent_type=$1 AND document_version='terms-v2' AND changed_at IS NOT NULL",
+    )
+    .bind(TERMS)
+    .fetch_all(&mut *c)
+    .await?;
+    assert_eq!(history, [("DPO-test".into(), winner.into(), actor)]);
+    let catalog = read_catalog(replica, StatusCode::OK).await?;
+    assert!(
+        catalog["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|doc| doc["consent_type"] == TERMS && doc["review_reference"] == winner)
+    );
+    Ok(())
 }
 
 pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<()> {
@@ -167,12 +238,18 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     .await?;
     let mut first = publication(TERMS, "terms-v1", "terms-v2");
     first["document_date"] = json!("2026-12-17");
+    let initial = correction("terms-v1", None, "DPO-initial");
+    assert_eq!(correct(&app, ORIGIN, &initial).await?.0, 403);
     read_catalog(&app, StatusCode::FORBIDDEN).await?;
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 403);
     sqlx::query("UPDATE user_account SET role='superadmin' WHERE user_id=$1")
         .bind(actor)
         .execute(&mut *c)
         .await?;
+    assert_eq!(correct(&app, "https://wrong.test", &initial).await?.0, 403);
+    let mut missing = initial.clone();
+    missing["consent_type"] = json!("sensitive_data_consent");
+    assert_eq!(correct(&app, ORIGIN, &missing).await?.0, 409);
     assert_eq!(patch(&app, "https://wrong.test", &first).await?.0, 403);
     assert_eq!(
         patch(&app, ORIGIN, &publication(TERMS, "terms-v1", " v2"))
@@ -188,6 +265,10 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     .await?;
     assert_eq!(
         patch(&app, ORIGIN, &first).await?,
+        (401, "admin_reauthentication_required".into())
+    );
+    assert_eq!(
+        correct(&app, ORIGIN, &initial).await?,
         (401, "admin_reauthentication_required".into())
     );
     let sql = "SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v1','terms-v2',NULL,'DPO-1')";
@@ -242,7 +323,13 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     let active = || mobile.active_account(user, user);
     assert!(active().await?.unwrap().onboarding_complete);
     assert!(web.identity("fixture").await?.unwrap().onboarding_complete);
+    assert_eq!(correct(&app, ORIGIN, &initial).await?.0, 204);
+    assert!(active().await?.unwrap().onboarding_complete);
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 204);
+    assert_eq!(
+        correct(&app, ORIGIN, &initial).await?,
+        (409, "legal_document_version_conflict".into())
+    );
     assert_eq!(
         patch(&replica, ORIGIN, &first).await?,
         (409, "legal_document_version_conflict".into())
@@ -303,6 +390,8 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         Err(DatabaseError::LegalDocumentConflict)
     );
     assert!(accept("terms-v2").await?);
+    assert_reference_correction(&app, &replica, &mut c, actor).await?;
+    assert!(mobile.stream_revision(user, user).await?.is_some());
     assert!(active().await?.unwrap().onboarding_complete);
     assert!(web.identity("fixture").await?.unwrap().onboarding_complete);
     assert_eq!(
@@ -400,6 +489,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         .execute(&mut *c)
         .await?;
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 401);
+    assert_eq!(correct(&app, ORIGIN, &initial).await?.0, 401);
     other.close().await;
     Ok(())
 }

@@ -1,5 +1,11 @@
 # Catalogue juridique PostgreSQL et migration 007
 
+**Si la migration 007 est déjà appliquée**, passer à 008 avec le déploiement
+habituel de l’API puis du dashboard. Aucun nouvel export n’est nécessaire.
+Pour une référence erronée ou manquante sur un texte inchangé, utiliser
+[Modifier la référence](adoption.md#correction-dune-référence-de-validation).
+Réserver la publication aux nouvelles éditions.
+
 ## Avant de commencer
 
 **Garder l’ancienne API en marche avec son ancien environnement jusqu’à la capture.**
@@ -154,7 +160,7 @@ test ! -s "$SAFE/missing" && echo 'Versions et modes conservés'
 ```
 
 Exiger un code de sortie nul du migrateur, deux empreintes de preuves identiques,
-les versions 1, 3, 4, 5, 6, 7 dans le registre, le message « Versions et modes conservés »
+les versions 1, 3, 4, 5, 6, 7, 8 dans le registre, le message « Versions et modes conservés »
 et quatre éditions au total. Les lignes absentes de
 l’ancienne table sont initialisées depuis la capture. Aucune nouvelle décision
 utilisateur ni publication attribuée au superadmin n’est créée.

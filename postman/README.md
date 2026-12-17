@@ -9,7 +9,7 @@ Importer l’un des fichiers JSON avec **Import → Files** :
 - [Collection française](postman_collection_fr.json).
 - [Collection anglaise](postman_collection_en.json).
 
-Chaque collection contient les 159 requêtes du contrat HTTP. Les scripts après réponse stockent
+Chaque collection contient les 160 requêtes du contrat HTTP. Les scripts après réponse stockent
 les tokens et challenges. Pour les vérifications WebAuthn et les webhooks, fournir une preuve réelle
 ou une fixture signée par le fournisseur de test.
 
@@ -69,6 +69,12 @@ Sur une pile jetable, lire `GET /api/admin/legal/documents`, renseigner
 `newLegalDocumentVersion`, vide à l’import. Pour une première publication, remplacer la valeur de `expected_version` par `null` sans guillemets. Fournir l’origine autorisée et le
 cookie d’une session superadmin récente. Relire après le 204 ou un conflit.
 Ne jamais inclure cette requête dans une exécution globale en production.
+
+Pour corriger uniquement la référence, utiliser `PATCH /api/admin/legal/documents/review-reference`.
+Reporter la version et la référence courante du GET dans `terms_of_service_acceptanceVersion`
+et `currentLegalReviewReference`. Si celle-ci est nulle, remplacer la valeur de
+`expected_review_reference` par `null` sans guillemets. Renseigner la nouvelle
+valeur dans `legalReviewReference`. Cette écriture réelle est journalisée.
 
 ### OTP et idempotence
 
