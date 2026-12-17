@@ -107,8 +107,6 @@ impl MobileSessionStore for AuthStore {
         &self,
         _user_id: Uuid,
         _session_id: Uuid,
-        _terms_version: Arc<str>,
-        _privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
         Box::pin(async move {
             Ok(Some(ActiveAccount {
@@ -202,12 +200,7 @@ fn jwt_config() -> JwtConfig {
 fn fixture(store: DeletionStore) -> (axum::Router, String) {
     let tokens = TokenService::new(jwt_config());
     let auth = MobileAuthState::new(
-        MobileAuthService::new(
-            tokens.clone(),
-            Arc::new(AuthStore),
-            "terms-v1".to_owned(),
-            "privacy-v1".to_owned(),
-        ),
+        MobileAuthService::new(tokens.clone(), Arc::new(AuthStore)),
         RateLimiter::memory(&SecretString::new(
             "mobile-rate-key-0123456789abcdef".to_owned(),
         )),

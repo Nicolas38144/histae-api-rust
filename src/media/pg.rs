@@ -182,7 +182,7 @@ impl PhotoStore for PgPhotoRepository {
                         crate::identity::pg_guards::lock_eligible_accounts(
                             connection,
                             &[user_id],
-                            None,
+                            false,
                         )
                         .await?;
                         crate::identity::pg_guards::lock_account_session(connection, &actor)

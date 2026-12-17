@@ -50,7 +50,7 @@ pub(super) async fn lock_available_match(
     crate::identity::pg_guards::lock_eligible_accounts(
         connection,
         &[record.user1_id, record.user2_id],
-        None,
+        false,
     )
     .await?;
     crate::identity::pg_guards::lock_published_onboarding(connection, actor.user_id).await?;

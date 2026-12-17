@@ -11,7 +11,6 @@ use super::domain::{
     DiscoveryCursor, DiscoverySettings, DiscoveryStatus, FeedCandidate, SwipeDecision,
 };
 use super::store::{DiscoveryRepository, DiscoveryStoreError, SwipeStore};
-use crate::config::LegalConfig;
 use crate::identity::mobile::domain::wire_timestamp;
 use crate::infra::postgres::DatabaseError;
 use crate::infra::postgres_locks::AccountActivityError;
@@ -98,7 +97,6 @@ pub struct DiscoveryService {
     repository: Arc<dyn DiscoveryRepository>,
     swipes: Arc<dyn SwipeStore>,
     matches: Arc<dyn MatchCreator>,
-    legal: LegalConfig,
     cursors: FeedCursorCodec,
 }
 
@@ -107,14 +105,12 @@ impl DiscoveryService {
         repository: Arc<dyn DiscoveryRepository>,
         swipes: Arc<dyn SwipeStore>,
         matches: Arc<dyn MatchCreator>,
-        legal: LegalConfig,
         cursors: FeedCursorCodec,
     ) -> Self {
         Self {
             repository,
             swipes,
             matches,
-            legal,
             cursors,
         }
     }
@@ -142,11 +138,7 @@ impl DiscoveryService {
     pub async fn status(&self, user_id: Uuid) -> Result<DiscoveryStatus, DiscoveryError> {
         let row = self
             .repository
-            .status(
-                user_id,
-                &self.legal.sensitive_data_consent_version,
-                &self.legal.location_consent_version,
-            )
+            .status(user_id)
             .await
             .map_err(repository_error)?;
         let required_actions = row.required_actions();
@@ -186,17 +178,7 @@ impl DiscoveryService {
                 break;
             }
             let requested = batch_size.min(remaining_scan as u32);
-            let batch = match self
-                .repository
-                .feed_batch(
-                    user_id,
-                    &self.legal.sensitive_data_consent_version,
-                    &self.legal.location_consent_version,
-                    requested,
-                    cursor,
-                )
-                .await
-            {
+            let batch = match self.repository.feed_batch(user_id, requested, cursor).await {
                 Ok(batch) => batch,
                 Err(_) => {
                     // Resolve the former readiness/candidate error distinction
@@ -282,14 +264,7 @@ impl DiscoveryService {
         self.require_ready(actor_id).await?;
         let available = self
             .repository
-            .candidate_batch(
-                actor_id,
-                &self.legal.sensitive_data_consent_version,
-                &self.legal.location_consent_version,
-                1,
-                None,
-                Some(target_id),
-            )
+            .candidate_batch(actor_id, 1, None, Some(target_id))
             .await
             .map_err(repository_error)?;
         if available.len() != 1 {
@@ -298,7 +273,7 @@ impl DiscoveryService {
 
         let recorded = self
             .swipes
-            .record(actor, target_id, decision, &self.legal)
+            .record(actor, target_id, decision)
             .await
             .map_err(swipe_error)?;
         if !recorded.created && recorded.decision != decision {
@@ -338,11 +313,7 @@ impl DiscoveryService {
     async fn require_ready(&self, user_id: Uuid) -> Result<(), DiscoveryError> {
         let ready = self
             .repository
-            .is_ready(
-                user_id,
-                &self.legal.sensitive_data_consent_version,
-                &self.legal.location_consent_version,
-            )
+            .is_ready(user_id)
             .await
             .map_err(repository_error)?;
         if ready {

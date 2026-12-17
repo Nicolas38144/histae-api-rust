@@ -168,8 +168,6 @@ impl MobileSessionStore for FakeStore {
         &self,
         _user_id: Uuid,
         _session_id: Uuid,
-        _terms_version: Arc<str>,
-        _privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
         Box::pin(async move {
             self.state
@@ -210,12 +208,7 @@ fn app_with_language(
     localization: Option<histae_api_rust::localization::LocalizationService>,
 ) -> (Router, TokenService) {
     let tokens = TokenService::new(jwt_config());
-    let service = MobileAuthService::new(
-        tokens.clone(),
-        Arc::new(store),
-        "terms-v1".to_owned(),
-        "privacy-v1".to_owned(),
-    );
+    let service = MobileAuthService::new(tokens.clone(), Arc::new(store));
     let rate_key = SecretString::new("hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh".to_owned());
     let limiter = RateLimiter::memory(&rate_key);
     let policy = LimitPolicy {

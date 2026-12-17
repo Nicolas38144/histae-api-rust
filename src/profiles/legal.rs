@@ -2,8 +2,10 @@ use crate::config::LegalConfig;
 use crate::localization::{Language, legal::LegalTranslations};
 
 use super::domain::{ConsentType, PublicLegalDocument};
+use super::service::ProfileError;
+use super::store::PublishedEdition;
 
-/// Immutable document metadata, independent of accounts and consent evidence.
+/// Only the URLs and their translation rules are process-local.
 #[derive(Clone)]
 pub(super) struct LegalDocumentCatalog {
     config: LegalConfig,
@@ -23,59 +25,32 @@ impl LegalDocumentCatalog {
         self
     }
 
-    pub(super) fn published(&self, editions: Vec<super::store::PublishedEdition>) -> Self {
-        let mut catalog = self.clone();
-        let config = &mut catalog.config;
-        for edition in editions {
-            let dates = &mut config.document_dates;
-            let (version, date) = match edition.kind {
-                ConsentType::TermsOfServiceAcceptance => {
-                    (&mut config.terms_version, &mut dates.terms)
-                }
-                ConsentType::PrivacyNoticeAcknowledgement => {
-                    (&mut config.privacy_version, &mut dates.privacy)
-                }
-                ConsentType::SensitiveDataConsent => (
-                    &mut config.sensitive_data_consent_version,
-                    &mut dates.sensitive_data,
-                ),
-                ConsentType::LocationConsent => {
-                    (&mut config.location_consent_version, &mut dates.location)
-                }
-            };
-            *version = edition.version;
-            *date = edition.date;
-        }
-        catalog
+    pub(super) fn resolve(&self, kind: ConsentType, language: Language) -> (String, Language) {
+        self.translations
+            .resolve(kind, &kind.document_url(&self.config), language)
     }
 
-    pub(super) fn config(&self) -> &LegalConfig {
-        &self.config
-    }
-
-    pub(super) fn document(
+    pub(super) fn documents(
         &self,
-        consent_type: ConsentType,
         language: Language,
-    ) -> PublicLegalDocument {
-        let (document_url, document_language) = self.translations.resolve(
-            consent_type,
-            &consent_type.document_url(&self.config),
-            language,
-        );
-        PublicLegalDocument {
-            consent_type,
-            required_document_version: consent_type.version(&self.config).to_owned(),
-            document_url,
-            document_language,
-            document_date: consent_type.document_date(&self.config),
-        }
-    }
-
-    pub(super) fn documents(&self, language: Language) -> Vec<PublicLegalDocument> {
+        editions: &[PublishedEdition],
+    ) -> Result<Vec<PublicLegalDocument>, ProfileError> {
         ConsentType::ALL
             .into_iter()
-            .map(|kind| self.document(kind, language))
+            .map(|kind| {
+                let edition = editions
+                    .iter()
+                    .find(|e| e.kind == kind)
+                    .ok_or(ProfileError::CatalogueIncomplete)?;
+                let (document_url, document_language) = self.resolve(kind, language);
+                Ok(PublicLegalDocument {
+                    consent_type: kind,
+                    required_document_version: edition.version.clone(),
+                    document_url,
+                    document_language,
+                    document_date: edition.date,
+                })
+            })
             .collect()
     }
 }

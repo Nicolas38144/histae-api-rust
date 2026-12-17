@@ -102,12 +102,7 @@ impl ApiResources {
 
         let sessions = self.sessions.clone();
         let token_service = TokenService::new(config.jwt.clone());
-        let mobile_service = MobileAuthService::new(
-            token_service,
-            sessions.clone(),
-            config.legal.terms_version.clone(),
-            config.legal.privacy_version.clone(),
-        );
+        let mobile_service = MobileAuthService::new(token_service, sessions.clone());
         let mobile_auth = MobileAuthState::new(
             mobile_service.clone(),
             limiter.clone(),
@@ -196,9 +191,7 @@ impl ApiResources {
         );
         let match_events: Arc<dyn MatchEventPublisher> = delivery.clone();
         let matches = MatchService::new(
-            Arc::new(
-                PgMatchRepository::new(self.database.clone()).with_legal(config.legal.clone()),
-            ),
+            Arc::new(PgMatchRepository::new(self.database.clone())),
             Arc::new(PgMatchMessageRepository::new(self.database.clone())),
             Arc::clone(&photo_urls),
             match_events,
@@ -214,7 +207,6 @@ impl ApiResources {
                     .with_location_policy(config.location),
             ),
             Arc::new(matches.clone()),
-            config.legal.clone(),
             FeedCursorCodec::new(&config.jwt.secret, Arc::clone(&clock))
                 .map_err(|_| "discovery_invalid_cursor_configuration")?,
         );
@@ -241,10 +233,7 @@ impl ApiResources {
         };
         let web_state = crate::identity::web::http::WebAccountState {
             service: crate::identity::web::WebAccountService::new(
-                crate::identity::web::WebAccountRepository::new(
-                    self.database.clone(),
-                    config.legal.clone(),
-                ),
+                crate::identity::web::WebAccountRepository::new(self.database.clone()),
                 otp.clone(),
             ),
             config: config.web_account.clone(),
@@ -312,11 +301,7 @@ impl ApiResources {
             },
         ));
         let admin_metrics = AdminMetricsService::new(
-            Arc::new(PgAdminMetricsRepository::new(
-                self.database.clone(),
-                config.legal.terms_version.clone(),
-                config.legal.privacy_version.clone(),
-            )),
+            Arc::new(PgAdminMetricsRepository::new(self.database.clone())),
             operations,
         );
         let administration = AdministrationService::new(
@@ -325,9 +310,6 @@ impl ApiResources {
                     .with_location_policy(config.location),
             ),
             Arc::clone(&photo_urls),
-            config.legal.terms_version.clone(),
-            config.legal.privacy_version.clone(),
-            config.legal.sensitive_data_consent_version.clone(),
             Arc::clone(&clock),
         );
 
@@ -335,7 +317,6 @@ impl ApiResources {
             Arc::new(RewardRepository::new(
                 self.database.clone(),
                 config.advertising.clone(),
-                config.legal.clone(),
             )),
             AdMobVerifier::new().map_err(|_| "admob_configuration_invalid")?,
             limiter.clone(),
@@ -404,6 +385,7 @@ impl ApiResources {
             .merge(crate::profiles::publication::routes(
                 self.database.clone(),
                 config.legal.clone(),
+                config.legal_translations.clone(),
                 admin_auth.clone(),
             ))
             .merge(profile_routes(

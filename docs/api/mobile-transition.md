@@ -72,12 +72,14 @@ Si le catalogue annoncé par le GET paraît correct et que le conflit persiste,
 signaler une divergence de publication et laisser les retraits accessibles.
 Ne jamais réessayer automatiquement en supprimant la preuve.
 
-| Décision envoyée | Sans publication | Édition publiée compatible | Mode strict par type |
+| Décision envoyée | Catalogue incomplet | Édition publiée compatible | Mode strict par type |
 |---|---|---|---|
-| Accord avec édition et traduction | 409 | 200 si les deux correspondent | Même contrôle |
-| Accord historique sans preuve | Accepté en transition | Accepté si la version serveur est publiée | 409 |
-| Retrait facultatif sans preuve | Autorisé | Autorisé | Autorisé |
+| Accord avec édition et traduction | 503 | 200 si les deux correspondent | Même contrôle |
+| Accord historique sans preuve | 503 | Accepté si la version serveur est publiée | 409 |
+| Retrait facultatif sans preuve | 503 | Autorisé | Autorisé |
 
+Sur une base vierge, attendre les quatre publications. Le code 503
+`legal_documents_unavailable` ne doit jamais provoquer un accord implicite.
 Ces résultats supposent une identité valide et un lot cohérent. Un retrait
 mêlé à un accord refusé est annulé avec le lot. Pour exercer le retrait
 indépendamment, envoyer uniquement celui-ci. Une décision historique identique

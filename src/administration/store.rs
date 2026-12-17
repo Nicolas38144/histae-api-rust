@@ -23,7 +23,6 @@ pub trait AdministrationStore: Send + Sync {
         reason: String,
         actor_id: Uuid,
         actor_role: AdminRole,
-        sensitive_version: String,
     ) -> AdministrationStoreFuture<'_, IdentityCorrectionResult>;
 
     fn set_complimentary_premium(
@@ -47,8 +46,6 @@ pub trait AdministrationStore: Send + Sync {
         limit: u32,
         offset: u32,
         cursor: Option<PageCursor>,
-        terms_version: String,
-        privacy_version: String,
     ) -> AdministrationStoreFuture<'_, Vec<AdminUserRow>>;
 
     fn user_detail(
@@ -57,8 +54,6 @@ pub trait AdministrationStore: Send + Sync {
         admin_id: Uuid,
         admin_role: AdminRole,
         reason: String,
-        terms_version: String,
-        privacy_version: String,
     ) -> AdministrationStoreFuture<'_, Option<AdminUserDetailRow>>;
 
     fn set_ban(

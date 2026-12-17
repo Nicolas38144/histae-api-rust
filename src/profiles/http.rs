@@ -57,14 +57,12 @@ async fn get_legal_documents(
     let locale = locale.anonymous();
     let documents = state
         .service
-        .legal_documents()
+        .legal_documents(locale.language)
         .await
         .map_err(profile_error)?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(LegalDocumentsResponse {
-            documents: documents.documents(locale.language),
-        }),
+        Json(LegalDocumentsResponse { documents }),
     ))
 }
 
@@ -314,6 +312,11 @@ pub(crate) fn profile_error(error: ProfileError) -> ApiError {
                 "Reload the legal documents before accepting them.",
             )
         }
+        ProfileError::CatalogueIncomplete => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "legal_documents_unavailable",
+            "The legal documents are not yet available.",
+        ),
         ProfileError::InvalidConsentPayload => ApiError::new(
             StatusCode::BAD_REQUEST,
             "invalid_consent_payload",

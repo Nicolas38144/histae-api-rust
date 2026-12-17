@@ -4156,6 +4156,28 @@
               "response": []
             },
             {
+              "name": "GET /api/admin/legal/documents",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Superadmin. Éditions, dates et références de validation. Version nulle avant publication."
+              },
+              "response": []
+            },
+            {
               "name": "⚠️ PATCH /api/admin/legal/documents",
               "request": {
                 "method": "PATCH",
@@ -4181,10 +4203,10 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "Superadmin et WebAuthn récent. Publication réelle. Lire GET /api/legal/documents, remplir les deux versions et vérifier les traductions. Date YYYY-MM-DD ou null. Succès 204. Sur 409, relire avant toute nouvelle décision.",
+                "description": "Publication réelle. Lire GET /api/admin/legal/documents. Première publication avec expected_version à null. Référence de validation obligatoire. WebAuthn récent.",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"document_version\": \"{{newLegalDocumentVersion}}\",\n  \"document_date\": null\n}",
+                  "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"document_version\": \"{{newLegalDocumentVersion}}\",\n  \"document_date\": null,\n  \"review_reference\": \"{{legalReviewReference}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -5314,6 +5336,11 @@
     }
   ],
   "variable": [
+    {
+      "key": "legalReviewReference",
+      "value": "",
+      "type": "string"
+    },
     {
       "key": "newLegalDocumentVersion",
       "value": "",

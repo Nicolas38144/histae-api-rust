@@ -102,9 +102,10 @@ effectués doivent rester réconciliables même pendant un ban.
 
 ## Éditions légales
 
-Avant la première publication administrative d’un type, la configuration
-est la référence de présentation et la publication 005 reste le contrôle
-des accords. Ensuite la ligne `managed` fournit version et date. Le GET public
+Depuis 007, `legal_publication` suffit pour déterminer la version et la date
+de chaque document. Seuls les liens et règles de traduction restent configurés.
+Le GET du superadmin indique les documents non publiés avec une version nulle.
+La référence est interne. Le GET public
 ne lit aucune preuve. Le GET authentifié rapproche les dernières décisions
 et les éditions gérées dans une seule requête. Pas de cache de versions dans
 le processus. Les requêtes d’identité, métriques, découverte et administration

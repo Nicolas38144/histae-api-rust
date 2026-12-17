@@ -84,23 +84,11 @@ pub struct MobileSessionPage {
 pub struct MobileAuthService {
     tokens: TokenService,
     sessions: Arc<dyn MobileSessionStore>,
-    terms_version: Arc<str>,
-    privacy_version: Arc<str>,
 }
 
 impl MobileAuthService {
-    pub fn new(
-        tokens: TokenService,
-        sessions: Arc<dyn MobileSessionStore>,
-        terms_version: String,
-        privacy_version: String,
-    ) -> Self {
-        Self {
-            tokens,
-            sessions,
-            terms_version: terms_version.into(),
-            privacy_version: privacy_version.into(),
-        }
+    pub fn new(tokens: TokenService, sessions: Arc<dyn MobileSessionStore>) -> Self {
+        Self { tokens, sessions }
     }
 
     pub async fn authenticate(
@@ -113,12 +101,7 @@ impl MobileAuthService {
             .map_err(|_| MobileAuthError::InvalidAccessToken)?;
         let account = self
             .sessions
-            .active_account(
-                verified.user_id,
-                verified.session_id,
-                Arc::clone(&self.terms_version),
-                Arc::clone(&self.privacy_version),
-            )
+            .active_account(verified.user_id, verified.session_id)
             .await
             .map_err(|_| MobileAuthError::AccountCheckFailed)?
             .ok_or(MobileAuthError::AuthenticationRequired)?;

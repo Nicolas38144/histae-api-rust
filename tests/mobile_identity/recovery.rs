@@ -10,12 +10,7 @@ async fn recoverable_refresh_survives_lost_responses_without_extending_or_replay
     insert_account(&database, user).await?;
     let repository = Arc::new(MobileSessionRepository::new(database.clone()));
     let tokens = token_service();
-    let service = MobileAuthService::new(
-        tokens.clone(),
-        repository.clone(),
-        "terms-v1".into(),
-        "privacy-v1".into(),
-    );
+    let service = MobileAuthService::new(tokens.clone(), repository.clone());
     let original = tokens.new_refresh_token()?;
     let identity = repository
         .create(user, original.clone())
@@ -230,12 +225,7 @@ impl RecoveryFixture {
         insert_account(&database, user).await?;
         let repository = Arc::new(MobileSessionRepository::new(database.clone()));
         let tokens = token_service();
-        let service = MobileAuthService::new(
-            tokens.clone(),
-            repository.clone(),
-            "terms-v1".into(),
-            "privacy-v1".into(),
-        );
+        let service = MobileAuthService::new(tokens.clone(), repository.clone());
         Ok(Self {
             database,
             user,

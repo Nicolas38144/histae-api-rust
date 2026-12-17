@@ -1,6 +1,5 @@
 use super::{WebAccountFuture, WebAccountStore, WebChallenge, WebIdentity};
 use crate::{
-    config::LegalConfig,
     infra::{
         crypto::sha256_hex,
         postgres::{Database, DatabaseError, map_sqlx_error},
@@ -42,12 +41,8 @@ INSERT INTO web_account_session(token_hash,user_id) VALUES($1,$2)
 "#;
 
 const IDENTITY_SQL: &str = r#"
-SELECT account.user_id, (account.role<>'user' OR (EXISTS(SELECT 1 FROM user_consent WHERE
-user_id=account.user_id AND consent_type='terms_of_service_acceptance' AND granted AND
-withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2))) AND EXISTS(SELECT 1 FROM user_consent WHERE
-user_id=account.user_id AND consent_type='privacy_notice_acknowledgement' AND granted AND
-withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3))))) AS onboarding_complete FROM
-web_account_session session JOIN user_account account ON account.user_id=session.user_id
+SELECT account.user_id, public.fct_published_onboarding_current(account.user_id) AS onboarding_complete
+FROM web_account_session session JOIN user_account account ON account.user_id=session.user_id
 WHERE session.token_hash=$1 AND session.expires_at>clock_timestamp() AND
 account.deleted_at IS NULL AND NOT account.is_banned
 "#;
@@ -59,11 +54,10 @@ DELETE FROM web_account_session WHERE token_hash=$1
 #[derive(Clone)]
 pub struct WebAccountRepository {
     database: Database,
-    legal: LegalConfig,
 }
 impl WebAccountRepository {
-    pub fn new(database: Database, legal: LegalConfig) -> Self {
-        Self { database, legal }
+    pub fn new(database: Database) -> Self {
+        Self { database }
     }
     pub async fn challenge(
         &self,
@@ -164,8 +158,6 @@ impl WebAccountRepository {
     pub async fn identity(&self, token: &str) -> Result<Option<WebIdentity>, DatabaseError> {
         let row = sqlx::query(IDENTITY_SQL)
             .bind(sha256_hex(token.as_bytes()))
-            .bind(&self.legal.terms_version)
-            .bind(&self.legal.privacy_version)
             .fetch_optional(self.database.pool())
             .await
             .map_err(map_sqlx_error)?;

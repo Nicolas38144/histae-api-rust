@@ -86,8 +86,8 @@ LOCATION_CONSENT_URL_EN=https://example.org/en/location
 
 Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). La préférence linguistique ne vaut pas consentement.
 
-La version et la date sont communes aux quatre langues. Après la première
-publication de ce type dans le dashboard, la base fournit ces deux valeurs,
+La version et la date sont communes aux quatre langues. Depuis 007,
+la base fournit ces deux valeurs,
 même si la date est nulle. Les URL et la langue de repli restent configurées.
 Mettre en ligne et vérifier chaque traduction avant la publication.
 

@@ -1,4 +1,4 @@
-use std::process::ExitCode;
+use std::{io::Read, process::ExitCode};
 
 use histae_api_rust::config::MigrationConfig;
 use histae_api_rust::infra::migrations;
@@ -16,7 +16,28 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match migrations::apply(&config.postgres).await {
+    let catalog = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [] => None,
+        [flag] if flag == "--legal-import" => {
+            let mut input = String::new();
+            if std::io::stdin()
+                .take(16385)
+                .read_to_string(&mut input)
+                .is_err()
+                || input.len() > 16384
+                || input.trim().is_empty()
+            {
+                eprintln!("Missing or invalid legal snapshot");
+                return ExitCode::FAILURE;
+            }
+            Some(input)
+        }
+        _ => {
+            eprintln!("Usage: db-migrate [--legal-import < catalog.json]");
+            return ExitCode::FAILURE;
+        }
+    };
+    match migrations::apply_with_catalog(&config.postgres, catalog.as_deref()).await {
         Ok(count) => {
             let database =
                 match histae_api_rust::infra::postgres::Database::connect(&config.postgres).await {

@@ -2,6 +2,29 @@ use super::validation::trust_proxy;
 use super::*;
 
 #[test]
+fn legal_production_configuration_only_requires_four_public_https_urls() {
+    let urls = [
+        ("TERMS_OF_SERVICE_URL", "https://example.org/terms"),
+        ("PRIVACY_POLICY_URL", "https://example.org/privacy"),
+        (
+            "SENSITIVE_DATA_CONSENT_URL",
+            "https://example.org/sensitive",
+        ),
+        ("LOCATION_CONSENT_URL", "https://example.org/location"),
+    ];
+    let validate =
+        |values: &[(&str, &str)]| validation::legal_config(&base(values), Environment::Production);
+    assert!(validate(&urls).is_ok());
+    for i in 0..urls.len() {
+        for invalid in ["", "http://example.org", "https://user:pass@example.org"] {
+            let mut input = urls;
+            input[i].1 = invalid;
+            assert!(validate(&input).is_err());
+        }
+    }
+}
+
+#[test]
 fn location_policy_uses_separate_bounded_durations() {
     let standard = AppConfig::from_source(&base(&[])).unwrap().location;
     assert_eq!(standard.freshness.as_secs(), 3600);
@@ -308,18 +331,13 @@ fn accepts_the_complete_production_provider_configuration() {
         ("SMS_PROVIDER", "sweego"),
         ("SWEEGO_API_KEY", "sweego-key"),
         ("SWEEGO_SMS_SENDER_ID", "Histae"),
-        ("TERMS_OF_SERVICE_VERSION", "v1"),
         ("TERMS_OF_SERVICE_URL", "https://histae.test/terms"),
-        ("PRIVACY_POLICY_VERSION", "v1"),
         ("PRIVACY_POLICY_URL", "https://histae.test/privacy"),
-        ("SENSITIVE_DATA_CONSENT_VERSION", "v1"),
         (
             "SENSITIVE_DATA_CONSENT_URL",
             "https://histae.test/sensitive",
         ),
-        ("LOCATION_CONSENT_VERSION", "v1"),
         ("LOCATION_CONSENT_URL", "https://histae.test/location"),
-        ("LEGAL_REVIEW_REFERENCE", "review-2026"),
         ("ADMIN_WEBAUTHN_ORIGIN", "https://admin.histae.test"),
         ("ADMIN_WEBAUTHN_RP_ID", "admin.histae.test"),
     ]);
@@ -496,60 +514,5 @@ fn translated_legal_urls_are_validated_and_report_the_actual_document_language()
             .expect_err("unsafe URL");
         assert_eq!(error.variable, "TERMS_OF_SERVICE_URL_EN");
         assert!(!error.to_string().contains(url));
-    }
-}
-
-#[test]
-fn legal_document_dates_are_optional_and_validate_calendar_dates() {
-    use crate::profiles::domain::ConsentType;
-
-    let empty = AppConfig::from_source(&base(&[])).expect("optional document dates");
-    for (key, kind) in [
-        (
-            "TERMS_OF_SERVICE_DOCUMENT_DATE",
-            ConsentType::TermsOfServiceAcceptance,
-        ),
-        (
-            "PRIVACY_POLICY_DOCUMENT_DATE",
-            ConsentType::PrivacyNoticeAcknowledgement,
-        ),
-        (
-            "SENSITIVE_DATA_CONSENT_DOCUMENT_DATE",
-            ConsentType::SensitiveDataConsent,
-        ),
-        (
-            "LOCATION_CONSENT_DOCUMENT_DATE",
-            ConsentType::LocationConsent,
-        ),
-    ] {
-        assert!(kind.document_date(&empty.legal).is_none());
-        let blank = AppConfig::from_source(&base(&[(key, " \t")])).expect("blank document date");
-        assert!(kind.document_date(&blank.legal).is_none());
-        let configured =
-            AppConfig::from_source(&base(&[(key, "2024-02-29")])).expect("valid leap day");
-        for other in ConsentType::ALL {
-            assert_eq!(
-                other.document_date(&configured.legal),
-                if other == kind {
-                    chrono::NaiveDate::from_ymd_opt(2024, 2, 29)
-                } else {
-                    None
-                },
-            );
-        }
-        for invalid in [
-            "2026-02-30",
-            "2025-02-29",
-            "2026-1-2",
-            "2026-10-26T00:00:00Z",
-            "2026-10-26extra",
-            "+10000-01-01",
-            "-0001-01-01",
-        ] {
-            let error = AppConfig::from_source(&base(&[(key, invalid)]))
-                .expect_err("invalid document date");
-            assert_eq!(error.variable, key);
-            assert!(!error.to_string().contains(invalid));
-        }
     }
 }

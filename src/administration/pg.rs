@@ -47,16 +47,8 @@ impl AdministrationStore for PgAdministrationStore {
         reason: String,
         actor_id: Uuid,
         actor_role: AdminRole,
-        sensitive_version: String,
     ) -> AdministrationStoreFuture<'_, IdentityCorrectionResult> {
-        Box::pin(self.correct_identity(
-            target_id,
-            correction,
-            reason,
-            actor_id,
-            actor_role,
-            sensitive_version,
-        ))
+        Box::pin(self.correct_identity(target_id, correction, reason, actor_id, actor_role))
     }
 
     fn set_complimentary_premium(
@@ -94,8 +86,6 @@ impl AdministrationStore for PgAdministrationStore {
         limit: u32,
         offset: u32,
         cursor: Option<PageCursor>,
-        terms_version: String,
-        privacy_version: String,
     ) -> AdministrationStoreFuture<'_, Vec<AdminUserRow>> {
         Box::pin(async move {
             let searched_id = canonical_uuid(&search);
@@ -141,14 +131,10 @@ impl AdministrationStore for PgAdministrationStore {
                   (account.role <> 'user' OR (
                     EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
                       AND consent_type = 'terms_of_service_acceptance' AND granted
-                      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', ")
-                .push_bind(terms_version)
-                .push("))")
+                      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance'))")
                 .push(") AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
                       AND consent_type = 'privacy_notice_acknowledgement' AND granted
-                      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', ")
-                .push_bind(privacy_version)
-                .push("))")
+                      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement'))")
                 .push("))) AS onboarding_complete,
                   (SELECT count(*)::int FROM user_report WHERE reported_id = account.user_id) AS reports_received,
                   ((SELECT count(*) FROM match_init WHERE user1_id = account.user_id)
@@ -172,8 +158,6 @@ impl AdministrationStore for PgAdministrationStore {
         admin_id: Uuid,
         admin_role: AdminRole,
         reason: String,
-        terms_version: String,
-        privacy_version: String,
     ) -> AdministrationStoreFuture<'_, Option<AdminUserDetailRow>> {
         Box::pin(async move {
             let freshness = self.location.freshness.as_secs() as i64;
@@ -183,8 +167,6 @@ impl AdministrationStore for PgAdministrationStore {
                     Box::pin(async move {
                         let account = sqlx::query(DETAIL_USER_SQL)
                             .bind(target_id)
-                            .bind(terms_version)
-                            .bind(privacy_version)
                             .bind(freshness)
                             .bind(retention)
                             .fetch_optional(&mut *connection)
@@ -581,7 +563,7 @@ SELECT account.user_id AS id, account.role, account.is_banned, account.banned_at
   preferences.user_id AS preferences_user_id, preferences.min_age, preferences.max_age,
   preferences.max_distance_km, preferences.looking_for,
   COALESCE(
-    presence.updated_at > statement_timestamp() - $4::bigint * INTERVAL '1 second'
+    presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
     AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180,
     false
   ) AS is_location_fresh,
@@ -596,10 +578,10 @@ SELECT account.user_id AS id, account.role, account.is_banned, account.banned_at
   (account.role <> 'user' OR (
     EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'terms_of_service_acceptance' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2)))
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance')))
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'privacy_notice_acknowledgement' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3)))
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement')))
   )) AS onboarding_complete,
   (SELECT count(*)::int FROM user_report WHERE reported_id = account.user_id) AS reports_received,
   ((SELECT count(*) FROM match_init WHERE user1_id = account.user_id)
@@ -610,7 +592,7 @@ LEFT JOIN user_profile AS profile ON profile.user_id = account.user_id
 LEFT JOIN user_preferences AS preferences ON preferences.user_id = account.user_id
 LEFT JOIN user_presence AS presence ON presence.user_id = account.user_id
   AND presence.updated_at <= statement_timestamp()
-  AND presence.updated_at > statement_timestamp() - $5::bigint * INTERVAL '1 second'
+  AND presence.updated_at > statement_timestamp() - $3::bigint * INTERVAL '1 second'
 LEFT JOIN user_photo AS photo ON photo.user_id = profile.user_id AND photo.status = 'ready'
 LEFT JOIN effective_user_subscription AS subscription ON subscription.user_id = account.user_id AND (subscription.plan='free' OR subscription.access_granted)
 WHERE account.user_id = $1 AND account.deleted_at IS NULL

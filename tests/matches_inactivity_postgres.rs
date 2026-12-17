@@ -5,6 +5,8 @@ mod job_role;
 
 #[path = "support/match_actor.rs"]
 mod match_actor;
+#[path = "support/match_participant.rs"]
+mod match_participant;
 #[path = "support/match_session.rs"]
 mod match_session;
 use match_actor::actor;
@@ -66,7 +68,7 @@ impl Fixture {
             .bind(format!("inactivity-{user}"))
             .execute(&mut *transaction)
             .await?;
-            match_session::open_session(&mut transaction, user).await?;
+            match_participant::onboard(&mut transaction, user).await?;
             sqlx::query(
                 "INSERT INTO user_profile(user_id,firstname,birthdate,sex)
                  VALUES($1,'Inactivity test',DATE '2000-01-01','female')",

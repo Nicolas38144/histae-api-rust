@@ -23,8 +23,7 @@ La base et le stockage dev sont partagés : les outils limitent leurs modificati
 
 Préparer le fichier privé depuis l’environnement du conteneur dev existant. Ce code refuse une
 autre cible et un fichier existant ; les versions légales sont lues uniquement sur les comptes fictifs
-actifs, sans modifier leurs consentements. Il refuse des versions ambiguës. Depuis 006, les éditions gérées dans
-PostgreSQL priment sur ces valeurs. Le script de création des comptes fictifs
+actifs, sans modifier leurs consentements. Il refuse des versions ambiguës. Depuis 007, seules les éditions PostgreSQL sont utilisées. Le script de création des comptes fictifs
 utilise les éditions effectives. Si une nouvelle édition est publiée après la
 préparation, renouveler les données de test sur une pile isolée avant de mesurer.
 
@@ -41,7 +40,7 @@ database = dict(x.split('=', 1) for x in pg['Config']['Env'])
 assert env['ENV'] == 'development' and database['POSTGRES_DB'] == 'histae-dev'
 assert all(c['Config']['Labels']['com.docker.compose.project'] == 'histae-rust-dev'
            for c in [api, pg])
-sql = """SELECT consent_type, document_version
+sql = """SELECT consent_type, document_version, public.fct_legal_version(consent_type)
 FROM user_consent c JOIN user_account a ON a.user_id=c.user_id
 WHERE c.granted AND c.withdrawn_at IS NULL AND a.role='user'
   AND a.deleted_at IS NULL AND NOT a.is_banned
@@ -58,16 +57,11 @@ rows = subprocess.check_output([
 ], text=True)
 versions = {}
 for row in rows.splitlines():
-    kind, version = row.split('\t')
+    kind, version, current = row.split('\t')
+    assert version == current, 'Synthetic consent is obsolete'
     assert kind not in versions, 'Ambiguous synthetic consent versions'
     versions[kind] = version
-mapping = {
-    'terms_of_service_acceptance': 'TERMS_OF_SERVICE_VERSION',
-    'privacy_notice_acknowledgement': 'PRIVACY_POLICY_VERSION',
-    'sensitive_data_consent': 'SENSITIVE_DATA_CONSENT_VERSION',
-    'location_consent': 'LOCATION_CONSENT_VERSION',
-}
-assert set(versions) == set(mapping)
+assert len(versions) == 4
 for key in list(env):
     if key.startswith(('JWT_', 'SWEEGO_', 'APP_STORE_', 'GOOGLE_PLAY_', 'STORE_VERIFIER_', 'FIREBASE_')):
         del env[key]
@@ -78,7 +72,6 @@ env.update(JWT_SECRET=secrets.token_hex(32), JWT_ACTIVE_KID='load-validation',
            METRICS_ENABLED='true', METRICS_HOST='0.0.0.0',
            METRICS_TOKEN=secrets.token_hex(32), RATE_LIMIT_GLOBAL='120000',
            RATE_LIMIT_GLOBAL_WINDOW='1m', MAINTENANCE_MODE='disabled')
-env.update({mapping[k]: v for k, v in versions.items()})
 assert all('\n' not in v and '\r' not in v for v in env.values())
 path = Path('.load-test/runtime.env')
 with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as target:

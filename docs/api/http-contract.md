@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **158 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **159 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -131,7 +131,7 @@ Il n’existe pas de mécanisme de retry universel.
 | POST | `/api/auth/otp/verify` | `{ phone_number, otp, challenge_id: UUIDv4 }` → `200 { access_token, refresh_token }`. |
 | POST | `/api/auth/refresh` | `{ refresh_token, recovery_id? }` + `Idempotency-Key` facultatif → `200 { access_token, refresh_token }`. |
 | GET | `/api/plans` | `200 { plans: [...], offers: [...] }` ; trois offres commerciales et leurs plans de droits, avec quotas et fonctionnalités. |
-| GET | `/api/legal/documents` | `200 { documents: [{ consent_type, required_document_version, document_url, document_language, document_date }] }` ; quatre documents courants, publics et localisés selon `Accept-Language`, sans compte ni preuve de consentement. `Cache-Control: no-store`. |
+| GET | `/api/legal/documents` | `200 { documents: [{ consent_type, required_document_version, document_url, document_language, document_date }] }` ; quatre documents courants, publics et localisés selon `Accept-Language`, sans compte ni preuve de consentement. Avant la publication des quatre éditions, le catalogue et les routes de consentement renvoient `503 legal_documents_unavailable`. `Cache-Control: no-store`. |
 
 `document_date` est la date publique de la version courante requise (`required_document_version`),
 au format `YYYY-MM-DD` ou `null` si elle n’est pas configurée. La même métadonnée est exposée dans
@@ -745,15 +745,19 @@ Exemple fictif, à ne pas envoyer sur une pile réelle.
   "consent_type": "terms_of_service_acceptance",
   "expected_version": "v1",
   "document_version": "v2",
-  "document_date": "2026-12-17"
+  "document_date": "2026-12-17",
+  "review_reference": "DPO-2026-42"
 }
 ```
 
-Les quatre champs sont requis. `consent_type` accepte les mêmes quatre valeurs
-que la route de consentements. Les deux identifiants doivent être distincts et
-respecter `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. La date commune aux traductions
-est une date civile valide `YYYY-MM-DD` (années 0001 à 9999) ou `null` pour
-supprimer la date. Les URL restent définies par la configuration.
+Les cinq champs sont requis. `consent_type` accepte les mêmes quatre valeurs que
+les consentements. Les identifiants doivent être distincts et respecter
+`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Passer `expected_version: null` uniquement
+pour une première publication. La date commune aux traductions est une date
+civile valide `YYYY-MM-DD` (années 0001 à 9999) ou `null` pour supprimer la date.
+La référence de validation juridique `review_reference` est une chaîne de 1 à 128
+caractères, sans caractères de contrôle ni espaces en début ou fin.
+Elle ne figure jamais dans les réponses publiques ou mobiles.
 
 | HTTP | Traitement |
 |---|---|
@@ -761,13 +765,12 @@ supprimer la date. Les URL restent définies par la configuration.
 | 400 | Vérifier les champs, le type, les deux identifiants et la date. |
 | 401 | `admin_session_invalid` ou `admin_reauthentication_required`. Se réauthentifier. |
 | 403 | Origine interdite ou rôle insuffisant. |
-| 409 | `legal_document_version_conflict` si la version lue a changé ou si la publication 005 et la configuration divergent. Relire avant de décider. |
+| 409 | `legal_document_version_conflict` si la version lue a changé. Relire avant de décider. |
 | 409 | `legal_document_version_reused` si cet identifiant a déjà servi pour ce type. Choisir un identifiant inédit. |
 
-Utiliser `required_document_version` du GET public comme `expected_version`.
-Après une perte de réponse, relire avant toute nouvelle tentative. La
-[procédure](../database/adoption.md#changer-une-édition-depuis-le-dashboard)
-décrit la transition et les contrôles.
+Reprendre `required_document_version` du GET administratif comme `expected_version`.
+Après une perte de réponse, relire avant toute nouvelle tentative.
+Voir la [procédure](../database/legal-catalog.md).
 
 ### Comptes, signalements et droits
 
@@ -775,7 +778,8 @@ décrit la transition et les contrôles.
 | --- | --- | --- |
 | GET | `/api/admin/users` | `status, role, search, limit, cursor` (offset déprécié) → `200 { users, next_cursor }`. |
 | GET | `/api/admin/user-names` | `ids` : 1 à 100 UUID séparés par des virgules → `200 { users: [{ user_id, firstname }] }`. Comptes actifs uniquement. |
-| PATCH | `/api/admin/legal/documents` | Superadmin, authentification récente. Corps `{ consent_type, expected_version, document_version, document_date }`. Date ISO ou null. Succès 204. Conflit 409 `legal_document_version_conflict` ou `legal_document_version_reused`. |
+| GET | `/api/admin/legal/documents` | Superadmin. Même structure que le catalogue public, avec `review_reference` (chaîne ou null). Avant publication, version, date et référence sont nulles. |
+| PATCH | `/api/admin/legal/documents` | Superadmin, WebAuthn récent. Corps décrit dans [Publication des documents légaux](#publication-des-documents-légaux). Succès 204. |
 | GET | `/api/admin/users/:id` | UUID + query `reason?` → détail administratif audité. |
 | PATCH | `/api/admin/users/:id/status` | `{ is_banned, reason? }` → bannissement/débannissement. Motif requis pour bannir par un admin. |
 | PATCH | `/api/admin/users/:id/profile-identity` | **Récente** ; `{ firstname, birthdate: "YYYY-MM-DD", sex: "male" \| "female" \| "other" \| null, reason }` → `200 { message: "profile identity corrected" }`. Les quatre champs sont obligatoires, même `sex: null`. Correction atomique et auditée ; majorité et consentement sensible courant contrôlés. |

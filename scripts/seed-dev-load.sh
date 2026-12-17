@@ -56,24 +56,8 @@ if [[ ! $global_limit =~ ^[0-9]+$ ]] || (( global_limit < 10000 )) || [[ $global
   exit 2
 fi
 
-# Keep the development fallback in sync with src/config/validation.rs::legal_config.
-for name in TERMS_OF_SERVICE_VERSION PRIVACY_POLICY_VERSION SENSITIVE_DATA_CONSENT_VERSION LOCATION_CONSENT_VERSION; do
-  value=$("${compose[@]}" exec -T api printenv "$name" || true)
-  value=${value:-development-unversioned}
-  case $name in
-    TERMS_OF_SERVICE_VERSION) terms_version=$value ;;
-    PRIVACY_POLICY_VERSION) privacy_version=$value ;;
-    SENSITIVE_DATA_CONSENT_VERSION) sensitive_version=$value ;;
-    LOCATION_CONSENT_VERSION) location_version=$value ;;
-  esac
-done
-
 "${compose[@]}" exec -T postgres psql -X -v ON_ERROR_STOP=1 \
   -v seed_count="$seed_count" \
-  -v terms_version="$terms_version" \
-  -v privacy_version="$privacy_version" \
-  -v sensitive_version="$sensitive_version" \
-  -v location_version="$location_version" \
   -U "$database_user" -d "$database_name" < scripts/seed-dev-load.sql
 
 python3 scripts/seed-dev-load-api.py "$seed_count"

@@ -5,7 +5,7 @@ use super::{
     store::{RewardFuture, RewardStore},
 };
 use crate::{
-    config::{AdvertisingConfig, LegalConfig},
+    config::AdvertisingConfig,
     identity::pg_guards::lock_eligible_accounts,
     infra::postgres::{Database, DatabaseError, map_sqlx_error},
     matches::{
@@ -22,7 +22,6 @@ use uuid::Uuid;
 pub struct RewardRepository {
     database: Database,
     config: AdvertisingConfig,
-    legal: LegalConfig,
 }
 
 impl RewardStore for RewardRepository {
@@ -48,12 +47,8 @@ impl RewardStore for RewardRepository {
 }
 
 impl RewardRepository {
-    pub fn new(database: Database, config: AdvertisingConfig, legal: LegalConfig) -> Self {
-        Self {
-            database,
-            config,
-            legal,
-        }
+    pub fn new(database: Database, config: AdvertisingConfig) -> Self {
+        Self { database, config }
     }
 
     pub fn enabled(&self) -> bool {
@@ -78,9 +73,8 @@ impl RewardRepository {
             RewardPlatform::Android => self.config.android_ad_unit.clone(),
             RewardPlatform::Ios => self.config.ios_ad_unit.clone(),
         };
-        let legal = self.legal.clone();
         self.database
-            .transaction(|connection| Box::pin(create_on(connection, user_id, ad_unit, legal)))
+            .transaction(|connection| Box::pin(create_on(connection, user_id, ad_unit)))
             .await
     }
 
@@ -188,9 +182,8 @@ async fn create_on(
     connection: &mut sqlx::PgConnection,
     user_id: Uuid,
     ad_unit: String,
-    legal: LegalConfig,
 ) -> Result<RewardIntent, RewardError> {
-    lock_eligible_accounts(connection, &[user_id], Some(&legal)).await?;
+    lock_eligible_accounts(connection, &[user_id], true).await?;
     lock_wallet(connection, user_id).await?;
     let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut *connection)
@@ -261,7 +254,7 @@ async fn complete_on(
             .ok_or(RewardError::NotFound)?;
     // Honour a reward earned before a Premium upgrade or text version change;
     // erased/banned accounts cannot receive it.
-    lock_eligible_accounts(connection, &[owner], None).await?;
+    lock_eligible_accounts(connection, &[owner], false).await?;
     lock_wallet(connection, owner).await?;
     let row = sqlx::query(
         "SELECT ad_unit,created_at,expires_at,transaction_hash,cancelled_at,clock_timestamp() AS database_now

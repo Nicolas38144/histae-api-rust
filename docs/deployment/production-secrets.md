@@ -20,7 +20,7 @@ le domaine `HISTAE_STORAGE_HOST`, `OBJECT_STORAGE_BUCKET` et les clés S3. Gén�
 secret local avec un appel distinct à `openssl rand -hex 32`. Lancer le préparateur des rôles
 pour créer les six secrets PostgreSQL. Pour les SMS, configurer `SMS_PROVIDER=sweego`,
 `SWEEGO_API_KEY` et `SWEEGO_SMS_SENDER_ID`. Renseigner `ADMIN_WEBAUTHN_ORIGIN` et les
-[versions et URL juridiques](../development/configuration.md#documents-juridiques).
+[URL juridiques](../development/configuration.md#documents-juridiques).
 Compose fixe les hôtes et les modes TLS des dépendances.
 
 ## TLS interne

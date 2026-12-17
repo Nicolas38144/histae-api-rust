@@ -51,8 +51,7 @@ MAINTENANCE_MODE=disabled
 ```
 
 `python3 scripts/prepare-postgres-roles-env.py .env` complète les six mots de
-passe PostgreSQL et la connexion de l’API native. Les documents juridiques omis
-en développement utilisent la version `development-unversioned` et des URL de test.
+passe PostgreSQL et la connexion de l’API native. Les URL juridiques omises en développement utilisent des URL de test.
 Voir la suite du [démarrage](development.md#démarrer-avec-compose).
 
 ## Groupes de variables
@@ -90,21 +89,19 @@ Les durées utilisent une unité, par exemple `5s`, `1m` ou `8h`.
 
 ### Documents juridiques
 
-En production, renseigner `LEGAL_REVIEW_REFERENCE` et les paires `_VERSION` /
-`_URL` pour `TERMS_OF_SERVICE`, `PRIVACY_POLICY`, `SENSITIVE_DATA_CONSENT` et
-`LOCATION_CONSENT`. Les URL doivent utiliser HTTPS. Une augmentation de version modifie
-le consentement courant requis par les routes qui l’exigent. Les versions et les dates du fichier servent de valeurs initiales. Après
-publication depuis le dashboard, chaque document géré utilise exclusivement
-sa version et sa date PostgreSQL, y compris si cette dernière est nulle.
-Conserver les versions initiales valides et les URL dans le fichier. Les
-variables de production obligatoires restent exigées. Aucune nouvelle
-variable. Le chargement des variables ne publie aucune édition. Toute livraison doit [vérifier les
-publications PostgreSQL](../database/adoption.md#publication-des-éditions-par-le-propriétaire).
+En production, les quatre URL de base sont obligatoires en HTTPS.
 
-Les quatre variables `_DOCUMENT_DATE` correspondantes sont facultatives. Elles
-décrivent la date initiale au format `YYYY-MM-DD` et renvoient `document_date: null`
-si elles sont absentes. Pour les suffixes de langue `_EN`, `_ES`, `_IT` des URL,
-voir [Internationalisation](../api/internationalization.md#documents-et-consentements).
+```dotenv
+TERMS_OF_SERVICE_URL=https://www.histae.com/fr/legal/conditions-utilisation/
+PRIVACY_POLICY_URL=https://www.histae.com/fr/legal/politique-confidentialite/
+SENSITIVE_DATA_CONSENT_URL=https://www.histae.com/fr/legal/consentement-donnees-sensibles/
+LOCATION_CONSENT_URL=https://www.histae.com/fr/legal/consentement-localisation/
+```
+
+Les URL traduites restent facultatives, voir [Internationalisation](../api/internationalization.md#documents-et-consentements).
+Depuis 007, PostgreSQL est la seule source des versions, dates et références
+de validation. Les anciennes variables sont ignorées. Sur une installation
+existante, [capturer le catalogue](../database/legal-catalog.md) avant de les retirer.
 
 ### TLS et variables Compose
 

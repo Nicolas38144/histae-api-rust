@@ -175,32 +175,32 @@ BEGIN
   INSERT INTO admin_session(user_id,credential_id,token_hash,idle_expires_at,absolute_expires_at)
     VALUES (actor,credential,decode(repeat('ab',32),'hex'),now()+interval '1 hour',now()+interval '2 hours')
     RETURNING id INTO sid;
-  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','v2',NULL) <> 'forbidden' THEN
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v2',NULL,'DPO-1') <> 'forbidden' THEN
     RAISE EXCEPTION 'ordinary admin published a version';
   END IF;
   UPDATE user_account SET role='superadmin' WHERE user_id=actor;
   -- A withdrawn proof from before the takeover must still reserve its identifier.
-  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','role-test-v1',NULL) <> 'reused' THEN
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'a withdrawn legacy edition was reused';
   END IF;
-  IF fct_legal_version(kind,'v1') <> 'v1'
-     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','v2',DATE '2026-12-17') <> 'published' THEN
+  IF fct_legal_version(kind) IS NOT NULL
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v2',DATE '2026-12-17','DPO-1') <> 'published' THEN
     RAISE EXCEPTION 'failed first publication';
   END IF;
-  IF fct_legal_version(kind,'v1') <> 'v2' OR fct_confirm_publication(kind,'v1',true)
+  IF fct_legal_version(kind) <> 'v2' OR fct_confirm_publication(kind,'v1',true)
      OR NOT fct_confirm_publication(kind,'v2',true)
      OR NOT EXISTS (SELECT FROM legal_publication WHERE consent_type=kind AND document_date=DATE '2026-12-17')
-     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','v3',NULL) <> 'conflict'
-     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v2','v1',NULL) <> 'reused' THEN
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v3',NULL,'DPO-1') <> 'conflict'
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'publication did not guard the version';
   END IF;
   DELETE FROM user_consent WHERE user_id='87000000-0000-4000-8000-000000000001'
     AND consent_type=kind AND document_version='role-test-v1';
-  IF NOT FOUND OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v2','role-test-v1',NULL) <> 'reused' THEN
+  IF NOT FOUND OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'a legacy edition was not reserved after fixture cleanup';
   END IF;
   UPDATE admin_session SET revoked_at=now() WHERE id=sid;
-  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v2','v3',NULL) <> 'session_invalid' THEN
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','v3',NULL,'DPO-1') <> 'session_invalid' THEN
     RAISE EXCEPTION 'revoked session published a version';
   END IF;
 END;

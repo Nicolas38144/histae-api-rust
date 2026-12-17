@@ -9,7 +9,6 @@ use super::domain::{
     DiscoveryBatch, DiscoveryCandidateRow, DiscoveryCursor, DiscoveryStatusRow, RecordedSwipe,
     SwipeDecision, SwipeRecord,
 };
-use crate::config::LegalConfig;
 use crate::infra::postgres::DatabaseError;
 use crate::infra::postgres_locks::AccountActivityError;
 
@@ -63,27 +62,13 @@ pub trait DiscoveryRepository: Send + Sync {
     fn feed_batch(
         &self,
         user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
     ) -> DiscoveryStoreFuture<'_, DiscoveryBatch> {
-        let sensitive_version = sensitive_version.to_owned();
-        let location_version = location_version.to_owned();
         Box::pin(async move {
-            let ready = self
-                .is_ready(user_id, &sensitive_version, &location_version)
-                .await?;
+            let ready = self.is_ready(user_id).await?;
             let candidates = if ready {
-                self.candidate_batch(
-                    user_id,
-                    &sensitive_version,
-                    &location_version,
-                    limit,
-                    cursor,
-                    None,
-                )
-                .await?
+                self.candidate_batch(user_id, limit, cursor, None).await?
             } else {
                 Vec::new()
             };
@@ -91,25 +76,13 @@ pub trait DiscoveryRepository: Send + Sync {
         })
     }
 
-    fn status(
-        &self,
-        user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
-    ) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow>;
+    fn status(&self, user_id: Uuid) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow>;
 
-    fn is_ready(
-        &self,
-        user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
-    ) -> DiscoveryStoreFuture<'_, bool>;
+    fn is_ready(&self, user_id: Uuid) -> DiscoveryStoreFuture<'_, bool>;
 
     fn candidate_batch(
         &self,
         user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
         target_id: Option<Uuid>,
@@ -122,7 +95,6 @@ pub trait SwipeStore: Send + Sync {
         actor: crate::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
-        legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe>;
 
     fn find(

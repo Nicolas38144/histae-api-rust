@@ -43,8 +43,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                 repository
                     .upsert_profile(
                         match_actor::actor(target),
-                        input("Alice", original_date, Some(Sex::Female)),
-                        legal(),
+                        input("Alice", original_date, Some(Sex::Female))
                     )
                     .await?,
                 WriteOutcome::Updated
@@ -60,7 +59,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             changed.bio = None;
             assert_eq!(
                 repository
-                    .upsert_profile(match_actor::actor(target), changed, legal())
+                    .upsert_profile(match_actor::actor(target), changed)
                     .await?,
                 WriteOutcome::IdentityLocked
             );
@@ -88,8 +87,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     correction.clone(),
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Superadmin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Superadmin
                 )
                 .await?,
             IdentityCorrectionResult::Forbidden
@@ -101,8 +99,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     correction.clone(),
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Admin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Admin
                 )
                 .await?,
             IdentityCorrectionResult::Forbidden
@@ -114,8 +111,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     correction.clone(),
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Admin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Admin
                 )
                 .await?,
             IdentityCorrectionResult::Updated
@@ -132,8 +128,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             repository
                 .upsert_profile(
                     match_actor::actor(target),
-                    input("Alice", original_date, Some(Sex::Female)),
-                    legal(),
+                    input("Alice", original_date, Some(Sex::Female))
                 )
                 .await?,
             WriteOutcome::IdentityLocked
@@ -171,8 +166,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     correction,
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Admin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Admin
                 )
                 .await?,
             IdentityCorrectionResult::ConsentRequired
@@ -198,8 +192,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             repository
                 .upsert_profile(
                     match_actor::actor(target),
-                    input("Ada", changed_date, Some(Sex::Female)),
-                    legal(),
+                    input("Ada", changed_date, Some(Sex::Female))
                 )
                 .await?,
             WriteOutcome::IdentityLocked
@@ -224,8 +217,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     clear.clone(),
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Admin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Admin
                 )
                 .await?,
             IdentityCorrectionResult::Updated,
@@ -242,8 +234,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     clear,
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Admin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Admin
                 )
                 .await?,
             IdentityCorrectionResult::Forbidden
@@ -263,8 +254,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                     },
                     "Owner correction".to_owned(),
                     actor,
-                    AdminRole::Superadmin,
-                    "sensitive-v1".to_owned(),
+                    AdminRole::Superadmin
                 )
                 .await?,
             IdentityCorrectionResult::Updated,
@@ -301,8 +291,8 @@ async fn concurrent_initial_profiles_choose_one_identity_without_partial_overwri
             bio_moderation: Some(TextModerator.analyze(name)),
         };
         let (first, second) = tokio::join!(
-            repository.upsert_profile(match_actor::actor(user), input("Alice"), legal()),
-            repository.upsert_profile(match_actor::actor(user), input("Ada"), legal()),
+            repository.upsert_profile(match_actor::actor(user), input("Alice")),
+            repository.upsert_profile(match_actor::actor(user), input("Ada")),
         );
         let outcomes = [first?, second?];
         assert_eq!(
@@ -417,7 +407,6 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
                 "Owner correction".to_owned(),
                 actor,
                 AdminRole::Admin,
-                "sensitive-v1".to_owned(),
             );
             let commit = async {
                 wait_for_account_lock(&database, blocker).await?;

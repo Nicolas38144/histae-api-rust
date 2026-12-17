@@ -231,7 +231,11 @@ pub(super) fn web_origins(value: &str, env: Environment) -> Result<Vec<String>, 
     }
     for value in &values {
         let url = exact_origin(value, "CORS_ORIGINS")?;
-        if url.scheme() != "https" && (env == Environment::Production || url.scheme() != "http") {
+        if !url.username().is_empty()
+            || url.password().is_some()
+            || (url.scheme() != "https"
+                && (env == Environment::Production || url.scheme() != "http"))
+        {
             return Err(ConfigError::invalid("CORS_ORIGINS"));
         }
     }
@@ -326,79 +330,26 @@ pub(super) fn legal_config(
     source: &EnvironmentSource,
     env: Environment,
 ) -> Result<LegalConfig, ConfigError> {
-    let names = [
-        "TERMS_OF_SERVICE_VERSION",
-        "PRIVACY_POLICY_VERSION",
-        "SENSITIVE_DATA_CONSENT_VERSION",
-        "LOCATION_CONSENT_VERSION",
-        "TERMS_OF_SERVICE_URL",
-        "PRIVACY_POLICY_URL",
-        "SENSITIVE_DATA_CONSENT_URL",
-        "LOCATION_CONSENT_URL",
-        "LEGAL_REVIEW_REFERENCE",
-    ];
-    let mut values = Vec::with_capacity(names.len());
-    for name in names {
-        values.push(source.or(name, "")?);
-    }
-    if env == Environment::Production && values.iter().any(String::is_empty) {
-        return Err(ConfigError::missing("LEGAL_CONFIGURATION"));
-    }
-    let fallback = "https://example.invalid/histae/legal";
+    let url = |key, path: &str| {
+        let value = source.or(key, "")?;
+        if env == Environment::Production && value.is_empty() {
+            return Err(ConfigError::missing(key));
+        }
+        legal_url(
+            &fallback_value(
+                &value,
+                &format!("https://example.invalid/histae/legal/{path}"),
+            ),
+            key,
+            env,
+        )
+    };
     Ok(LegalConfig {
-        document_dates: LegalDocumentDates {
-            terms: optional_document_date(source, "TERMS_OF_SERVICE_DOCUMENT_DATE")?,
-            privacy: optional_document_date(source, "PRIVACY_POLICY_DOCUMENT_DATE")?,
-            sensitive_data: optional_document_date(source, "SENSITIVE_DATA_CONSENT_DOCUMENT_DATE")?,
-            location: optional_document_date(source, "LOCATION_CONSENT_DOCUMENT_DATE")?,
-        },
-        terms_version: fallback_value(&values[0], "development-unversioned"),
-        privacy_version: fallback_value(&values[1], "development-unversioned"),
-        sensitive_data_consent_version: fallback_value(&values[2], "development-unversioned"),
-        location_consent_version: fallback_value(&values[3], "development-unversioned"),
-        terms_url: legal_url(
-            &fallback_value(&values[4], &format!("{fallback}/terms")),
-            "TERMS_OF_SERVICE_URL",
-            env,
-        )?,
-        privacy_url: legal_url(
-            &fallback_value(&values[5], &format!("{fallback}/privacy")),
-            "PRIVACY_POLICY_URL",
-            env,
-        )?,
-        sensitive_data_consent_url: legal_url(
-            &fallback_value(&values[6], &format!("{fallback}/sensitive-data")),
-            "SENSITIVE_DATA_CONSENT_URL",
-            env,
-        )?,
-        location_consent_url: legal_url(
-            &fallback_value(&values[7], &format!("{fallback}/location")),
-            "LOCATION_CONSENT_URL",
-            env,
-        )?,
-        review_reference: fallback_value(&values[8], "not-reviewed-for-production"),
+        terms_url: url("TERMS_OF_SERVICE_URL", "terms")?,
+        privacy_url: url("PRIVACY_POLICY_URL", "privacy")?,
+        sensitive_data_consent_url: url("SENSITIVE_DATA_CONSENT_URL", "sensitive-data")?,
+        location_consent_url: url("LOCATION_CONSENT_URL", "location")?,
     })
-}
-
-fn optional_document_date(
-    source: &EnvironmentSource,
-    name: &'static str,
-) -> Result<Option<chrono::NaiveDate>, ConfigError> {
-    let value = source.or(name, "")?;
-    if value.is_empty() {
-        return Ok(None);
-    }
-    if value.len() != 10
-        || !value.bytes().enumerate().all(|(index, byte)| match index {
-            4 | 7 => byte == b'-',
-            _ => byte.is_ascii_digit(),
-        })
-    {
-        return Err(ConfigError::invalid(name));
-    }
-    chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
-        .map(Some)
-        .map_err(|_| ConfigError::invalid(name))
 }
 
 pub(super) fn fallback_value(value: &str, fallback: &str) -> String {
@@ -415,7 +366,10 @@ pub(super) fn legal_url(
     env: Environment,
 ) -> Result<Url, ConfigError> {
     let url = Url::parse(value).map_err(|_| ConfigError::invalid(name))?;
-    if url.scheme() != "https" && (env == Environment::Production || url.scheme() != "http") {
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || (url.scheme() != "https" && (env == Environment::Production || url.scheme() != "http"))
+    {
         Err(ConfigError::invalid(name))
     } else {
         Ok(url)

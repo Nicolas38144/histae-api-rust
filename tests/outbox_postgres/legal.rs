@@ -87,7 +87,25 @@ fn router(db: &Database, legal: LegalConfig) -> Router {
         policy,
     )
     .expect("state");
-    build_router(publication::routes(db.clone(), legal, auth), state)
+    build_router(
+        publication::routes(db.clone(), legal, Default::default(), auth),
+        state,
+    )
+}
+
+async fn read_catalog(app: &Router, status: StatusCode) -> Result<Value> {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::get("/api/admin/legal/documents")
+                .header("Cookie", format!("histae_admin_session={TOKEN}"))
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(response.status(), status);
+    Ok(serde_json::from_slice(
+        &to_bytes(response.into_body(), 8192).await?,
+    )?)
 }
 
 async fn patch(app: &Router, origin: &str, payload: &Value) -> Result<(u16, String)> {
@@ -115,14 +133,14 @@ async fn patch(app: &Router, origin: &str, payload: &Value) -> Result<(u16, Stri
 }
 
 fn publication(kind: &str, expected: &str, version: &str) -> Value {
-    json!({"consent_type":kind,"expected_version":expected,"document_version":version,"document_date":null})
+    json!({"consent_type":kind,"expected_version":expected,"document_version":version,"review_reference":"DPO-test","document_date":null})
 }
 
 pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<()> {
     let other = Database::connect(config).await?;
     let legal = legal();
     let app = router(db, legal.clone());
-    let replica = router(&other, legal.clone());
+    let replica = router(&other, legal);
     let mut c = db.acquire().await?;
     let actor: Uuid = sqlx::query_scalar(
         "INSERT INTO user_account(role,phone_number_hash,phone_number_encrypted)
@@ -149,6 +167,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     .await?;
     let mut first = publication(TERMS, "terms-v1", "terms-v2");
     first["document_date"] = json!("2026-12-17");
+    read_catalog(&app, StatusCode::FORBIDDEN).await?;
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 403);
     sqlx::query("UPDATE user_account SET role='superadmin' WHERE user_id=$1")
         .bind(actor)
@@ -171,7 +190,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         patch(&app, ORIGIN, &first).await?,
         (401, "admin_reauthentication_required".into())
     );
-    let sql = "SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v1','terms-v1','terms-v2',NULL)";
+    let sql = "SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v1','terms-v2',NULL,'DPO-1')";
     let direct = || {
         sqlx::query_scalar::<_, String>(sql)
             .bind(actor)
@@ -212,16 +231,15 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
                ($1,'privacy_notice_acknowledgement',true,'privacy-v1','es',true),
                ($1,'location_consent',true,'v2','es',true)").bind(user).execute(&mut *c).await?;
     let mobile = MobileSessionRepository::new(other.clone());
-    let web = WebAccountRepository::new(other.clone(), legal);
+    let web = WebAccountRepository::new(other.clone());
     let profiles = PgProfileRepository::new(other.clone());
-    let metrics =
-        PgAdminMetricsRepository::new(other.clone(), "terms-v1".into(), "privacy-v1".into());
+    let metrics = PgAdminMetricsRepository::new(other.clone());
     let baseline = metrics
         .metrics(RevenuePeriod::AllTime)
         .await?
         .users
         .onboarded;
-    let active = || mobile.active_account(user, user, "terms-v1", "privacy-v1");
+    let active = || mobile.active_account(user, user);
     assert!(active().await?.unwrap().onboarding_complete);
     assert!(web.identity("fixture").await?.unwrap().onboarding_complete);
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 204);
@@ -300,12 +318,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
 
     // The preceding migration fixture has published v2 in strict mode.
     let discovery = PgDiscoveryRepository::new(other.clone());
-    assert!(
-        discovery
-            .status(user, "sensitive-v1", "v2")
-            .await?
-            .has_location_consent
-    );
+    assert!(discovery.status(user).await?.has_location_consent);
     let a = publication(LOCATION, "v2", "v3");
     let b = publication(LOCATION, "v2", "v4");
     let (a, b) = tokio::try_join!(patch(&app, ORIGIN, &a), patch(&replica, ORIGIN, &b))?;
@@ -314,15 +327,10 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         if a.0 == 409 { a.1 } else { b.1 },
         "legal_document_version_conflict"
     );
-    assert!(
-        !discovery
-            .status(user, "sensitive-v1", "v2")
-            .await?
-            .has_location_consent
-    );
+    assert!(!discovery.status(user).await?.has_location_consent);
     let current: String = sqlx::query_scalar(
         "SELECT document_version FROM legal_publication
-         WHERE consent_type='location_consent' AND require_explicit AND managed",
+         WHERE consent_type='location_consent' AND require_explicit",
     )
     .fetch_one(&mut *c)
     .await?;
@@ -361,6 +369,32 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             .iter()
             .any(|e| e.version == "terms-v3" && e.date.is_none())
     );
+    let catalog = read_catalog(&replica, StatusCode::OK).await?;
+    let docs = catalog["documents"].as_array().unwrap();
+    assert_eq!(docs.len(), 4);
+    let kind = "sensitive_data_consent";
+    let unpublished = docs.iter().find(|doc| doc["consent_type"] == kind).unwrap();
+    assert_eq!(
+        unpublished.get("required_document_version"),
+        Some(&Value::Null)
+    );
+    let payload = json!({"consent_type":kind,"expected_version":null,
+      "document_version":"initial","document_date":null,"review_reference":"review-7"});
+    assert_eq!(patch(&app, ORIGIN, &payload).await?.0, 204);
+    assert_eq!(patch(&replica, ORIGIN, &payload).await?.0, 409);
+    let after = read_catalog(&replica, StatusCode::OK).await?;
+    assert!(
+        after["documents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|doc| doc["consent_type"] == kind
+                && doc["required_document_version"] == "initial"
+                && doc["review_reference"] == "review-7")
+    );
+    assert!(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM legal_publication_history
+       WHERE consent_type=$1 AND previous_version IS NULL AND published_by=$2 AND review_reference='review-7')")
+       .bind(kind).bind(actor).fetch_one(&mut *c).await?);
     sqlx::query("UPDATE admin_session SET revoked_at=now() WHERE id=$1")
         .bind(sid)
         .execute(&mut *c)
@@ -371,22 +405,11 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
 }
 fn legal() -> LegalConfig {
     LegalConfig {
-        document_dates: histae_api_rust::config::LegalDocumentDates {
-            terms: chrono::NaiveDate::from_ymd_opt(2026, 10, 26),
-            privacy: chrono::NaiveDate::from_ymd_opt(2026, 9, 30),
-            location: chrono::NaiveDate::from_ymd_opt(2024, 2, 29),
-            ..Default::default()
-        },
-        terms_version: "terms-v1".to_owned(),
-        privacy_version: "privacy-v1".to_owned(),
-        sensitive_data_consent_version: "sensitive-v1".to_owned(),
-        location_consent_version: "v2".to_owned(),
         terms_url: Url::parse("https://histae.test/legal/terms").expect("terms URL"),
         privacy_url: Url::parse("https://histae.test/legal/privacy").expect("privacy URL"),
         sensitive_data_consent_url: Url::parse("https://histae.test/legal/sensitive-data")
             .expect("sensitive URL"),
         location_consent_url: Url::parse("https://histae.test/legal/location")
             .expect("location URL"),
-        review_reference: "test-review".to_owned(),
     }
 }

@@ -230,7 +230,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         .await
         .map_err(|e| format!("{e:?}"))?;
     let account = histae_api_rust::identity::mobile::pg::MobileSessionRepository::new(db.clone())
-        .active_account(user, session, "terms-v1", "privacy-v1")
+        .active_account(user, session)
         .await
         .map_err(|e| format!("{e:?}"))?
         .expect("active account");

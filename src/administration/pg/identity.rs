@@ -13,7 +13,6 @@ impl super::PgAdministrationStore {
         reason: String,
         actor_id: Uuid,
         actor_role: AdminRole,
-        sensitive_version: String,
     ) -> Result<IdentityCorrectionResult, DatabaseError> {
         self.database
             .transaction(move |connection| {
@@ -60,10 +59,9 @@ impl super::PgAdministrationStore {
                         let consent: bool = sqlx::query_scalar(
                             "SELECT EXISTS(SELECT 1 FROM user_consent
                          WHERE user_id=$1 AND consent_type='sensitive_data_consent'
-                           AND granted=true AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))",
+                           AND granted=true AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent')))",
                         )
                         .bind(target_id)
-                        .bind(sensitive_version)
                         .fetch_one(&mut *connection)
                         .await
                         .map_err(map_sqlx_error)?;

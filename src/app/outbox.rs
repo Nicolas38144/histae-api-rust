@@ -70,7 +70,7 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
         config.sms.otp_ttl,
     );
     let web_otp_handler = Arc::new(crate::identity::web::WebOtpHandler::new(
-        crate::identity::web::WebAccountRepository::new(database.clone(), config.legal.clone()),
+        crate::identity::web::WebAccountRepository::new(database.clone()),
         otp.clone(),
         config.phone.encryption_key.clone(),
     ));

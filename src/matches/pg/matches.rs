@@ -18,7 +18,6 @@ use uuid::Uuid;
 #[derive(Clone)]
 pub struct PgMatchRepository {
     database: Database,
-    legal: Option<crate::config::LegalConfig>,
 }
 
 impl PgMatchRepository {
@@ -71,19 +70,11 @@ impl PgMatchRepository {
     }
 
     pub fn new(database: Database) -> Self {
-        Self {
-            database,
-            legal: None,
-        }
+        Self { database }
     }
 }
 
-impl PgMatchRepository {
-    pub fn with_legal(mut self, legal: crate::config::LegalConfig) -> Self {
-        self.legal = Some(legal);
-        self
-    }
-}
+impl PgMatchRepository {}
 
 impl MatchStore for PgMatchRepository {
     fn create(&self, record: MatchRecord) -> MatchStoreFuture<'_, ()> {
@@ -287,7 +278,7 @@ impl MatchStore for PgMatchRepository {
                         crate::identity::pg_guards::lock_eligible_accounts(
                             connection,
                             &[actor.user_id],
-                            None,
+                            false,
                         )
                         .await?;
                         crate::identity::pg_guards::lock_session(connection, actor).await?;
@@ -373,12 +364,11 @@ impl MatchStore for PgMatchRepository {
         actor: MatchActor,
         cost: i32,
     ) -> MatchStoreFuture<'_, ContinuationResult> {
-        let legal = self.legal.clone();
         Box::pin(async move {
             self.database
                 .transaction(|connection| {
                     Box::pin(super::continuation::record(
-                        connection, match_id, actor, legal, cost,
+                        connection, match_id, actor, cost,
                     ))
                 })
                 .await

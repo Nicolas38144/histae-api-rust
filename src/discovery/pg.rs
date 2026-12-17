@@ -9,7 +9,7 @@ use super::domain::{
     DiscoveryBatch, DiscoveryCandidateRow, DiscoveryCursor, DiscoveryLocation, DiscoveryStatusRow,
     FeedProfileAnswer, RecordedSwipe, SWIPE_RETENTION_DAYS, SwipeDecision, SwipeRecord,
 };
-use crate::config::{LegalConfig, LocationPolicy};
+use crate::config::LocationPolicy;
 use crate::infra::postgres::{Database, map_sqlx_error};
 use crate::infra::postgres_locks::{AccountActivityPool, ActivityLease};
 use crate::profiles::domain::Sex;
@@ -38,8 +38,6 @@ impl PgDiscoveryRepository {
     async fn feed_batch_inner(
         &self,
         user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
     ) -> Result<DiscoveryBatch, DiscoveryStoreError> {
@@ -51,8 +49,6 @@ impl PgDiscoveryRepository {
         loop {
             let rows = sqlx::query(&query)
                 .bind(user_id)
-                .bind(sensitive_version)
-                .bind(location_version)
                 .bind(cursor.map(|position| position.distance_km))
                 .bind(cursor.map(|position| position.id))
                 .bind(i64::from(limit))
@@ -130,39 +126,17 @@ impl DiscoveryRepository for PgDiscoveryRepository {
     fn feed_batch(
         &self,
         user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
     ) -> DiscoveryStoreFuture<'_, DiscoveryBatch> {
-        let sensitive_version = sensitive_version.to_owned();
-        let location_version = location_version.to_owned();
-        Box::pin(async move {
-            self.feed_batch_inner(
-                user_id,
-                &sensitive_version,
-                &location_version,
-                limit,
-                cursor,
-            )
-            .await
-        })
+        Box::pin(async move { self.feed_batch_inner(user_id, limit, cursor).await })
     }
 
-    fn status(
-        &self,
-        user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
-    ) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
-        let sensitive_version = sensitive_version.to_owned();
-        let location_version = location_version.to_owned();
+    fn status(&self, user_id: Uuid) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
         Box::pin(async move {
             let mut connection = self.database.acquire().await?;
             let row = sqlx::query(STATUS_SQL)
                 .bind(user_id)
-                .bind(sensitive_version)
-                .bind(location_version)
                 .fetch_one(&mut *connection)
                 .await
                 .map_err(map_sqlx_error)?;
@@ -189,20 +163,11 @@ impl DiscoveryRepository for PgDiscoveryRepository {
         })
     }
 
-    fn is_ready(
-        &self,
-        user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
-    ) -> DiscoveryStoreFuture<'_, bool> {
-        let sensitive_version = sensitive_version.to_owned();
-        let location_version = location_version.to_owned();
+    fn is_ready(&self, user_id: Uuid) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async move {
             let mut connection = self.database.acquire().await?;
             sqlx::query_scalar(READY_SQL)
                 .bind(user_id)
-                .bind(sensitive_version)
-                .bind(location_version)
                 .bind(self.location.discovery.as_secs() as i64)
                 .fetch_one(&mut *connection)
                 .await
@@ -214,24 +179,14 @@ impl DiscoveryRepository for PgDiscoveryRepository {
     fn candidate_batch(
         &self,
         user_id: Uuid,
-        sensitive_version: &str,
-        location_version: &str,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
         target_id: Option<Uuid>,
     ) -> DiscoveryStoreFuture<'_, Vec<DiscoveryCandidateRow>> {
-        let sensitive_version = sensitive_version.to_owned();
-        let location_version = location_version.to_owned();
         Box::pin(async move {
             if target_id.is_none() {
                 return self
-                    .feed_batch_inner(
-                        user_id,
-                        &sensitive_version,
-                        &location_version,
-                        limit,
-                        cursor,
-                    )
+                    .feed_batch_inner(user_id, limit, cursor)
                     .await
                     .map(|batch| batch.candidates);
             }
@@ -245,8 +200,6 @@ impl DiscoveryRepository for PgDiscoveryRepository {
             };
             let rows = sqlx::query(&query)
                 .bind(user_id)
-                .bind(sensitive_version)
-                .bind(location_version)
                 .bind(cursor.map(|value| value.distance_km))
                 .bind(cursor.map(|value| value.id))
                 .bind(i64::from(limit))
@@ -287,7 +240,6 @@ impl PgSwipeStore {
         target_id: Uuid,
         decision: SwipeDecision,
         lease: &ActivityLease,
-        legal: LegalConfig,
     ) -> Result<RecordedSwipe, DiscoveryStoreError> {
         let actor_id = actor.user_id;
         lease.assert_held()?;
@@ -342,21 +294,19 @@ impl PgSwipeStore {
                     let eligible: Vec<Uuid> = sqlx::query_scalar(
                         "SELECT presence.user_id FROM user_presence presence
                          WHERE presence.user_id = ANY($1)
-                           AND public.fct_published_onboarding_current($5)
+                           AND public.fct_published_onboarding_current($3)
                            AND presence.updated_at <= statement_timestamp()
                            AND presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
                            AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
                            AND EXISTS (SELECT 1 FROM user_consent
                              WHERE user_id=presence.user_id AND consent_type='location_consent'
-                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
+                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent')))
                            AND EXISTS (SELECT 1 FROM user_consent
                              WHERE user_id=presence.user_id AND consent_type='sensitive_data_consent'
-                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $4)))",
+                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent')))",
                     )
                     .bind(&[actor_id, target_id][..])
                     .bind(ttl)
-                    .bind(legal.location_consent_version)
-                    .bind(legal.sensitive_data_consent_version)
                     .bind(actor_id)
                     .fetch_all(&mut *connection)
                     .await
@@ -439,18 +389,16 @@ impl SwipeStore for PgSwipeStore {
         actor: crate::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
-        legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
         let actor_id = actor.user_id;
         let activity = self.activity.clone();
         let store = self.clone();
-        let legal = legal.clone();
         Box::pin(async move {
             activity
                 .run(&[actor_id, target_id], move |lease| {
                     Box::pin(async move {
                         store
-                            .record_while_active(actor, target_id, decision, lease, legal)
+                            .record_while_active(actor, target_id, decision, lease)
                             .await
                     })
                 })
@@ -551,10 +499,10 @@ SELECT
   EXISTS (SELECT 1 FROM user_preferences WHERE user_id = $1) AS has_preferences,
   EXISTS (SELECT 1 FROM user_consent WHERE user_id = $1
     AND consent_type = 'sensitive_data_consent' AND granted = true
-    AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2))) AS has_sensitive_consent,
+    AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent'))) AS has_sensitive_consent,
   EXISTS (SELECT 1 FROM user_consent WHERE user_id = $1
     AND consent_type = 'location_consent' AND granted = true
-    AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3))) AS has_location_consent,
+    AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent'))) AS has_location_consent,
   (SELECT updated_at FROM user_presence WHERE user_id = $1
     AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180) AS location_updated_at,
   statement_timestamp() AS checked_at
@@ -567,7 +515,7 @@ SELECT EXISTS (
   JOIN user_preferences AS preferences ON preferences.user_id = account.user_id
   JOIN user_presence AS presence ON presence.user_id = account.user_id
     AND presence.updated_at <= statement_timestamp()
-    AND presence.updated_at > statement_timestamp() - $4::bigint * INTERVAL '1 second'
+    AND presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
     AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
   WHERE account.user_id = $1 AND account.deleted_at IS NULL AND account.is_banned = false AND NOT account.discovery_paused
     AND EXISTS (SELECT 1 FROM user_photo AS photo
@@ -575,10 +523,10 @@ SELECT EXISTS (
       WHERE photo.user_id = account.user_id AND photo.status = 'ready')
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'sensitive_data_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent')))
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'location_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent')))
 ) AS ready
 "#;
 
@@ -602,17 +550,17 @@ WITH viewer AS MATERIALIZED (
   JOIN user_presence AS presence ON presence.user_id = account.user_id
   WHERE account.user_id = $1 AND account.deleted_at IS NULL AND account.is_banned = false AND NOT account.discovery_paused
     AND presence.updated_at <= statement_timestamp()
-    AND presence.updated_at > statement_timestamp() - $8::bigint * INTERVAL '1 second'
+    AND presence.updated_at > statement_timestamp() - $6::bigint * INTERVAL '1 second'
     AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
     AND EXISTS (SELECT 1 FROM user_photo AS photo
       JOIN content_moderation_case AS moderation ON moderation.photo_id = photo.id AND moderation.status = 'approved'
       WHERE photo.user_id = account.user_id AND photo.status = 'ready')
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'sensitive_data_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent')))
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'location_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent')))
 )
 "#;
 
@@ -641,7 +589,7 @@ const SPATIAL_FILTER_SQL: &str = r#"
   AND public.st_dwithin(
     public.st_setsrid(public.st_makepoint(target_presence.longitude::double precision, target_presence.latitude::double precision), 4326)::public.geography,
     viewer.location,
-    least($9::double precision, viewer.max_distance_km) * 1000.0 * 1.000001 + 1.0,
+    least($7::double precision, viewer.max_distance_km) * 1000.0 * 1.000001 + 1.0,
     false
   )
 "#;
@@ -650,7 +598,7 @@ const FEED_RESULT_SQL_PREFIX: &str = r#"
 SELECT candidate.*, metadata.viewer_ready, metadata.radius_exhausted
 FROM (
   SELECT EXISTS (SELECT 1 FROM viewer) AS viewer_ready,
-    COALESCE((SELECT location IS NULL OR $9::double precision >= max_distance_km FROM viewer), true) AS radius_exhausted
+    COALESCE((SELECT location IS NULL OR $7::double precision >= max_distance_km FROM viewer), true) AS radius_exhausted
 ) AS metadata
 LEFT JOIN LATERAL (
 "#;
@@ -663,8 +611,8 @@ ORDER BY candidate.distance_km, candidate.user_id
 const FEED_PAGE_SQL: &str = r#"
 ), nearby AS MATERIALIZED (
   SELECT user_id, distance_km FROM located
-  WHERE distance_km <= least(viewer_max_distance_km, $9::double precision)
-    AND ($4::double precision IS NULL OR (distance_km, user_id) > ($4::double precision, $5::uuid))
+  WHERE distance_km <= least(viewer_max_distance_km, $7::double precision)
+    AND ($2::double precision IS NULL OR (distance_km, user_id) > ($2::double precision, $3::uuid))
   ORDER BY distance_km, user_id
 ), excluded AS MATERIALIZED (
   SELECT user2_id AS user_id FROM match_init WHERE user1_id = $1
@@ -689,7 +637,7 @@ const FEED_PAGE_SQL: &str = r#"
         WHERE photo.user_id = target.user_id AND photo.status = 'ready')
       AND target.birthdate > viewer.oldest_birthdate
       AND target.birthdate <= viewer.youngest_birthdate
-      AND ($7::uuid IS NULL OR target.user_id = $7)
+      AND ($5::uuid IS NULL OR target.user_id = $5)
     JOIN user_account AS account ON account.user_id = target.user_id
       AND account.deleted_at IS NULL AND NOT account.is_banned AND NOT account.discovery_paused
       AND account.is_review_account = viewer.is_review_account
@@ -701,15 +649,15 @@ const FEED_PAGE_SQL: &str = r#"
       AND target_presence.distance_km <= preferences.max_distance_km
       AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = target.user_id
         AND consent_type = 'sensitive_data_consent' AND granted
-        AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))
+        AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent')))
       AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = target.user_id
         AND consent_type = 'location_consent' AND granted
-        AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
+        AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent')))
       AND NOT EXISTS (SELECT 1 FROM excluded WHERE user_id = target.user_id)
     LIMIT 1
   ) AS candidate
   ORDER BY target_presence.distance_km, target_presence.user_id
-  LIMIT $6
+  LIMIT $4
 )
 "#;
 
@@ -717,24 +665,24 @@ const TARGET_SETS_SQL: &str = r#"
 , consented AS MATERIALIZED (
   SELECT sensitive.user_id FROM user_consent sensitive
   JOIN user_consent location ON location.user_id = sensitive.user_id
-  WHERE sensitive.user_id = $7
+  WHERE sensitive.user_id = $5
     AND sensitive.consent_type = 'sensitive_data_consent' AND sensitive.granted
-    AND sensitive.withdrawn_at IS NULL AND sensitive.document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2))
+    AND sensitive.withdrawn_at IS NULL AND sensitive.document_version = (SELECT public.fct_legal_version('sensitive_data_consent'))
     AND location.consent_type = 'location_consent' AND location.granted
-    AND location.withdrawn_at IS NULL AND location.document_version = (SELECT public.fct_legal_version('location_consent', $3))
+    AND location.withdrawn_at IS NULL AND location.document_version = (SELECT public.fct_legal_version('location_consent'))
 ), excluded AS MATERIALIZED (
-  SELECT $7::uuid AS user_id FROM match_init
-    WHERE user1_id = least($1::uuid, $7::uuid) AND user2_id = greatest($1::uuid, $7::uuid)
+  SELECT $5::uuid AS user_id FROM match_init
+    WHERE user1_id = least($1::uuid, $5::uuid) AND user2_id = greatest($1::uuid, $5::uuid)
       AND NOT (
         ((status = 'confirmed' AND expires_at > statement_timestamp())
           OR (status = 'active' AND expires_at + INTERVAL '24 hours' > statement_timestamp())
           OR (status = 'awaiting_continuation' AND expires_at > statement_timestamp()))
         AND EXISTS (SELECT 1 FROM swipe_decision
-          WHERE actor_id = $1 AND target_id = $7 AND decision = 'like'
+          WHERE actor_id = $1 AND target_id = $5 AND decision = 'like'
             AND expires_at > statement_timestamp())
       )
-  UNION ALL SELECT blocked_id FROM user_block WHERE blocker_id = $1 AND blocked_id = $7
-  UNION ALL SELECT blocker_id FROM user_block WHERE blocker_id = $7 AND blocked_id = $1
+  UNION ALL SELECT blocked_id FROM user_block WHERE blocker_id = $1 AND blocked_id = $5
+  UNION ALL SELECT blocker_id FROM user_block WHERE blocker_id = $5 AND blocked_id = $1
 )
 "#;
 
@@ -758,7 +706,7 @@ const GEO_JOIN_SQL: &str = r#"
 JOIN user_presence AS target_presence
     ON target_presence.user_id <> $1
     AND target_presence.updated_at <= statement_timestamp()
-    AND target_presence.updated_at > statement_timestamp() - $8::bigint * INTERVAL '1 second'
+    AND target_presence.updated_at > statement_timestamp() - $6::bigint * INTERVAL '1 second'
     AND target_presence.latitude BETWEEN -90 AND 90
     AND target_presence.longitude BETWEEN -180 AND 180
 "#;
@@ -771,7 +719,7 @@ JOIN user_profile AS target ON target.user_id = target_presence.user_id
       WHERE photo.user_id = target.user_id AND photo.status = 'ready')
     AND target.birthdate > viewer.oldest_birthdate
     AND target.birthdate <= viewer.youngest_birthdate
-    AND ($7::uuid IS NULL OR target.user_id = $7)
+    AND ($5::uuid IS NULL OR target.user_id = $5)
   JOIN user_account AS target_account ON target_account.user_id = target.user_id
     AND target_account.deleted_at IS NULL AND target_account.is_banned = false AND NOT target_account.discovery_paused
     AND target_account.is_review_account = viewer.is_review_account
@@ -786,9 +734,9 @@ JOIN user_profile AS target ON target.user_id = target_presence.user_id
   SELECT user_id, firstname, age, sex, unmoderated_bio, distance_km
   FROM eligible
   WHERE distance_km <= least(viewer_max_distance_km, target_max_distance_km)
-    AND ($4::double precision IS NULL OR (distance_km, user_id) > ($4::double precision, $5::uuid))
+    AND ($2::double precision IS NULL OR (distance_km, user_id) > ($2::double precision, $3::uuid))
   ORDER BY distance_km, user_id
-  LIMIT $6
+  LIMIT $4
 )
 "#;
 

@@ -8,7 +8,6 @@ use super::domain::{
     ConsentRecord, Preferences, PreferencesInput, PresenceInput, ProfileInput, ProfileRecord,
     VersionedConsentChange, WriteOutcome,
 };
-use crate::config::LegalConfig;
 use crate::infra::postgres::DatabaseError;
 
 pub type ProfileStoreFuture<'store, T> =
@@ -34,20 +33,17 @@ pub trait ProfileStore: Send + Sync {
         &self,
         actor: MobileActor,
         input: ProfileInput,
-        legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome>;
     fn find_preferences(&self, user_id: Uuid) -> ProfileStoreFuture<'_, Option<Preferences>>;
     fn upsert_preferences(
         &self,
         actor: MobileActor,
         input: PreferencesInput,
-        legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome>;
     fn upsert_presence(
         &self,
         actor: MobileActor,
         input: PresenceInput,
-        legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome>;
     fn consent_snapshot(&self, user_id: Uuid) -> ProfileStoreFuture<'_, ConsentSnapshot>;
     fn record_consents(

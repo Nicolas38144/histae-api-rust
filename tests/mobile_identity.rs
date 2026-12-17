@@ -133,7 +133,7 @@ async fn review_sessions_cannot_outlive_the_window_or_a_closed_cycle()
             .execute(database.acquire().await?.as_mut()).await?;
         assert!(repository.create(user_id, tokens.new_refresh_token()?).await?.is_none());
         let open = Arc::new(repository.clone().with_review_cycle(Some(account.cycle_hash.clone())));
-        let auth = MobileAuthService::new(tokens.clone(), open.clone(), "terms-v1".into(), "privacy-v1".into());
+        let auth = MobileAuthService::new(tokens.clone(), open.clone());
         let refresh = tokens.new_refresh_token()?;
         let original_refresh = refresh.plain.clone();
         let session = open.create_review_session(account.clone(), refresh).await?
@@ -317,12 +317,7 @@ async fn refresh_families_preserve_rotation_replay_and_rollback_semantics()
     );
 
     let service_store: Arc<dyn MobileSessionStore> = Arc::new(repository.clone());
-    let service = MobileAuthService::new(
-        tokens.clone(),
-        service_store,
-        "terms-v1".to_owned(),
-        "privacy-v1".to_owned(),
-    );
+    let service = MobileAuthService::new(tokens.clone(), service_store);
     let pair = service.issue_token_pair(user_id).await?;
     let first_pair = service.refresh(&pair.refresh_token).await?;
     let verified: VerifiedAccessToken = tokens.verify_access_token(&first_pair.access_token)?;

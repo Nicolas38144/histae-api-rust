@@ -15,13 +15,16 @@ SELECT pg_advisory_xact_lock(86302007);
 
 CREATE TEMP TABLE seed_config ON COMMIT DROP AS
 SELECT CAST(:'seed_count' AS integer) AS user_count,
-       public.fct_legal_version('terms_of_service_acceptance', :'terms_version') AS terms_version,
-       public.fct_legal_version('privacy_notice_acknowledgement', :'privacy_version') AS privacy_version,
-       public.fct_legal_version('sensitive_data_consent', :'sensitive_version') AS sensitive_version,
-       public.fct_legal_version('location_consent', :'location_version') AS location_version;
+       public.fct_legal_version('terms_of_service_acceptance') AS terms_version,
+       public.fct_legal_version('privacy_notice_acknowledgement') AS privacy_version,
+       public.fct_legal_version('sensitive_data_consent') AS sensitive_version,
+       public.fct_legal_version('location_consent') AS location_version;
 
 DO $$
 BEGIN
+  IF (SELECT count(*) FROM public.legal_publication) <> 4 THEN
+    RAISE EXCEPTION 'Publish the four legal documents before seeding development users';
+  END IF;
   IF (SELECT user_count FROM seed_config) NOT BETWEEN 5000 AND 10000
      OR (SELECT user_count FROM seed_config) % 100 <> 0 THEN
     RAISE EXCEPTION 'Seed count must be between 5000 and 10000 and divisible by 100';

@@ -108,8 +108,6 @@ async fn gifts_are_idempotent_audited_and_shared_by_mobile_and_admin_views() -> 
                 fixture.actor,
                 AdminRole::Superadmin,
                 "Fixture profile view".into(),
-                "continuation-test-v1".into(),
-                "continuation-test-v1".into(),
             )
             .await?
             .expect("user detail");

@@ -149,26 +149,26 @@ async fn admin_pages_and_detail_preserve_filters_counts_and_optional_data()
             .bind(middle).bind(at).execute(&mut *connection).await?;
         drop(connection);
         let store = PgAdministrationStore::new(database.clone());
-        let page = store.list_users(None,None,prefix.clone(),2,0,None,"v1".into(),"v1".into()).await?;
+        let page = store.list_users(None,None,prefix.clone(),2,0,None).await?;
         assert_eq!(page.iter().map(|row| row.id).collect::<Vec<_>>(), vec![last,middle]);
         assert_eq!(page[1].matches_count,2);
         assert_eq!(page[1].reports_received,1);
         let cursor = PageCursor { at, id: middle };
-        let next = store.list_users(None,None,prefix.clone(),2,0,Some(cursor),"v1".into(),"v1".into()).await?;
+        let next = store.list_users(None,None,prefix.clone(),2,0,Some(cursor)).await?;
         assert_eq!(next.iter().map(|row| row.id).collect::<Vec<_>>(), vec![first]);
-        let offset = store.list_users(None,None,prefix.clone(),1,2,None,"v1".into(),"v1".into()).await?;
+        let offset = store.list_users(None,None,prefix.clone(),1,2,None).await?;
         assert_eq!(offset[0].id,first);
         for _ in 0..8 {
             // Exercise prepared statement reuse with both filtered and unfiltered pages.
-            let banned = store.list_users(Some(AdminUserStatus::Banned),Some(AdminUserRole::User),prefix.clone(),10,0,None,"v1".into(),"v1".into()).await?;
+            let banned = store.list_users(Some(AdminUserStatus::Banned),Some(AdminUserRole::User),prefix.clone(),10,0,None).await?;
             assert_eq!(banned.len(),1);
             assert_eq!(banned[0].id,middle);
         }
-        let by_uuid = store.list_users(None,None,admin.to_string(),10,0,None,"v1".into(),"v1".into()).await?;
+        let by_uuid = store.list_users(None,None,admin.to_string(),10,0,None).await?;
         assert_eq!(by_uuid.len(),1);
         assert_eq!(by_uuid[0].id,admin);
         assert!(by_uuid[0].firstname.is_none());
-        let detail = store.user_detail(middle,admin,AdminRole::Admin,"Query optimization test".into(),"v1".into(),"v1".into()).await?.ok_or(FixtureError("detail"))?;
+        let detail = store.user_detail(middle,admin,AdminRole::Admin,"Query optimization test".into()).await?.ok_or(FixtureError("detail"))?;
         assert_eq!(detail.user.matches_count,2);
         assert_eq!(detail.user.reports_received,1);
         assert_eq!(detail.preferences.ok_or(FixtureError("preferences"))?.max_distance_km,25);
@@ -176,7 +176,7 @@ async fn admin_pages_and_detail_preserve_filters_counts_and_optional_data()
         assert_eq!(detail.consents.len(),1);
         assert!(!detail.consents[0].granted);
         assert_eq!(detail.consents[0].document_version,"new");
-        let absent_profile = store.user_detail(admin,admin,AdminRole::Admin,"Query optimization test".into(),"v1".into(),"v1".into()).await?.ok_or(FixtureError("detail_without_profile"))?;
+        let absent_profile = store.user_detail(admin,admin,AdminRole::Admin,"Query optimization test".into()).await?.ok_or(FixtureError("detail_without_profile"))?;
         assert!(absent_profile.preferences.is_none());
         assert!(absent_profile.presence.is_none());
         assert!(absent_profile.traits.is_empty());

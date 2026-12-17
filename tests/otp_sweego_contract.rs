@@ -432,8 +432,6 @@ impl MobileSessionStore for FakeSessions {
         &self,
         _user_id: Uuid,
         _session_id: Uuid,
-        _terms_version: Arc<str>,
-        _privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
         Box::pin(async { Ok(None) })
     }
@@ -613,8 +611,6 @@ fn fixture_with_options(otp_limit: u64, review_enabled: bool, require_challenge:
             requests: requests.clone(),
             ..Default::default()
         }),
-        "terms-v1".to_owned(),
-        "privacy-v1".to_owned(),
     );
     let accounts = FakeAccounts::default();
     let login = MobileLoginService::new(

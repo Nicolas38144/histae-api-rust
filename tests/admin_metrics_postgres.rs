@@ -110,16 +110,7 @@ async fn admin_metrics_and_revenue_execute_against_the_real_schema()
 
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let repository = PgAdminMetricsRepository::new(
-            database.clone(),
-            env::var("TERMS_OF_SERVICE_VERSION")
-                .ok()
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| "development-unversioned".to_owned()),
-            env::var("PRIVACY_POLICY_VERSION")
-                .ok()
-                .filter(|value| !value.is_empty())
-                .unwrap_or_else(|| "development-unversioned".to_owned()),
-        );
+            database.clone());
         let revenue = repository.revenue(RevenuePeriod::Last7Days).await?;
         assert_eq!(revenue.period, RevenuePeriod::Last7Days);
         assert!(revenue.period_start.is_some());
@@ -208,7 +199,7 @@ async fn admin_metrics_and_revenue_execute_against_the_real_schema()
 async fn subscription_offer_metrics_follow_effective_access_and_billing_period()
 -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::connect(&local_config()?).await?;
-    let repository = PgAdminMetricsRepository::new(database.clone(), "test".into(), "test".into());
+    let repository = PgAdminMetricsRepository::new(database.clone());
     let count = |metrics: &AdminBusinessMetrics, offer: &str| {
         metrics
             .subscription_offers
@@ -299,7 +290,7 @@ async fn subscription_offer_metrics_follow_effective_access_and_billing_period()
 async fn revenue_uses_imported_store_reports_without_mixing_currencies_or_catalog_estimates()
 -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::connect(&local_config()?).await?;
-    let repository = PgAdminMetricsRepository::new(database.clone(), "test".into(), "test".into());
+    let repository = PgAdminMetricsRepository::new(database.clone());
     let before = repository.revenue(RevenuePeriod::Last7Days).await?;
     let before_all = repository.revenue(RevenuePeriod::AllTime).await?;
     let before_previous = repository.revenue(RevenuePeriod::PreviousMonth).await?;

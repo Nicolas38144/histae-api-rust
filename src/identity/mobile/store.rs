@@ -1,6 +1,5 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 
 use uuid::Uuid;
 
@@ -78,7 +77,5 @@ pub trait MobileSessionStore: Send + Sync {
         &self,
         user_id: Uuid,
         session_id: Uuid,
-        terms_version: Arc<str>,
-        privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>>;
 }

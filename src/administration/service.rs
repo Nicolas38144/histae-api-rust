@@ -58,9 +58,6 @@ pub struct AuditedPageRequest<'a> {
 pub struct AdministrationService {
     store: Arc<dyn AdministrationStore>,
     photos: Arc<dyn ProfilePhotoUrlProvider>,
-    terms_version: Arc<str>,
-    privacy_version: Arc<str>,
-    sensitive_version: Arc<str>,
     clock: Arc<dyn Clock>,
 }
 
@@ -68,17 +65,11 @@ impl AdministrationService {
     pub fn new(
         store: Arc<dyn AdministrationStore>,
         photos: Arc<dyn ProfilePhotoUrlProvider>,
-        terms_version: String,
-        privacy_version: String,
-        sensitive_version: String,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             store,
             photos,
-            terms_version: terms_version.into(),
-            privacy_version: privacy_version.into(),
-            sensitive_version: sensitive_version.into(),
             clock,
         }
     }
@@ -104,16 +95,7 @@ impl AdministrationService {
         let search = raw_search.map(javascript_trim).unwrap_or_default();
         let rows = self
             .store
-            .list_users(
-                status,
-                role,
-                search.to_owned(),
-                limit + 1,
-                offset,
-                cursor,
-                self.terms_version.to_string(),
-                self.privacy_version.to_string(),
-            )
+            .list_users(status, role, search.to_owned(), limit + 1, offset, cursor)
             .await?;
         let has_more = rows.len() > limit as usize;
         let next_cursor = if has_more {
@@ -143,14 +125,7 @@ impl AdministrationService {
         let reason = normalize_reason(admin_role.audit_reason(raw_reason, "Superadmin access"))?;
         let row = self
             .store
-            .user_detail(
-                target_id,
-                admin_id,
-                admin_role,
-                reason,
-                self.terms_version.to_string(),
-                self.privacy_version.to_string(),
-            )
+            .user_detail(target_id, admin_id, admin_role, reason)
             .await?
             .ok_or(AdministrationError::AccountNotFound)?;
         let photo = self
@@ -187,14 +162,7 @@ impl AdministrationService {
         let reason = normalize_reason(raw_reason)?;
         match self
             .store
-            .correct_profile_identity(
-                target_id,
-                correction,
-                reason,
-                actor_id,
-                actor_role,
-                self.sensitive_version.to_string(),
-            )
+            .correct_profile_identity(target_id, correction, reason, actor_id, actor_role)
             .await?
         {
             IdentityCorrectionResult::Updated => Ok(()),
@@ -484,7 +452,6 @@ mod tests {
             reason: String,
             _actor_id: Uuid,
             _actor_role: AdminRole,
-            _sensitive_version: String,
         ) -> AdministrationStoreFuture<'_, IdentityCorrectionResult> {
             Box::pin(async move {
                 self.reasons
@@ -526,8 +493,6 @@ mod tests {
             _limit: u32,
             _offset: u32,
             _cursor: Option<PageCursor>,
-            _terms_version: String,
-            _privacy_version: String,
         ) -> AdministrationStoreFuture<'_, Vec<AdminUserRow>> {
             Box::pin(async move { Ok(vec![self.user.clone()]) })
         }
@@ -538,8 +503,6 @@ mod tests {
             _admin_id: Uuid,
             _admin_role: AdminRole,
             reason: String,
-            _terms_version: String,
-            _privacy_version: String,
         ) -> AdministrationStoreFuture<'_, Option<AdminUserDetailRow>> {
             Box::pin(async move {
                 self.reasons
@@ -670,9 +633,6 @@ mod tests {
             AdministrationService::new(
                 store.clone(),
                 photos.clone(),
-                "terms-v1".to_owned(),
-                "privacy-v1".to_owned(),
-                "sensitive-v1".to_owned(),
                 Arc::new(crate::shared::clock::SystemClock),
             ),
             store,
@@ -719,9 +679,6 @@ mod tests {
         let service = AdministrationService::new(
             Arc::new(store),
             Arc::new(Photos::default()),
-            "terms-v1".to_owned(),
-            "privacy-v1".to_owned(),
-            "sensitive-v1".to_owned(),
             Arc::new(FixedClock(now)),
         );
         let page = service

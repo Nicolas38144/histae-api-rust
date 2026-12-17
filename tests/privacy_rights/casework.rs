@@ -60,8 +60,6 @@ impl Client {
         let mobile = MobileAuthService::new(
             token_service,
             Arc::new(MobileSessionRepository::new(database.clone())),
-            "test".into(),
-            "test".into(),
         );
         let owner = mobile.issue_token_pair(owner).await?.access_token;
         let other = mobile.issue_token_pair(other).await?.access_token;

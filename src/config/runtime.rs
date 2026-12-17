@@ -349,7 +349,6 @@ pub struct OutboxConfig {
     pub sms: SmsConfig,
     pub push: PushConfig,
     pub store_billing: StoreBillingConfig,
-    pub legal: LegalConfig,
     pub workloads: WorkloadConfig,
 }
 
@@ -379,7 +378,6 @@ impl OutboxConfig {
             sms: sms(&source, environment, true, false)?,
             push: push(&source)?,
             store_billing: super::stores::load(&source, environment)?,
-            legal: legal_config(&source, environment)?,
             workloads: workloads(&source)?,
         })
     }

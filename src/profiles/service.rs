@@ -9,9 +9,9 @@ use chrono::SecondsFormat;
 use uuid::Uuid;
 
 use super::domain::{
-    ConsentChange, ConsentState, ConsentType, LookingFor, PreferencesInput, PresenceInput,
-    ProfileInput, PublicConsent, PublicModeration, PublicModerationState, PublicPreferences,
-    PublicProfile, Sex, VersionedConsentChange, WriteOutcome,
+    ConsentChange, ConsentState, LookingFor, PreferencesInput, PresenceInput, ProfileInput,
+    PublicConsent, PublicModeration, PublicModerationState, PublicPreferences, PublicProfile, Sex,
+    VersionedConsentChange, WriteOutcome,
 };
 use super::identity::{is_adult, normalize_firstname, strict_birthdate};
 use super::legal::LegalDocumentCatalog;
@@ -42,6 +42,7 @@ pub enum ProfileError {
     PresenceUpdateLimited,
     InvalidConsentPayload,
     DocumentConflict,
+    CatalogueIncomplete,
     RequiredConsentMissing,
     AccountNotFound,
     Database(DatabaseError),
@@ -154,7 +155,6 @@ impl ProfileService {
                         bio,
                         bio_moderation,
                     },
-                    self.legal.config().clone(),
                 )
                 .await?,
         )
@@ -196,7 +196,6 @@ impl ProfileService {
                         max_distance_km: max_distance_km as i32,
                         looking_for,
                     },
-                    self.legal.config().clone(),
                 )
                 .await?,
         )
@@ -225,14 +224,17 @@ impl ProfileService {
                         longitude,
                         updated_at: self.clock.now(),
                     },
-                    self.legal.config().clone(),
                 )
                 .await?,
         )
     }
 
-    pub(super) async fn legal_documents(&self) -> Result<LegalDocumentCatalog, ProfileError> {
-        Ok(self.legal.published(self.store.publications().await?))
+    pub(super) async fn legal_documents(
+        &self,
+        language: Language,
+    ) -> Result<Vec<super::domain::PublicLegalDocument>, ProfileError> {
+        self.legal
+            .documents(language, &self.store.publications().await?)
     }
 
     pub async fn consents_in(
@@ -241,23 +243,23 @@ impl ProfileService {
         language: Language,
     ) -> Result<ConsentState, ProfileError> {
         let snapshot = self.store.consent_snapshot(user_id).await?;
-        let legal = self.legal.published(snapshot.editions);
+        let documents = self.legal.documents(language, &snapshot.editions)?;
         let by_type = snapshot
             .records
             .into_iter()
             .map(|consent| (consent.consent_type, consent))
             .collect::<HashMap<_, _>>();
-        let required_actions = ConsentType::ONBOARDING
-            .into_iter()
-            .filter(|consent_type| {
-                by_type.get(consent_type).is_none_or(|consent| {
-                    !consent.granted
-                        || consent.document_version != consent_type.version(legal.config())
+        let required_actions = documents
+            .iter()
+            .filter(|doc| doc.consent_type.is_non_withdrawable())
+            .filter(|doc| {
+                by_type.get(&doc.consent_type).is_none_or(|consent| {
+                    !consent.granted || consent.document_version != doc.required_document_version
                 })
             })
+            .map(|doc| doc.consent_type)
             .collect::<Vec<_>>();
-        let consents = legal
-            .documents(language)
+        let consents = documents
             .into_iter()
             .map(|document| {
                 let consent_type = document.consent_type;
@@ -308,14 +310,17 @@ impl ProfileService {
         {
             return Err(ProfileError::InvalidConsentPayload);
         }
-        let legal = self.legal_documents().await?;
+        let documents = self.legal_documents(language).await?;
         let explicit = changes
             .iter()
             .any(|change| change.document_version.is_some() || change.document_language.is_some());
         let mut versioned = changes
             .into_iter()
             .map(|change| {
-                let document = legal.document(change.consent_type, language);
+                let document = documents
+                    .iter()
+                    .find(|d| d.consent_type == change.consent_type)
+                    .ok_or(ProfileError::CatalogueIncomplete)?;
                 if explicit
                     && change.granted
                     && (change.document_version.as_ref()
@@ -328,7 +333,7 @@ impl ProfileService {
                     document_confirmed: explicit && change.granted,
                     consent_type: change.consent_type,
                     granted: change.granted,
-                    document_version: document.required_document_version,
+                    document_version: document.required_document_version.clone(),
                     document_language: document.document_language,
                 })
             })

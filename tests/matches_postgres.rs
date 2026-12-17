@@ -2,6 +2,8 @@
 
 #[path = "support/match_actor.rs"]
 mod match_actor;
+#[path = "support/match_participant.rs"]
+mod match_participant;
 #[path = "support/match_session.rs"]
 mod match_session;
 use match_actor::actor;
@@ -86,7 +88,7 @@ async fn account(database: &Database, user_id: Uuid, firstname: &str) -> Result<
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
-    match_session::open_session(&mut connection, user_id)
+    match_participant::onboard(&mut connection, user_id)
         .await
         .map_err(map_sqlx_error)?;
     sqlx::query(
@@ -1542,15 +1544,10 @@ async fn advertising_rewards_reset_old_balances_without_carrying_late_proofs()
     config.advertising.enabled = true;
     config.advertising.android_ad_unit = "ca-app-pub-3940256099942544/5224354917".into();
     let repository = PgMatchRepository::new(database.clone());
-    let rewards = RewardRepository::new(
-        database.clone(),
-        config.advertising.clone(),
-        config.legal.clone(),
-    );
+    let rewards = RewardRepository::new(database.clone(), config.advertising.clone());
     let users = [Uuid::new_v4(), Uuid::new_v4()];
     for user in users {
         account(&database, user, "Weekly reward").await?;
-        legal_consents(&database, user, &config.legal).await?;
     }
     let proof = |intent_id: Uuid, event: chrono::DateTime<Utc>| Callback {
         intent_id,
@@ -1605,21 +1602,6 @@ async fn advertising_rewards_reset_old_balances_without_carrying_late_proofs()
     Ok(())
 }
 
-async fn legal_consents(
-    database: &Database,
-    user_id: Uuid,
-    legal: &histae_api_rust::config::LegalConfig,
-) -> Result<(), Box<dyn std::error::Error>> {
-    for (kind, version) in [
-        ("terms_of_service_acceptance", &legal.terms_version),
-        ("privacy_notice_acknowledgement", &legal.privacy_version),
-    ] {
-        sqlx::query("INSERT INTO user_consent(user_id,consent_type,granted,document_version) VALUES($1,$2,true,$3)")
-            .bind(user_id).bind(kind).bind(version).execute(database.acquire().await?.as_mut()).await?;
-    }
-    Ok(())
-}
-
 #[tokio::test]
 async fn advertising_rewards_are_bound_unique_capped_and_cancellable()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1633,15 +1615,10 @@ async fn advertising_rewards_are_bound_unique_capped_and_cancellable()
     let mut config = histae_api_rust::config::AppConfig::from_env()?;
     config.advertising.enabled = true;
     config.advertising.android_ad_unit = "ca-app-pub-3940256099942544/5224354917".into();
-    let rewards = RewardRepository::new(
-        database.clone(),
-        config.advertising.clone(),
-        config.legal.clone(),
-    );
+    let rewards = RewardRepository::new(database.clone(), config.advertising.clone());
     let users = [Uuid::new_v4(), Uuid::new_v4()];
     for user in users {
         account(&database, user, "Reward").await?;
-        legal_consents(&database, user, &config.legal).await?;
     }
     let prefix = Uuid::new_v4().simple().to_string();
     let proof = |id, transaction: &str| Callback {
@@ -1750,12 +1727,10 @@ async fn advertising_rewards_are_bound_unique_capped_and_cancellable()
 async fn final_agreement_rechecks_plans_and_consents_without_partial_debits()
 -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::connect(&postgres_config()?).await?;
-    let legal = histae_api_rust::config::AppConfig::from_env()?.legal;
-    let repository = PgMatchRepository::new(database.clone()).with_legal(legal.clone());
+    let repository = PgMatchRepository::new(database.clone());
     let users = [Uuid::new_v4(), Uuid::new_v4()];
     for user in users {
         account(&database, user, "Consent").await?;
-        legal_consents(&database, user, &legal).await?;
     }
     let result: Result<(),Box<dyn std::error::Error>>=async {
         sqlx::query("INSERT INTO user_subscription(user_id,plan) VALUES($1,'premium')").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
@@ -1796,15 +1771,10 @@ async fn credits_export_and_erasure_include_own_data_and_release_partner_reserva
     config.advertising.enabled = true;
     config.advertising.android_ad_unit = "ca-app-pub-3940256099942544/5224354917".into();
     let repository = PgMatchRepository::new(database.clone());
-    let rewards = RewardRepository::new(
-        database.clone(),
-        config.advertising.clone(),
-        config.legal.clone(),
-    );
+    let rewards = RewardRepository::new(database.clone(), config.advertising.clone());
     let users = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
     for user in users {
         account(&database, user, "Credit privacy").await?;
-        legal_consents(&database, user, &config.legal).await?;
     }
     let export_path =
         std::env::temp_dir().join(format!("histae-credit-export-{}.json", Uuid::new_v4()));

@@ -32,9 +32,11 @@ Relancer `up -d --build --wait` après une modification de code. Le smoke test c
 de santé, la validation HTTP et les contrôles d’accès sur loopback.
 Lors du passage au service `valkey`, arrêter l’ancien conteneur `histae-rust-dev-redis-1` s’il
 occupe encore le port hôte `6379`.
-Avant le premier accord versionné, [publier les quatre éditions](../database/adoption.md#publication-des-éditions-par-le-propriétaire)
-avec la pile `DEV`. Si le catalogue local utilise les valeurs par défaut, les
-quatre versions valent `development-unversioned`. Ce réglage est réservé aux essais.
+Pour une ancienne pile, capturer le catalogue et [migrer](../database/legal-catalog.md)
+avant de recréer les services, en adaptant les fichiers Compose à DEV.
+Sur base vierge, publier les quatre documents dans le dashboard avant les premiers
+accords et avant le chargement des utilisateurs synthétiques.
+
 Voir [Postman](../../postman/README.md) pour explorer les requêtes.
 
 Si Sweego est activé pour un essai d’OTP, exécuter au préalable le

@@ -1,8 +1,6 @@
 mod review;
 mod rotation;
 
-use std::sync::Arc;
-
 use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use subtle::ConstantTimeEq as _;
@@ -212,7 +210,11 @@ impl MobileSessionRepository {
     }
 
     pub async fn is_active(&self, user_id: Uuid, session_id: Uuid) -> Result<bool, DatabaseError> {
-        Ok(self.stream_revision(user_id, session_id).await?.is_some())
+        // A valid session must remain usable to complete or renew onboarding.
+        Ok(self
+            .active_account(user_id, session_id)
+            .await?
+            .is_some_and(|account| !account.is_banned))
     }
 
     /// The same statement snapshot covers revocation, missed invalidations and
@@ -232,7 +234,7 @@ impl MobileSessionRepository {
                AND family.revoked_at IS NULL
                AND family.expires_at > statement_timestamp()
                AND (NOT account.is_review_account OR family.review_cycle_hash = $3)
-               AND public.fct_published_onboarding_current($1)
+               AND public.fct_published_onboarding_current(account.user_id)
                AND account.deleted_at IS NULL AND NOT account.is_banned",
         )
         .bind(session_id)
@@ -248,43 +250,21 @@ impl MobileSessionRepository {
         &self,
         user_id: Uuid,
         session_id: Uuid,
-        terms_version: &str,
-        privacy_version: &str,
     ) -> Result<Option<ActiveAccount>, DatabaseError> {
         let row = sqlx::query_as::<_, (Uuid, String, bool, bool, String)>(
             "SELECT account.user_id, account.role, account.is_banned,
-               (
-                 account.role <> 'user'
-                 OR (
-                   EXISTS (
-                     SELECT 1 FROM user_consent
-                     WHERE user_id = account.user_id
-                       AND consent_type = 'terms_of_service_acceptance'
-                       AND granted = true AND withdrawn_at IS NULL
-                       AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2))
-                   )
-                   AND EXISTS (
-                     SELECT 1 FROM user_consent
-                     WHERE user_id = account.user_id
-                       AND consent_type = 'privacy_notice_acknowledgement'
-                       AND granted = true AND withdrawn_at IS NULL
-                       AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3))
-                   )
-                 )
-               ) AS onboarding_complete, account.preferred_language
+               public.fct_published_onboarding_current(account.user_id) AS onboarding_complete, account.preferred_language
              FROM user_account AS account
              WHERE account.user_id = $1 AND account.deleted_at IS NULL
                AND EXISTS (
                  SELECT 1 FROM refresh_token_family AS session
-                 WHERE session.id = $4 AND session.user_id = account.user_id
+                 WHERE session.id = $2 AND session.user_id = account.user_id
                    AND session.revoked_at IS NULL
                    AND session.expires_at > statement_timestamp()
-                   AND (NOT account.is_review_account OR session.review_cycle_hash = $5)
+                   AND (NOT account.is_review_account OR session.review_cycle_hash = $3)
                )",
         )
         .bind(user_id)
-        .bind(terms_version)
-        .bind(privacy_version)
         .bind(session_id)
         .bind(self.review_cycle_hash())
         .fetch_optional(self.database.pool())
@@ -388,19 +368,10 @@ impl MobileSessionStore for MobileSessionRepository {
         &self,
         user_id: Uuid,
         session_id: Uuid,
-        terms_version: Arc<str>,
-        privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
-        Box::pin(async move {
-            MobileSessionRepository::active_account(
-                self,
-                user_id,
-                session_id,
-                terms_version.as_ref(),
-                privacy_version.as_ref(),
-            )
-            .await
-        })
+        Box::pin(
+            async move { MobileSessionRepository::active_account(self, user_id, session_id).await },
+        )
     }
 }
 

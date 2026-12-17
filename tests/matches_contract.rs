@@ -121,8 +121,6 @@ impl MobileSessionStore for AuthStore {
         &self,
         _user_id: Uuid,
         _session_id: Uuid,
-        _terms_version: Arc<str>,
-        _privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
         let account = self.account.clone();
         Box::pin(async move { Ok(Some(account)) })
@@ -522,12 +520,7 @@ fn app_with_message_limit(
         onboarding_complete: onboarded,
     };
     let tokens = TokenService::new(jwt_config());
-    let auth_service = MobileAuthService::new(
-        tokens.clone(),
-        Arc::new(AuthStore { account }),
-        "terms-v1".to_owned(),
-        "privacy-v1".to_owned(),
-    );
+    let auth_service = MobileAuthService::new(tokens.clone(), Arc::new(AuthStore { account }));
     let limiter = RateLimiter::memory(&SecretString::new(
         "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh".to_owned(),
     ));

@@ -568,6 +568,23 @@ async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error:
     .execute(&mut *c)
     .await?;
     let sessions = Arc::new(MobileSessionRepository::new(db.clone()));
+    assert_ne!(user, session);
+    assert!(sessions.is_active(user, session).await?);
+    assert!(sessions.stream_revision(user, session).await?.is_none());
+    sqlx::query(
+        "INSERT INTO legal_publication(consent_type,document_version) VALUES
+        ('terms_of_service_acceptance','terms-v1'),('privacy_notice_acknowledgement','privacy-v1')",
+    )
+    .execute(&mut *c)
+    .await?;
+    sqlx::query(
+        "INSERT INTO user_consent(user_id,consent_type,granted,document_version)
+        SELECT $1,consent_type,true,document_version FROM legal_publication",
+    )
+    .bind(user)
+    .execute(&mut *c)
+    .await?;
+    assert!(sessions.stream_revision(user, session).await?.is_some());
     let (api, token) = sse::with_sessions(true, sessions.clone()).await;
     let mut stream = api
         .oneshot(sse::request(Some(&token)))
@@ -696,6 +713,11 @@ async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error:
         while fresh.next().await.is_some() {}
     })
     .await?;
+    // Keep this participant out of the publication test's onboarding totals.
+    sqlx::query("DELETE FROM user_account WHERE user_id=$1")
+        .bind(user)
+        .execute(&mut *c)
+        .await?;
     Ok(())
 }
 
@@ -709,11 +731,13 @@ async fn assert_publication_barrier(db: &Database) -> Result<(), Box<dyn std::er
             .bind(explicit)
     };
     assert!(!validate("v1", true).fetch_one(&mut *client).await?);
-    assert!(validate("v1", false).fetch_one(&mut *client).await?);
+    assert!(!validate("v1", false).fetch_one(&mut *client).await?);
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM legal_publication")
-            .fetch_one(&mut *client)
-            .await?,
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM legal_publication WHERE consent_type='location_consent'"
+        )
+        .fetch_one(&mut *client)
+        .await?,
         0
     );
     let mut tx = owner.begin().await?;
@@ -731,7 +755,7 @@ async fn assert_publication_barrier(db: &Database) -> Result<(), Box<dyn std::er
     let mut batch = second.begin().await?;
     assert!(validate("v1", true).fetch_one(&mut *batch).await?);
     let publish =
-        sqlx::query("UPDATE legal_publication SET document_version='v2',require_explicit=true")
+        sqlx::query("UPDATE legal_publication SET document_version='v2',require_explicit=true WHERE consent_type='location_consent'")
             .execute(&mut *owner);
     tokio::pin!(publish);
     assert!(

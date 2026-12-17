@@ -103,15 +103,6 @@ impl ConsentType {
         }
     }
 
-    pub fn version(self, config: &LegalConfig) -> &str {
-        match self {
-            Self::TermsOfServiceAcceptance => &config.terms_version,
-            Self::PrivacyNoticeAcknowledgement => &config.privacy_version,
-            Self::SensitiveDataConsent => &config.sensitive_data_consent_version,
-            Self::LocationConsent => &config.location_consent_version,
-        }
-    }
-
     pub fn document_url(self, config: &LegalConfig) -> String {
         match self {
             Self::TermsOfServiceAcceptance => config.terms_url.as_str(),
@@ -120,15 +111,6 @@ impl ConsentType {
             Self::LocationConsent => config.location_consent_url.as_str(),
         }
         .to_owned()
-    }
-
-    pub fn document_date(self, config: &LegalConfig) -> Option<NaiveDate> {
-        match self {
-            Self::TermsOfServiceAcceptance => config.document_dates.terms,
-            Self::PrivacyNoticeAcknowledgement => config.document_dates.privacy,
-            Self::SensitiveDataConsent => config.document_dates.sensitive_data,
-            Self::LocationConsent => config.document_dates.location,
-        }
     }
 
     pub const fn is_non_withdrawable(self) -> bool {

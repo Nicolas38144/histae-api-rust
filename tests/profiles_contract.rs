@@ -118,8 +118,6 @@ impl MobileSessionStore for AuthStore {
         &self,
         _user_id: Uuid,
         _session_id: Uuid,
-        _terms_version: Arc<str>,
-        _privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
         Box::pin(async move {
             self.account
@@ -137,6 +135,7 @@ struct FakeProfileStore {
 
 #[derive(Clone)]
 struct ProfileState {
+    unpublished: bool,
     published_terms: Option<String>,
     profile: Option<ProfileRecord>,
     preferences: Option<Preferences>,
@@ -154,6 +153,7 @@ impl FakeProfileStore {
     fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(ProfileState {
+                unpublished: false,
                 published_terms: None,
                 profile: None,
                 preferences: None,
@@ -176,14 +176,39 @@ impl FakeProfileStore {
 
 impl ProfileState {
     fn editions(&self) -> Vec<PublishedEdition> {
-        self.published_terms
-            .iter()
-            .map(|version| PublishedEdition {
+        if self.unpublished {
+            return vec![];
+        }
+        use chrono::NaiveDate;
+        vec![
+            PublishedEdition {
                 kind: ConsentType::TermsOfServiceAcceptance,
-                version: version.clone(),
+                version: self
+                    .published_terms
+                    .clone()
+                    .unwrap_or_else(|| "terms-v1".into()),
+                date: if self.published_terms.is_none() {
+                    NaiveDate::from_ymd_opt(2026, 10, 26)
+                } else {
+                    None
+                },
+            },
+            PublishedEdition {
+                kind: ConsentType::PrivacyNoticeAcknowledgement,
+                version: "privacy-v1".into(),
+                date: NaiveDate::from_ymd_opt(2026, 9, 30),
+            },
+            PublishedEdition {
+                kind: ConsentType::SensitiveDataConsent,
+                version: "sensitive-v1".into(),
                 date: None,
-            })
-            .collect()
+            },
+            PublishedEdition {
+                kind: ConsentType::LocationConsent,
+                version: "location-v1".into(),
+                date: NaiveDate::from_ymd_opt(2024, 2, 29),
+            },
+        ]
     }
 }
 
@@ -206,7 +231,6 @@ impl ProfileStore for FakeProfileStore {
         &self,
         _actor: MobileActor,
         input: ProfileInput,
-        _legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
         Box::pin(async move {
             let mut state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
@@ -226,7 +250,6 @@ impl ProfileStore for FakeProfileStore {
         &self,
         _actor: MobileActor,
         input: PreferencesInput,
-        _legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
         Box::pin(async move {
             let mut state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
@@ -239,7 +262,6 @@ impl ProfileStore for FakeProfileStore {
         &self,
         _actor: MobileActor,
         input: PresenceInput,
-        _legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
         Box::pin(async move {
             let mut state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
@@ -298,23 +320,12 @@ impl ProfilePhotoUrlProvider for PhotoUrls {
 
 fn legal() -> LegalConfig {
     LegalConfig {
-        document_dates: histae_api_rust::config::LegalDocumentDates {
-            terms: chrono::NaiveDate::from_ymd_opt(2026, 10, 26),
-            privacy: chrono::NaiveDate::from_ymd_opt(2026, 9, 30),
-            location: chrono::NaiveDate::from_ymd_opt(2024, 2, 29),
-            ..Default::default()
-        },
-        terms_version: "terms-v1".to_owned(),
-        privacy_version: "privacy-v1".to_owned(),
-        sensitive_data_consent_version: "sensitive-v1".to_owned(),
-        location_consent_version: "location-v1".to_owned(),
         terms_url: Url::parse("https://histae.test/legal/terms").expect("terms URL"),
         privacy_url: Url::parse("https://histae.test/legal/privacy").expect("privacy URL"),
         sensitive_data_consent_url: Url::parse("https://histae.test/legal/sensitive-data")
             .expect("sensitive URL"),
         location_consent_url: Url::parse("https://histae.test/legal/location")
             .expect("location URL"),
-        review_reference: "test-review".to_owned(),
     }
 }
 
@@ -355,12 +366,7 @@ fn localized_app(
         account: Arc::new(Mutex::new(Some(account))),
     };
     let tokens = TokenService::new(jwt_config());
-    let auth_service = MobileAuthService::new(
-        tokens.clone(),
-        Arc::new(auth_store),
-        "terms-v1".to_owned(),
-        "privacy-v1".to_owned(),
-    );
+    let auth_service = MobileAuthService::new(tokens.clone(), Arc::new(auth_store));
     let limiter = RateLimiter::memory(&SecretString::new(
         "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh".to_owned(),
     ));
@@ -501,6 +507,34 @@ async fn legal_documents_are_public_localized_metadata_without_account_reads() {
 }
 
 #[tokio::test]
+async fn missing_catalog_does_not_expose_placeholders_or_record_grants() {
+    let store = FakeProfileStore::new();
+    let (app, tokens) = app(store.clone(), false);
+    store.state.lock().unwrap().unpublished = true;
+    for (method, path, body) in [
+        ("GET", "/api/legal/documents", ""),
+        ("GET", "/api/users/me/consents", ""),
+        (
+            "PUT",
+            "/api/users/me/consents",
+            r#"{"consents":[{"consent_type":"terms_of_service_acceptance","granted":true}]}"#,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(method, path, Some(&tokens.access_token), body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            json_body(response).await["error"]["code"],
+            "legal_documents_unavailable"
+        );
+    }
+    assert!(store.state.lock().unwrap().last_consent_changes.is_empty());
+}
+
+#[tokio::test]
 async fn published_version_updates_both_catalogs_and_rejects_stale_acceptance() {
     let store = FakeProfileStore::new();
     let (app, tokens) = app(store.clone(), false);
@@ -518,6 +552,7 @@ async fn published_version_updates_both_catalogs_and_rejects_stale_acceptance() 
         let body = json_body(response).await;
         assert_eq!(body[field][0]["required_document_version"], "terms-v2");
         assert_eq!(body[field][0]["document_language"], "fr");
+        assert!(body[field][0].get("review_reference").is_none());
         assert_eq!(body[field][0].get("document_date"), Some(&Value::Null));
     }
     let response = app

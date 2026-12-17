@@ -99,16 +99,10 @@ fn postgres_config() -> Result<PostgresConfig, FixtureError> {
 
 fn legal() -> LegalConfig {
     LegalConfig {
-        document_dates: Default::default(),
-        terms_version: "web-terms-v1".into(),
-        privacy_version: "web-privacy-v1".into(),
-        sensitive_data_consent_version: "web-sensitive-v1".into(),
-        location_consent_version: "web-location-v1".into(),
         terms_url: Url::parse("https://www.histae.test/legal/terms").unwrap(),
         privacy_url: Url::parse("https://www.histae.test/legal/privacy").unwrap(),
         sensitive_data_consent_url: Url::parse("https://www.histae.test/legal/sensitive").unwrap(),
         location_consent_url: Url::parse("https://www.histae.test/legal/location").unwrap(),
-        review_reference: "test".into(),
     }
 }
 
@@ -199,7 +193,7 @@ impl Fixture {
             Duration::from_secs(1),
             Duration::from_secs(300),
         );
-        let repository = WebAccountRepository::new(db.clone(), legal());
+        let repository = WebAccountRepository::new(db.clone());
         let otp_worker = histae_api_rust::identity::web::WebOtpHandler::new(
             repository.clone(),
             otp.clone(),

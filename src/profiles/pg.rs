@@ -9,7 +9,6 @@ use super::domain::{
     PreferencesInput, PresenceInput, ProfileInput, ProfileRecord, Sex, VersionedConsentChange,
     WriteOutcome,
 };
-use crate::config::LegalConfig;
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 
 use super::store::{ConsentSnapshot, ProfileStore, ProfileStoreFuture, PublishedEdition};
@@ -25,11 +24,18 @@ impl PgProfileRepository {
     }
 
     #[cfg(feature = "webauthn-probe")]
+    pub(super) async fn admin_editions(
+        &self,
+    ) -> Result<Vec<super::publication::AdminEdition>, DatabaseError> {
+        sqlx::query_as("SELECT consent_type,document_version,document_date,review_reference FROM public.legal_publication")
+            .fetch_all(self.database.pool()).await.map_err(map_sqlx_error)
+    }
+
+    #[cfg(feature = "webauthn-probe")]
     pub(super) async fn publish_document(
         &self,
         actor: &crate::identity::admin::service::AuthenticatedAdmin,
         recent_ms: i64,
-        initial: &str,
         body: &super::publication::Publication,
     ) -> Result<String, DatabaseError> {
         // The entire authorization, compare-and-set and audit are one SQL transaction.
@@ -39,10 +45,10 @@ impl PgProfileRepository {
             .bind(actor.credential_id)
             .bind(recent_ms)
             .bind(body.consent_type.as_str())
-            .bind(initial)
             .bind(&body.expected_version)
             .bind(&body.document_version)
             .bind(body.document_date)
+            .bind(&body.review_reference)
             .fetch_one(self.database.pool())
             .await
             .map_err(map_sqlx_error)
@@ -52,9 +58,12 @@ impl PgProfileRepository {
 impl ProfileStore for PgProfileRepository {
     fn publications(&self) -> ProfileStoreFuture<'_, Vec<PublishedEdition>> {
         Box::pin(async move {
-            let rows = sqlx::query_as::<_, (String,String,Option<NaiveDate>)>(
-                "SELECT consent_type,document_version,document_date FROM public.legal_publication WHERE managed"
-            ).fetch_all(self.database.pool()).await.map_err(map_sqlx_error)?;
+            let rows = sqlx::query_as::<_, (String, String, Option<NaiveDate>)>(
+                "SELECT consent_type,document_version,document_date FROM public.legal_publication",
+            )
+            .fetch_all(self.database.pool())
+            .await
+            .map_err(map_sqlx_error)?;
             rows.into_iter()
                 .map(|(name, version, date)| {
                     Ok(PublishedEdition {
@@ -118,7 +127,6 @@ impl ProfileStore for PgProfileRepository {
         &self,
         actor: MobileActor,
         input: ProfileInput,
-        legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
         let user_id = actor.user_id;
         Box::pin(async move {
@@ -126,7 +134,7 @@ impl ProfileStore for PgProfileRepository {
                 .transaction(move |connection| {
                     Box::pin(async move {
                         let sensitive = input.sex.map(|_| ConsentType::SensitiveDataConsent);
-                        let lock = lock_legal_choices(connection, actor, sensitive, &legal).await?;
+                        let lock = lock_legal_choices(connection, actor, sensitive).await?;
                         if lock != WriteOutcome::Updated {
                             return Ok(lock);
                         }
@@ -254,7 +262,6 @@ impl ProfileStore for PgProfileRepository {
         &self,
         actor: MobileActor,
         input: PreferencesInput,
-        legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
         let user_id = actor.user_id;
         Box::pin(async move {
@@ -265,7 +272,6 @@ impl ProfileStore for PgProfileRepository {
                             connection,
                             actor,
                             Some(ConsentType::SensitiveDataConsent),
-                            &legal,
                         )
                         .await?;
                         if lock != WriteOutcome::Updated {
@@ -302,7 +308,6 @@ impl ProfileStore for PgProfileRepository {
         &self,
         actor: MobileActor,
         input: PresenceInput,
-        legal: LegalConfig,
     ) -> ProfileStoreFuture<'_, WriteOutcome> {
         let user_id = actor.user_id;
         Box::pin(async move {
@@ -315,7 +320,6 @@ impl ProfileStore for PgProfileRepository {
                             connection,
                             actor,
                             Some(ConsentType::LocationConsent),
-                            &legal,
                         )
                         .await?;
                         if lock != WriteOutcome::Updated {
@@ -375,7 +379,7 @@ impl ProfileStore for PgProfileRepository {
                        FROM user_consent WHERE user_id=$1
                        ORDER BY consent_type, event_sequence DESC) c
                  FULL JOIN (SELECT consent_type,document_version,document_date
-                            FROM public.legal_publication WHERE managed) p USING (consent_type)"
+                            FROM public.legal_publication) p USING (consent_type)"
             ).bind(user_id).fetch_all(self.database.pool()).await.map_err(map_sqlx_error)?;
             let mut snapshot = ConsentSnapshot::default();
             for row in rows {
@@ -546,7 +550,6 @@ async fn lock_legal_choices(
     connection: &mut PgConnection,
     actor: MobileActor,
     sensitive: Option<ConsentType>,
-    legal: &LegalConfig,
 ) -> Result<WriteOutcome, DatabaseError> {
     let user_id = actor.user_id;
     let account: Option<Uuid> = sqlx::query_scalar(
@@ -572,18 +575,17 @@ async fn lock_legal_choices(
         .iter()
         .map(|consent| consent.as_str())
         .collect::<Vec<_>>();
-    let versions = required
-        .iter()
-        .map(|kind| kind.version(legal))
-        .collect::<Vec<_>>();
     crate::identity::pg_guards::lock_publications(connection).await?;
-    let present: bool=sqlx::query_scalar(
-        "SELECT NOT EXISTS (
-            SELECT FROM unnest($2::text[], $3::text[]) AS needed(kind, configured)
-            WHERE NOT EXISTS (SELECT FROM user_consent c
-              WHERE c.user_id=$1 AND c.consent_type=needed.kind AND c.granted AND c.withdrawn_at IS NULL
-                AND c.document_version=public.fct_legal_version(needed.kind,needed.configured)))"
-    ).bind(user_id).bind(names).bind(versions).fetch_one(connection).await.map_err(map_sqlx_error)?;
+    let present: bool = sqlx::query_scalar(
+        "SELECT count(*) = cardinality($2::text[])
+         FROM user_consent c JOIN public.legal_publication p USING (consent_type,document_version)
+         WHERE c.user_id=$1 AND c.consent_type=ANY($2) AND c.granted AND c.withdrawn_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(names)
+    .fetch_one(connection)
+    .await
+    .map_err(map_sqlx_error)?;
     if !present {
         return Ok(WriteOutcome::RequiredConsentMissing);
     }

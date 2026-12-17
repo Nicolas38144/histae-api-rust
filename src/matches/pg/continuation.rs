@@ -1,6 +1,5 @@
 use crate::matches::store::MatchActor;
 use crate::{
-    config::LegalConfig,
     identity::pg_guards::lock_eligible_accounts,
     infra::postgres::map_sqlx_error,
     matches::{
@@ -18,7 +17,6 @@ pub(super) async fn record(
     connection: &mut PgConnection,
     match_id: Uuid,
     actor: MatchActor,
-    legal: Option<LegalConfig>,
     acknowledged_cost: i32,
 ) -> Result<ContinuationResult, MatchStoreError> {
     let user_id = actor.user_id;
@@ -52,7 +50,7 @@ pub(super) async fn record(
     participants.sort();
     // Match lock first, then wallets in UUID order. No wallet operation
     // acquires a match lock, avoiding cycles across concurrent matches.
-    lock_eligible_accounts(connection, &participants, legal.as_ref()).await?;
+    lock_eligible_accounts(connection, &participants, true).await?;
     // Lock subscriptions before the wallet: their row triggers also take the
     // wallet lock, so Premium changes and continuation debits have one order.
     sqlx::query(

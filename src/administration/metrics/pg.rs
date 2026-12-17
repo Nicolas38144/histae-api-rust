@@ -5,22 +5,15 @@ use super::{
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::{Row, postgres::PgRow, types::Json};
-use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct PgAdminMetricsRepository {
     database: Database,
-    terms_version: Arc<str>,
-    privacy_version: Arc<str>,
 }
 
 impl PgAdminMetricsRepository {
-    pub fn new(database: Database, terms_version: String, privacy_version: String) -> Self {
-        Self {
-            database,
-            terms_version: terms_version.into(),
-            privacy_version: privacy_version.into(),
-        }
+    pub fn new(database: Database) -> Self {
+        Self { database }
     }
 
     async fn revenue_impl(&self, period: RevenuePeriod) -> Result<AdminRevenue, DatabaseError> {
@@ -42,8 +35,6 @@ impl PgAdminMetricsRepository {
         let query = format!("{REVENUE_CTES_SQL}{METRICS_SQL}");
         let row = sqlx::query(&query)
             .bind(period.as_str())
-            .bind(&*self.terms_version)
-            .bind(&*self.privacy_version)
             .bind(Utc::now() - TimeDelta::minutes(30))
             .fetch_one(self.database.pool())
             .await
@@ -182,10 +173,10 @@ const METRICS_SQL: &str = r#"
   LEFT JOIN effective_user_subscription subscription ON subscription.user_id = account.user_id AND (subscription.plan='free' OR subscription.access_granted)
   LEFT JOIN user_consent terms ON terms.user_id = account.user_id
     AND terms.consent_type = 'terms_of_service_acceptance' AND terms.granted
-    AND terms.withdrawn_at IS NULL AND terms.document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2))
+    AND terms.withdrawn_at IS NULL AND terms.document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance'))
   LEFT JOIN user_consent privacy ON privacy.user_id = account.user_id
     AND privacy.consent_type = 'privacy_notice_acknowledgement' AND privacy.granted
-    AND privacy.withdrawn_at IS NULL AND privacy.document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3))
+    AND privacy.withdrawn_at IS NULL AND privacy.document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement'))
   WHERE account.deleted_at IS NULL
   GROUP BY COALESCE(subscription.plan, 'free'),
     CASE WHEN subscription.plan = 'premium' THEN subscription.billing_period END
@@ -217,7 +208,7 @@ const METRICS_SQL: &str = r#"
     count(*) FILTER (WHERE photo.status = 'processing')::bigint AS photos_processing,
     count(*) FILTER (WHERE photo.status = 'ready')::bigint AS photos_ready,
     count(*) FILTER (WHERE photo.status = 'deleting')::bigint AS photos_deleting,
-    count(*) FILTER (WHERE photo.status IN ('pending','processing') AND photo.updated_at <= $4)::bigint AS photos_stale_processing,
+    count(*) FILTER (WHERE photo.status IN ('pending','processing') AND photo.updated_at <= $2)::bigint AS photos_stale_processing,
     count(*) FILTER (WHERE photo.status = 'deleting' AND event.status = 'dead_letter')::bigint AS photos_deletion_dead_letters,
     count(*) FILTER (WHERE photo.status = 'deleting' AND (event.id IS NULL OR event.status = 'completed'))::bigint AS photos_deletion_without_active_event
   FROM user_photo photo LEFT JOIN outbox_event event

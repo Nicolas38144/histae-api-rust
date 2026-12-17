@@ -10,8 +10,8 @@ use histae_api_rust::billing::domain::{BillingError, SubscriptionView};
 use histae_api_rust::billing::service::BillingService;
 use histae_api_rust::billing::store::{BillingStore, BillingStoreFuture};
 use histae_api_rust::config::{
-    Environment, JwtConfig, LegalConfig, LimitPolicy, LocationPolicy, NativeFeedAdsConfig,
-    SecretString, TrustProxy,
+    Environment, JwtConfig, LimitPolicy, LocationPolicy, NativeFeedAdsConfig, SecretString,
+    TrustProxy,
 };
 use histae_api_rust::discovery::cursor::FeedCursorCodec;
 use histae_api_rust::discovery::domain::{
@@ -43,7 +43,6 @@ use histae_api_rust::profiles::domain::Sex;
 use histae_api_rust::shared::clock::SystemClock;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
-use url::Url;
 use uuid::Uuid;
 
 fn user_id() -> Uuid {
@@ -125,8 +124,6 @@ impl MobileSessionStore for AuthStore {
         &self,
         _user_id: Uuid,
         _session_id: Uuid,
-        _terms_version: Arc<str>,
-        _privacy_version: Arc<str>,
     ) -> SessionStoreFuture<'_, Option<ActiveAccount>> {
         Box::pin(async {
             Ok(Some(ActiveAccount {
@@ -162,12 +159,7 @@ impl DiscoveryRepository for FakeRepository {
         })
     }
 
-    fn status(
-        &self,
-        _user_id: Uuid,
-        _sensitive_version: &str,
-        _location_version: &str,
-    ) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
+    fn status(&self, _user_id: Uuid) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
         let ready = self.ready;
         Box::pin(async move {
             let now = Utc::now();
@@ -189,12 +181,7 @@ impl DiscoveryRepository for FakeRepository {
         })
     }
 
-    fn is_ready(
-        &self,
-        _user_id: Uuid,
-        _sensitive_version: &str,
-        _location_version: &str,
-    ) -> DiscoveryStoreFuture<'_, bool> {
+    fn is_ready(&self, _user_id: Uuid) -> DiscoveryStoreFuture<'_, bool> {
         let ready = self.ready && !self.paused.load(Ordering::SeqCst);
         Box::pin(async move { Ok(ready) })
     }
@@ -202,8 +189,6 @@ impl DiscoveryRepository for FakeRepository {
     fn candidate_batch(
         &self,
         _user_id: Uuid,
-        _sensitive_version: &str,
-        _location_version: &str,
         limit: u32,
         cursor: Option<DiscoveryCursor>,
         target_id: Option<Uuid>,
@@ -236,7 +221,6 @@ impl SwipeStore for FakeSwipes {
         actor: histae_api_rust::identity::mobile::MobileActor,
         target_id: Uuid,
         decision: SwipeDecision,
-        _legal: &LegalConfig,
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
         let actor_id = actor.user_id;
         Box::pin(async move {
@@ -357,22 +341,6 @@ impl MatchCreator for FlakyMatches {
     }
 }
 
-fn legal() -> LegalConfig {
-    let url = || Url::parse("https://histae.test/legal").unwrap_or_else(|_| unreachable!());
-    LegalConfig {
-        document_dates: Default::default(),
-        terms_version: "terms-v1".to_owned(),
-        privacy_version: "privacy-v1".to_owned(),
-        sensitive_data_consent_version: "sensitive-v1".to_owned(),
-        location_consent_version: "location-v1".to_owned(),
-        terms_url: url(),
-        privacy_url: url(),
-        sensitive_data_consent_url: url(),
-        location_consent_url: url(),
-        review_reference: "test".to_owned(),
-    }
-}
-
 fn jwt_config() -> JwtConfig {
     let secret = SecretString::new("jwt-signing-secret-0123456789abcdef".to_owned());
     JwtConfig {
@@ -422,12 +390,7 @@ fn app_with_feed_ads(
     billing: Option<Result<Option<SubscriptionView>, BillingError>>,
 ) -> (axum::Router, String) {
     let tokens = TokenService::new(jwt_config());
-    let auth = MobileAuthService::new(
-        tokens.clone(),
-        Arc::new(AuthStore),
-        "terms-v1".to_owned(),
-        "privacy-v1".to_owned(),
-    );
+    let auth = MobileAuthService::new(tokens.clone(), Arc::new(AuthStore));
     let limiter = RateLimiter::memory(&SecretString::new(
         "rate-limit-secret-0123456789abcdef".to_owned(),
     ));
@@ -444,7 +407,6 @@ fn app_with_feed_ads(
         }),
         Arc::new(swipes),
         Arc::new(FakeMatches),
-        legal(),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
     );
     let mut discovery_state =
@@ -784,7 +746,6 @@ async fn adaptive_feed_refills_after_concurrent_swipes_without_skipping_pages() 
         }),
         Arc::new(swipes),
         Arc::new(FakeMatches),
-        legal(),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
     );
     let mut cursor = None;
@@ -820,7 +781,6 @@ async fn unready_feed_keeps_precedence_over_an_invalid_cursor() {
         }),
         Arc::new(FakeSwipes::default()),
         Arc::new(FakeMatches),
-        legal(),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
     );
     assert_eq!(
@@ -848,19 +808,17 @@ impl DiscoveryRepository for FailedCombinedRepository {
     fn feed_batch(
         &self,
         _: Uuid,
-        _: &str,
-        _: &str,
         _: u32,
         _: Option<DiscoveryCursor>,
     ) -> DiscoveryStoreFuture<'_, histae_api_rust::discovery::domain::DiscoveryBatch> {
         Box::pin(async { Err(DatabaseError::QueryFailed.into()) })
     }
 
-    fn status(&self, _: Uuid, _: &str, _: &str) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
+    fn status(&self, _: Uuid) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
         Box::pin(async { Err(DatabaseError::QueryFailed.into()) })
     }
 
-    fn is_ready(&self, _: Uuid, _: &str, _: &str) -> DiscoveryStoreFuture<'_, bool> {
+    fn is_ready(&self, _: Uuid) -> DiscoveryStoreFuture<'_, bool> {
         Box::pin(async move {
             if self.readiness_failed {
                 Err(DatabaseError::QueryFailed.into())
@@ -873,8 +831,6 @@ impl DiscoveryRepository for FailedCombinedRepository {
     fn candidate_batch(
         &self,
         _: Uuid,
-        _: &str,
-        _: &str,
         _: u32,
         _: Option<DiscoveryCursor>,
         _: Option<Uuid>,
@@ -893,7 +849,6 @@ async fn combined_feed_preserves_readiness_and_candidate_failure_categories() {
             Arc::new(FailedCombinedRepository { readiness_failed }),
             Arc::new(FakeSwipes::default()),
             Arc::new(FakeMatches),
-            legal(),
             FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
         );
         assert_eq!(service.feed(user_id(), 20, None).await, Err(expected));
@@ -918,7 +873,6 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
         }),
         Arc::new(swipes.clone()),
         Arc::new(matches.clone()),
-        legal(),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
     );
 

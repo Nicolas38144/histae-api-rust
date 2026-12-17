@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use histae_api_rust::config::{LegalConfig, PostgresConfig, SecretString};
+use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::discovery::cursor::FeedCursorCodec;
 use histae_api_rust::discovery::domain::{DiscoveryCursor, SWIPE_RETENTION_DAYS, SwipeDecision};
 use histae_api_rust::discovery::pg::{PgDiscoveryRepository, PgSwipeStore};
@@ -26,7 +26,6 @@ use histae_api_rust::matches::service::{MatchService, NoopMatchEventPublisher};
 use histae_api_rust::privacy::maintenance::PrivacyMaintenanceRepository;
 use histae_api_rust::profiles::service::{ProfilePhotoUrlFuture, ProfilePhotoUrlProvider};
 use histae_api_rust::shared::clock::SystemClock;
-use url::Url;
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -77,22 +76,6 @@ fn postgres_config() -> Result<PostgresConfig, FixtureError> {
         application_name: "histae-rust-s19-integration",
         root_certificate: env::var("NODE_EXTRA_CA_CERTS").ok().map(PathBuf::from),
     })
-}
-
-fn legal() -> LegalConfig {
-    let url = || Url::parse("https://histae.test/legal").unwrap_or_else(|_| unreachable!());
-    LegalConfig {
-        document_dates: Default::default(),
-        terms_version: "terms-v1".to_owned(),
-        privacy_version: "privacy-v1".to_owned(),
-        sensitive_data_consent_version: "s19-v1".to_owned(),
-        location_consent_version: "s19-v1".to_owned(),
-        terms_url: url(),
-        privacy_url: url(),
-        sensitive_data_consent_url: url(),
-        location_consent_url: url(),
-        review_reference: "s19-test".to_owned(),
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -177,10 +160,15 @@ async fn ready_user(
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
-    for consent_type in ["sensitive_data_consent", "location_consent"] {
+    for consent_type in [
+        "terms_of_service_acceptance",
+        "privacy_notice_acknowledgement",
+        "sensitive_data_consent",
+        "location_consent",
+    ] {
         sqlx::query(
             "INSERT INTO user_consent (user_id, consent_type, granted, document_version)
-             VALUES ($1, $2, true, 's19-v1')",
+             VALUES ($1, $2, true, public.fct_legal_version($2))",
         )
         .bind(user_id)
         .bind(consent_type)
@@ -242,7 +230,6 @@ async fn services(
         Arc::new(PgDiscoveryRepository::new(database.clone())),
         Arc::new(swipes.clone()),
         Arc::new(matches),
-        legal(),
         FeedCursorCodec::new(
             &SecretString::new("test-cursor-secret-0123456789abcdef".to_owned()),
             Arc::new(SystemClock),
@@ -423,12 +410,7 @@ async fn feed_excludes_current_swipes_and_expired_decisions_can_be_replaced()
         );
 
         let replaced = swipes
-            .record(
-                match_actor::actor(viewer),
-                expired,
-                SwipeDecision::Like,
-                &legal(),
-            )
+            .record(match_actor::actor(viewer), expired, SwipeDecision::Like)
             .await?;
         assert!(replaced.created);
         assert_eq!(replaced.decision, SwipeDecision::Like);
@@ -629,7 +611,7 @@ async fn dense_feed_scans_past_rejections_and_preserves_distance_uuid_pagination
         let mut cursor = None;
         let mut actual = Vec::new();
         for _ in 0..4 {
-            let page = repository.candidate_batch(viewer, "s19-v1", "s19-v1", 2, cursor, None).await?;
+            let page = repository.candidate_batch(viewer, 2, cursor, None).await?;
             if let Some(last) = page.last() {
                 assert_eq!(page.len(), 2);
                 cursor = Some(DiscoveryCursor { distance_km: last.distance_km, id: last.user_id });
@@ -639,8 +621,10 @@ async fn dense_feed_scans_past_rejections_and_preserves_distance_uuid_pagination
             actual.extend(page.iter().map(|row| row.user_id));
         }
         assert_eq!(actual, eligible);
-        assert!(repository.candidate_batch(viewer, "s19-v1", "s19-v1", 2, cursor, None).await?.is_empty());
-        assert!(repository.candidate_batch(viewer, "wrong-version", "s19-v1", 2, None, None).await?.is_empty());
+        assert!(repository.candidate_batch(viewer, 2, cursor, None).await?.is_empty());
+        sqlx::query("UPDATE user_consent SET document_version='old' WHERE user_id=$1 AND consent_type='sensitive_data_consent'").bind(viewer).execute(database.acquire().await?.as_mut()).await?;
+        assert!(repository.candidate_batch(viewer, 2, None, None).await?.is_empty());
+        sqlx::query("UPDATE user_consent SET document_version='sensitive-v1' WHERE user_id=$1 AND consent_type='sensitive_data_consent'").bind(viewer).execute(database.acquire().await?.as_mut()).await?;
 
         // The same numeric distance expression must also work across ±180°.
         let mut connection = database.acquire().await?;
@@ -649,16 +633,16 @@ async fn dense_feed_scans_past_rejections_and_preserves_distance_uuid_pagination
         sqlx::query("UPDATE user_presence SET latitude = 0, longitude = -179.999 WHERE user_id = ANY($1::uuid[])")
             .bind(&eligible[..2]).execute(&mut *connection).await?;
         drop(connection);
-        let dateline = repository.candidate_batch(viewer, "s19-v1", "s19-v1", 2, None, None).await?;
+        let dateline = repository.candidate_batch(viewer, 2, None, None).await?;
         assert_eq!(dateline.iter().map(|row| row.user_id).collect::<Vec<_>>(), eligible[..2]);
         assert!(dateline.iter().all(|row| row.distance_km > 0.2 && row.distance_km < 0.3));
-        let target = repository.candidate_batch(viewer, "s19-v1", "s19-v1", 2, None, Some(eligible[0])).await?;
+        let target = repository.candidate_batch(viewer, 2, None, Some(eligible[0])).await?;
         assert_eq!(target, dateline[..1]);
         let mut connection = database.acquire().await?;
         sqlx::query("UPDATE user_consent SET withdrawn_at = now() WHERE user_id = $1 AND consent_type = 'location_consent'")
             .bind(viewer).execute(&mut *connection).await?;
         drop(connection);
-        assert!(repository.candidate_batch(viewer, "s19-v1", "s19-v1", 2, None, None).await?.is_empty());
+        assert!(repository.candidate_batch(viewer, 2, None, None).await?.is_empty());
         Ok(())
     }.await;
 
@@ -691,12 +675,7 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
             .bind(alice).execute(&mut *connection).await?;
         sqlx::query("UPDATE user_presence SET updated_at=now()-INTERVAL '30 minutes' WHERE user_id=$1")
             .bind(thomas).execute(&mut *connection).await?;
-        for consent in ConsentType::ONBOARDING {
-            sqlx::query("INSERT INTO user_consent(user_id,consent_type,granted,document_version)
-                         VALUES($1,$2,true,$3)")
-                .bind(alice).bind(consent.as_str()).bind(consent.version(&legal()))
-                .execute(&mut *connection).await?;
-        }
+
         drop(connection);
         assert_eq!(service.status(alice).await?.location.status, Status::ValidZone);
         assert_eq!(service.status(thomas).await?.location.status, Status::Recent);
@@ -712,14 +691,14 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         assert_eq!(service.status(alice).await?.location.status, Status::Expired);
         assert_eq!(service.feed(alice, 20, None).await.unwrap_err(), DiscoveryError::NotReady);
         assert!(service.feed(thomas, 20, None).await?.profiles.is_empty());
-        assert!(matches!(swipes.record(match_actor::actor(thomas), alice, SwipeDecision::Like, &legal()).await,
+        assert!(matches!(swipes.record(match_actor::actor(thomas), alice, SwipeDecision::Like).await,
             Err(histae_api_rust::discovery::store::DiscoveryStoreError::CandidateNotFound)));
 
         let profiles = PgProfileRepository::new(database.clone());
         let updated_at = Utc::now();
         assert_eq!(profiles.upsert_presence(match_actor::actor(alice), PresenceInput {
             latitude: 25.0, longitude: 2.3522, updated_at,
-        }, legal()).await?, WriteOutcome::Updated);
+        }).await?, WriteOutcome::Updated);
         let renewed = service.status(alice).await?;
         assert_eq!(renewed.location.status, Status::Recent);
         assert_eq!(renewed.location.discovery_until.unwrap().timestamp_micros(),
@@ -749,12 +728,12 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         let withdrawn = VersionedConsentChange {
             document_confirmed: false,
             consent_type: ConsentType::LocationConsent, granted: false,
-            document_version: legal().location_consent_version,
+            document_version: "location-v1".into(),
             document_language: Language::Fr,
         };
         let (write, withdrawal) = tokio::join!(
             profiles.upsert_presence(match_actor::actor(alice), PresenceInput { latitude: 25.0, longitude: 2.3522,
-                updated_at: Utc::now() }, legal()),
+                updated_at: Utc::now() }),
             profiles.record_consents(histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(alice)), vec![withdrawn], String::new(), String::new()),
         );
         assert!(matches!(write?, WriteOutcome::Updated | WriteOutcome::RequiredConsentMissing | WriteOutcome::PresenceUpdateLimited));
@@ -798,23 +777,23 @@ async fn polar_feed_preserves_exact_radius_and_live_eligibility_checks()
             .bind(viewer).bind(&users[..]).execute(&mut *connection).await?;
         drop(connection);
 
-        let feed = repository.candidate_batch(viewer, "s19-v1", "s19-v1", 8, None, None).await?;
+        let feed = repository.candidate_batch(viewer, 8, None, None).await?;
         assert_eq!(feed.len(), 1);
         assert_eq!(feed[0].user_id, nearby);
         assert!(feed[0].distance_km > 0.15 && feed[0].distance_km < 0.16);
-        assert_eq!(repository.candidate_batch(viewer, "s19-v1", "s19-v1", 1, None, Some(nearby)).await?, feed);
-        assert!(repository.candidate_batch(viewer, "s19-v1", "s19-v1", 1, None, Some(beyond_target_radius)).await?.is_empty());
+        assert_eq!(repository.candidate_batch(viewer, 1, None, Some(nearby)).await?, feed);
+        assert!(repository.candidate_batch(viewer, 1, None, Some(beyond_target_radius)).await?.is_empty());
 
         for (reject, restore) in [
             ("UPDATE user_account SET is_banned = true WHERE user_id = $1", "UPDATE user_account SET is_banned = false WHERE user_id = $1"),
-            ("UPDATE user_consent SET document_version = 'old' WHERE user_id = $1 AND consent_type = 'sensitive_data_consent'", "UPDATE user_consent SET document_version = 's19-v1' WHERE user_id = $1 AND consent_type = 'sensitive_data_consent'"),
+            ("UPDATE user_consent SET document_version = 'old' WHERE user_id = $1 AND consent_type = 'sensitive_data_consent'", "UPDATE user_consent SET document_version = 'sensitive-v1' WHERE user_id = $1 AND consent_type = 'sensitive_data_consent'"),
             ("UPDATE user_consent SET withdrawn_at = clock_timestamp() WHERE user_id = $1 AND consent_type = 'location_consent'", "UPDATE user_consent SET withdrawn_at = NULL WHERE user_id = $1 AND consent_type = 'location_consent'"),
         ] {
             let mut connection = database.acquire().await?;
             sqlx::query(reject).bind(nearby).execute(&mut *connection).await?;
             drop(connection);
-            assert!(repository.candidate_batch(viewer, "s19-v1", "s19-v1", 8, None, None).await?.is_empty());
-            assert!(repository.candidate_batch(viewer, "s19-v1", "s19-v1", 1, None, Some(nearby)).await?.is_empty());
+            assert!(repository.candidate_batch(viewer, 8, None, None).await?.is_empty());
+            assert!(repository.candidate_batch(viewer, 1, None, Some(nearby)).await?.is_empty());
             let mut connection = database.acquire().await?;
             sqlx::query(restore).bind(nearby).execute(&mut *connection).await?;
         }
@@ -938,23 +917,13 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
         );
         assert_eq!(
             swipes
-                .record(
-                    match_actor::actor(users[2]),
-                    users[0],
-                    SwipeDecision::Like,
-                    &legal()
-                )
+                .record(match_actor::actor(users[2]), users[0], SwipeDecision::Like)
                 .await,
             Err(DiscoveryStoreError::CandidateNotFound)
         );
         assert_eq!(
             swipes
-                .record(
-                    match_actor::actor(users[0]),
-                    users[2],
-                    SwipeDecision::Like,
-                    &legal()
-                )
+                .record(match_actor::actor(users[0]), users[2], SwipeDecision::Like)
                 .await,
             Err(DiscoveryStoreError::NotReady)
         );
@@ -1051,12 +1020,7 @@ async fn writes_wait_for_a_concurrent_pause_and_recheck_both_participants()
                             DiscoveryStoreError::CandidateNotFound
                         };
                         swipes
-                            .record(
-                                match_actor::actor(users[0]),
-                                users[1],
-                                SwipeDecision::Like,
-                                &legal(),
-                            )
+                            .record(match_actor::actor(users[0]), users[1], SwipeDecision::Like)
                             .await
                             == Err(expected)
                     })

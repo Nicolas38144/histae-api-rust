@@ -11,6 +11,13 @@ const SCHEMA: &str = include_str!("../../db/001_schema_postgres.sql");
 const SEED: &str = include_str!("../../db/002_insert_postgres.sql");
 
 pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
+    apply_with_catalog(config, None).await
+}
+
+pub async fn apply_with_catalog(
+    config: &PostgresConfig,
+    catalog: Option<&str>,
+) -> Result<u32, DatabaseError> {
     let pool = connect_pool(config, 1, "histae-migrate").await?;
     let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
     sqlx::query("SELECT pg_advisory_lock($1)")
@@ -18,7 +25,7 @@ pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
         .execute(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
-    let result = apply_locked(&mut connection).await;
+    let result = apply_locked(&mut connection, catalog).await;
     let unlock = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(MIGRATION_LOCK)
         .execute(&mut *connection)
@@ -32,7 +39,10 @@ pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
     }
 }
 
-async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, DatabaseError> {
+async fn apply_locked(
+    connection: &mut sqlx::PgConnection,
+    catalog: Option<&str>,
+) -> Result<u32, DatabaseError> {
     connection
         .execute("SET search_path=public,pg_catalog")
         .await
@@ -66,6 +76,7 @@ async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, Databa
             6,
             include_str!("../../db/006_legal_versions.sql").to_owned(),
         ),
+        (7, include_str!("../../db/007_legal_catalog.sql").to_owned()),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -128,6 +139,15 @@ async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, Databa
         .map_err(map_sqlx_error)?;
     }
     for (version, sql) in versions.iter().skip(applied.len()) {
+        if *version == 7
+            && let Some(data) = catalog
+        {
+            sqlx::query("SELECT set_config('histae.legal_import', $1, true)")
+                .bind(data)
+                .execute(&mut *tx)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
         if *version != 1 {
             tx.execute(sqlx::raw_sql(sql))
                 .await
@@ -260,14 +280,14 @@ pub(super) async fn verify_current_schema(
        AND to_regclass('public.legal_publication_history') IS NOT NULL
        AND NOT has_table_privilege('histae_app','public.legal_publication_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass
-           AND attname='managed' AND attnotnull AND NOT attisdropped)
+           AND attname='review_reference' AND atttypid='text'::regtype AND NOT attisdropped)
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass
            AND attname='document_date' AND atttypid='date'::regtype AND NOT attisdropped)
-       AND to_regprocedure('public.fct_legal_version(text,text)') IS NOT NULL
+       AND to_regprocedure('public.fct_legal_version(text)') IS NOT NULL
        AND to_regprocedure('public.fct_published_onboarding_current(uuid)') IS NOT NULL
        AND to_regprocedure('public.fct_lock_publications()') IS NOT NULL
        AND has_function_privilege('histae_app',to_regprocedure(
-          'public.fct_publish_legal_document(uuid,uuid,uuid,bigint,text,text,text,text,date)'),'EXECUTE')
+          'public.fct_publish_legal_document(uuid,uuid,uuid,bigint,text,text,text,date,text)'),'EXECUTE')
        AND to_regprocedure('public.fct_confirm_publication(text,text,boolean)') IS NOT NULL
        AND (SELECT count(*)=5 FROM pg_trigger WHERE tgenabled='O'
           AND tgfoid=to_regprocedure('public.fct_invalidate_conversations()'))

@@ -9,7 +9,7 @@ Importer l’un des fichiers JSON avec **Import → Files** :
 - [Collection française](postman_collection_fr.json).
 - [Collection anglaise](postman_collection_en.json).
 
-Chaque collection contient les 158 requêtes du contrat HTTP. Les scripts après réponse stockent
+Chaque collection contient les 159 requêtes du contrat HTTP. Les scripts après réponse stockent
 les tokens et challenges. Pour les vérifications WebAuthn et les webhooks, fournir une preuve réelle
 ou une fixture signée par le fournisseur de test.
 
@@ -63,9 +63,10 @@ et `location_consentLanguage`. Les valeurs sont vides à l’import. Consulter
 et la pagination de la liste des blocages.
 
 La requête administrative `PATCH /api/admin/legal/documents` publie réellement.
-Sur une pile jetable, charger la version courante dans
+Sur une pile jetable, lire `GET /api/admin/legal/documents`, renseigner
+`legalReviewReference` et charger la version courante dans
 `terms_of_service_acceptanceVersion` et choisir une valeur inédite pour
-`newLegalDocumentVersion`, vide à l’import. Fournir l’origine autorisée et le
+`newLegalDocumentVersion`, vide à l’import. Pour une première publication, remplacer la valeur de `expected_version` par `null` sans guillemets. Fournir l’origine autorisée et le
 cookie d’une session superadmin récente. Relire après le 204 ou un conflit.
 Ne jamais inclure cette requête dans une exécution globale en production.
 

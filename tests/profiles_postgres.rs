@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use histae_api_rust::config::{LegalConfig, PostgresConfig, SecretString};
+use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::moderation::text::TextModerator;
 use histae_api_rust::profiles::domain::{
@@ -19,7 +19,6 @@ use histae_api_rust::profiles::domain::{
 };
 use histae_api_rust::profiles::pg::PgProfileRepository;
 use histae_api_rust::profiles::store::ProfileStore;
-use url::Url;
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -74,23 +73,6 @@ fn local_config() -> Result<PostgresConfig, FixtureError> {
             .filter(|value| !value.trim().is_empty())
             .map(PathBuf::from),
     })
-}
-
-fn legal() -> LegalConfig {
-    LegalConfig {
-        document_dates: Default::default(),
-        terms_version: "terms-v1".to_owned(),
-        privacy_version: "privacy-v1".to_owned(),
-        sensitive_data_consent_version: "sensitive-v1".to_owned(),
-        location_consent_version: "location-v1".to_owned(),
-        terms_url: Url::parse("https://histae.test/legal/terms").expect("terms URL"),
-        privacy_url: Url::parse("https://histae.test/legal/privacy").expect("privacy URL"),
-        sensitive_data_consent_url: Url::parse("https://histae.test/legal/sensitive")
-            .expect("sensitive URL"),
-        location_consent_url: Url::parse("https://histae.test/legal/location")
-            .expect("location URL"),
-        review_reference: "test-review".to_owned(),
-    }
 }
 
 async fn cleanup(database: &Database, user_id: Uuid) -> Result<(), DatabaseError> {
@@ -189,15 +171,15 @@ async fn presence_is_coarse_and_cell_changes_are_serialized_without_delaying_sam
         drop(connection);
         let now = DateTime::from_timestamp_micros(Utc::now().timestamp_micros()).expect("timestamp");
         let input = |latitude, longitude, updated_at| PresenceInput { latitude, longitude, updated_at };
-        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(48.856613, 2.352222, now), legal()).await?, WriteOutcome::Updated);
+        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(48.856613, 2.352222, now)).await?, WriteOutcome::Updated);
         let mut connection = database.acquire().await?;
         let centre: (f64, f64) = sqlx::query_as("SELECT latitude::double precision, longitude::double precision FROM user_presence WHERE user_id=$1")
             .bind(user_id).fetch_one(&mut *connection).await?;
         assert_ne!(centre, (48.856613, 2.352222));
         drop(connection);
         let later = now + TimeDelta::seconds(299);
-        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(centre.0 + 0.001, centre.1 + 0.001, later), legal()).await?, WriteOutcome::Updated);
-        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(45.76, 4.84, later), legal()).await?, WriteOutcome::PresenceUpdateLimited);
+        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(centre.0 + 0.001, centre.1 + 0.001, later)).await?, WriteOutcome::Updated);
+        assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(45.76, 4.84, later)).await?, WriteOutcome::PresenceUpdateLimited);
         let mut connection = database.acquire().await?;
         let timestamps: (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as("SELECT updated_at, location_changed_at FROM user_presence WHERE user_id=$1")
             .bind(user_id).fetch_one(&mut *connection).await?;
@@ -205,8 +187,8 @@ async fn presence_is_coarse_and_cell_changes_are_serialized_without_delaying_sam
         drop(connection);
         let next = now + TimeDelta::seconds(300);
         let (first, second) = tokio::join!(
-            repository.upsert_presence(match_actor::actor(user_id), input(45.76, 4.84, next), legal()),
-            repository.upsert_presence(match_actor::actor(user_id), input(44.84, -0.58, next), legal()),
+            repository.upsert_presence(match_actor::actor(user_id), input(45.76, 4.84, next)),
+            repository.upsert_presence(match_actor::actor(user_id), input(44.84, -0.58, next)),
         );
         let results = [first?, second?];
         assert_eq!(results.iter().filter(|value| **value == WriteOutcome::Updated).count(), 1);
@@ -242,9 +224,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                         bio_moderation: Some(
                             TextModerator.analyze("Écris-moi à alice@example.com"),
                         ),
-                    },
-                    legal(),
-                )
+                    })
                 .await?,
             WriteOutcome::Updated
         );
@@ -278,9 +258,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                 max_age: 45,
                 max_distance_km: 50,
                 looking_for: LookingFor::Both,
-            },
-            legal(),
-        );
+            });
         let (withdrawn, write_outcome) = tokio::join!(withdrawal, write);
         assert!(withdrawn?);
         assert!(matches!(
@@ -314,9 +292,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                         sex: Some(Sex::Female),
                         bio: None,
                         bio_moderation: None,
-                    },
-                    legal(),
-                )
+                    })
                 .await?,
             WriteOutcome::RequiredConsentMissing
         );
@@ -352,9 +328,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                         latitude: 48.0,
                         longitude: 2.0,
                         updated_at: Utc::now(),
-                    },
-                    legal(),
-                )
+                    })
                 .await?,
             WriteOutcome::RequiredConsentMissing
         );

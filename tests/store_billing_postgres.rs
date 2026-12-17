@@ -19,7 +19,7 @@ use histae_api_rust::{
             pg::StoreRepository,
         },
     },
-    config::{LegalConfig, PostgresConfig, SecretString, StoreBillingConfig},
+    config::{PostgresConfig, SecretString, StoreBillingConfig},
     infra::postgres::{Database, DatabaseError, map_sqlx_error},
 };
 use std::{env, fmt, path::PathBuf, time::Duration};
@@ -102,23 +102,6 @@ async fn cleanup(database: &Database, users: &[Uuid]) -> Result<(), DatabaseErro
         .await
         .map_err(map_sqlx_error)?;
     Ok(())
-}
-
-fn legal() -> LegalConfig {
-    LegalConfig {
-        document_dates: Default::default(),
-        terms_version: "terms-v1".to_owned(),
-        privacy_version: "privacy-v1".to_owned(),
-        sensitive_data_consent_version: "sensitive-v1".to_owned(),
-        location_consent_version: "location-v1".to_owned(),
-        terms_url: Url::parse("https://histae.test/legal/terms").expect("terms URL"),
-        privacy_url: Url::parse("https://histae.test/legal/privacy").expect("privacy URL"),
-        sensitive_data_consent_url: Url::parse("https://histae.test/legal/sensitive")
-            .expect("sensitive URL"),
-        location_consent_url: Url::parse("https://histae.test/legal/location")
-            .expect("location URL"),
-        review_reference: "test-review".to_owned(),
-    }
 }
 
 fn snapshot(provider: StoreProvider, binding: String, original: String) -> StoreSnapshot {
@@ -478,7 +461,7 @@ async fn web_challenge_does_not_create_accounts_and_limits_parallel_attempts()
     let db = Database::connect(&postgres_config()?).await?;
     let user = Uuid::new_v4();
     insert_user(&db, user).await?;
-    let repo = WebAccountRepository::new(db.clone(), legal());
+    let repo = WebAccountRepository::new(db.clone());
     let phone = format!("s20-{user}");
     let key = Uuid::new_v4();
     let challenge = repo.challenge(key, user, &phone, "fr").await?.unwrap();
@@ -742,15 +725,9 @@ async fn website_service_keeps_identity_otp_and_session_authorization_together()
         Duration::from_secs(2),
         Duration::from_secs(300),
     );
-    let legal = LegalConfig {
-        document_dates: Default::default(),
-        terms_version: "web-refactor-test".into(),
-        privacy_version: "web-refactor-test".into(),
-        ..legal()
-    };
-    let repository = WebAccountRepository::new(db.clone(), legal.clone());
+    let repository = WebAccountRepository::new(db.clone());
     let worker = WebOtpHandler::new(
-        WebAccountRepository::new(worker_database, legal),
+        WebAccountRepository::new(worker_database),
         delivery_otp,
         phone_key.clone(),
     );

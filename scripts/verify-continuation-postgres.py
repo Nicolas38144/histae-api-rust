@@ -103,7 +103,7 @@ def main():
                        APP_STORE_ENABLED="false", GOOGLE_PLAY_ENABLED="false",
                        PUSH_PROVIDER="disabled",
                        ADVERTISING_PROVIDER="disabled", METRICS_ENABLED="false",
-                       TERMS_OF_SERVICE_VERSION="continuation-test-v1", PRIVACY_POLICY_VERSION="continuation-test-v1",
+
                        ADMIN_WEBAUTHN_ORIGIN="http://localhost:5173", ADMIN_WEBAUTHN_RP_ID="localhost")
         for file, values in [("postgres.env", postgres), ("migrate.env", runtime)]:
             path = directory / file
@@ -263,9 +263,9 @@ def main():
             )
             environment.setdefault("CARGO_BUILD_JOBS", "2")
             selected = args.test or (TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS))
-            if "localization_postgres" in selected:
-                # Bootstrap the initial edition as owner, without a dashboard session.
-                owner_sql("INSERT INTO legal_publication(consent_type,document_version) VALUES ('location_consent','location-v1')")
+            owner_sql("""INSERT INTO legal_publication(consent_type,document_version) VALUES
+                ('terms_of_service_acceptance','terms-v1'), ('privacy_notice_acknowledgement','privacy-v1'),
+                ('sensitive_data_consent','sensitive-v1'), ('location_consent','location-v1')""")
             for administrator_fixture in (False, True):
                 targets = [target for target in selected if target not in POSTGRES_FILTERS and (target in ADMIN_TESTS) == administrator_fixture]
                 if not targets:
