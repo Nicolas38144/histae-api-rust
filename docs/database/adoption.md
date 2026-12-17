@@ -15,6 +15,7 @@ modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
 | 3 | `document_confirmed` initialisé à faux et `legal_publication` pour coordonner les versions. |
 | 4 | Invalidation transactionnelle des conversations par cinq triggers. |
 | 5 | `005_consistency.sql` impose la publication explicite des éditions pour les accords versionnés, ajoute `require_explicit`, la table `realtime_loss` et quatre triggers de cohérence. |
+| 6 | `006_legal_versions.sql` ajoute la date, le marqueur `managed`, les fonctions de publication et le registre des éditions utilisées. Aucun accord existant ne change. |
 
 Ne plus éditer ces migrations une fois déployées. Ajouter les futures versions
 au manifeste, avec leur contrôle final et un test de reprise. Les scripts 000
@@ -51,7 +52,7 @@ faire l’objet d’une analyse sur copie. Ne pas forcer de ligne dans le regist
 Utiliser une machine de test autorisée, avec Docker local sur disque chiffré.
 Prévoir la place pour la base décompressée, ses index et son journal WAL.
 Choisir une archive de confiance `pg_dump -Fc` complète, avec propriétaires et
-droits, sans registre ou au niveau 4 ou 5. Conserver cette archive hors du dépôt et du
+droits, sans registre ou au niveau 4, 5 ou 6. Conserver cette archive hors du dépôt et du
 contexte de build. Ne pas copier le fichier `.env` de production.
 Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
 `PHONE_HASH_KEY` d’origine via le coffre de sauvegarde sur une machine
@@ -91,10 +92,11 @@ valeur métier. Le test ne valide ni le stockage objet ni les accès TLS réels.
 Sur une archive versionnée, le script compare aussi les anciennes lignes du
 registre, les empreintes des preuves regroupées par type, version, langue, choix
 et confirmation, les publications et le nombre de révisions. Pour simuler
-l’évolution depuis 004, fournir également l’identifiant complet d’une image
-locale de confiance contenant le migrateur précédent, dans `API_V4`.
+l’évolution depuis 005 ou 004, fournir également l’identifiant complet d’une image
+locale de confiance contenant le migrateur source, dans `API_V5` ou `API_V4` selon le cas.
 
 ```bash
+sudo bash scripts/verify-migration-copy.sh --fixture-v5 "$PG" "$API" "$API_V5"
 sudo bash scripts/verify-migration-copy.sh --fixture-v4 "$PG" "$API" "$API_V4"
 ```
 
@@ -114,9 +116,9 @@ une sauvegarde réelle.
 3. Vérifier les sommes et le catalogue par `pg_restore --list`, puis tester une restauration complète avec le script ci-dessus. La liste seule ne prouve pas la restaurabilité.
 4. Restaurer en staging avec les rôles d’origine et les mêmes extensions. Bloquer les sorties vers les fournisseurs, désactiver les tâches et utiliser des comptes de recette.
 5. Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate`, puis une seconde fois en staging. Mesurer attente des verrous et durée.
-6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1, 3, 4 et 5, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
+6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1, 3, 4, 5 et 6, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
 7. Comparer les comptages, les preuves témoins et les droits des rôles. Contrôler également les objets référencés. Ne jamais lancer les tests destructifs de schéma sur cette copie ni sur la base de production.
-8. Vérifier et publier les quatre éditions selon la procédure suivante. Comparer les versions et traductions réellement proposées par chaque instance. Ne pas supposer que les lignes préexistantes, potentiellement créées par un premier accord en 003, ont été approuvées.
+8. Vérifier les quatre éditions et initialiser uniquement les lignes manquantes selon la procédure suivante. Comparer les versions et traductions réellement proposées par chaque instance. Ne pas supposer que les lignes préexistantes, potentiellement créées par un premier accord en 003, ont été approuvées.
 9. Démarrer l’API cible sans trafic public, puis son worker compatible. Garder les tâches et sorties réelles coupées en staging. Une ancienne version pourrait mal interpréter les invalidations.
 10. En staging, tester sur comptes fictifs les contrats de consentement valide, conflit 409, retrait, pagination, reconnexion SSE et relecture des droits. En production, limiter le contrôle à des lectures autorisées et aux sondes.
 11. Contrôler `/health/live`, `/health/ready`, les métriques du relais Valkey, les délais de file et les échecs définitifs. Réouvrir le trafic et reprendre les tâches seulement si les contrôles sont conformes.
@@ -131,7 +133,7 @@ WHERE tgenabled='O' AND tgfoid IN (
  'public.fct_invalidate_subscription()'::regprocedure,
  'public.fct_mark_realtime_loss()'::regprocedure)
 GROUP BY tgfoid; -- respectivement 5, 3 et 1
-SELECT consent_type,document_version,require_explicit
+SELECT consent_type,document_version,document_date,managed,require_explicit
 FROM public.legal_publication ORDER BY consent_type;
 ```
 
@@ -157,7 +159,12 @@ Sous `histae_migrate`, fournir à psql les valeurs approuvées des paramètres
 `TERMS_OF_SERVICE_VERSION`, `PRIVACY_POLICY_VERSION`,
 `SENSITIVE_DATA_CONSENT_VERSION` et `LOCATION_CONSENT_VERSION` dans les
 variables correspondantes ci-dessous. Vérifier le résultat avant reprise.
-Une mise à jour conserve le mode strict déjà choisi pour chaque document.
+Cette initialisation est réservée aux lignes absentes. Pour une ligne issue de 005,
+vérifier que sa version correspond à celle de la configuration sur toutes les
+instances. En cas de divergence, interrompre la livraison et rétablir la
+configuration correspondant à l’édition approuvée. Pour une ligne gérée
+(`managed=true`), la date et la version de PostgreSQL font foi, y compris
+une date nulle. Ne jamais les écraser avec les valeurs de démarrage.
 
 ```sql
 \set ON_ERROR_STOP on
@@ -171,7 +178,7 @@ INSERT INTO public.legal_publication(consent_type,document_version) VALUES
  ('privacy_notice_acknowledgement', :'privacy_version'),
  ('sensitive_data_consent', :'sensitive_version'),
  ('terms_of_service_acceptance', :'terms_version')
-ON CONFLICT(consent_type) DO UPDATE SET document_version=excluded.document_version;
+ON CONFLICT(consent_type) DO NOTHING;
 COMMIT;
 ```
 
@@ -190,3 +197,38 @@ UPDATE public.legal_publication SET require_explicit=true
 WHERE consent_type='location_consent' AND document_version=:'location_version'
 RETURNING consent_type,document_version,require_explicit;
 ```
+
+
+## Changer une édition depuis le dashboard
+
+1. Vérifier le texte servi par chaque URL et sa traduction. Prévoir un identifiant
+   inédit pour ce type. La version actuelle et la nouvelle doivent respecter
+   `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. La date est informative, sans publication différée.
+2. Ouvrir les documents légaux comme superadmin et renouveler si nécessaire
+   l’authentification WebAuthn. Relire la version, saisir la nouvelle et une date
+   ou vider le champ. Confirmer seulement après validation du contenu.
+3. Le [PATCH](../api/http-contract.md#publication-des-documents-légaux) compare la
+   version lue à la version courante sous verrou. Au premier changement, il vérifie
+   également la cohérence avec 005 et peut créer une ligne absente. Il conserve
+   `require_explicit` (faux par défaut pour une nouvelle ligne). Après 204, relire
+   le catalogue dans chaque langue. Ne pas modifier le `.env` ni relancer l’API.
+   En cas de 409 ou de perte de réponse, relire avant toute nouvelle tentative.
+4. Contrôler l’historique sous le rôle propriétaire.
+
+```sql
+SELECT consent_type, previous_version, document_version, document_date, published_by, published_at
+FROM public.legal_publication_history WHERE published_at IS NOT NULL ORDER BY published_at DESC;
+```
+
+La migration réserve les identifiants visibles dans les preuves ou dans 005.
+La première publication de chaque type relit aussi ses preuves sous verrou.
+Mesurer ces lectures sur copie avant déploiement. Les réservations historiques
+ont un horodatage nul. Elles ne constituent ni un accord ni une publication
+attribuée. La suppression physique de l’auteur met sa référence à NULL.
+Les anciennes éditions disparues de toutes les sources avant la reprise sont
+indétectables. Utiliser systématiquement un identifiant neuf.
+
+**Correction après publication** — rétablir le contenu souhaité et le publier
+sous un nouvel identifiant. Ne jamais recycler une édition, modifier les preuves,
+effacer l’historique ou relancer une ancienne API qui ignorerait les publications.
+La restauration complète après incident suit la procédure de reprise ci-dessus.

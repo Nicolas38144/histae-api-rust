@@ -23,7 +23,10 @@ La base et le stockage dev sont partagés : les outils limitent leurs modificati
 
 Préparer le fichier privé depuis l’environnement du conteneur dev existant. Ce code refuse une
 autre cible et un fichier existant ; les versions légales sont lues uniquement sur les comptes fictifs
-actifs, sans modifier leurs consentements. Il refuse des versions ambiguës.
+actifs, sans modifier leurs consentements. Il refuse des versions ambiguës. Depuis 006, les éditions gérées dans
+PostgreSQL priment sur ces valeurs. Le script de création des comptes fictifs
+utilise les éditions effectives. Si une nouvelle édition est publiée après la
+préparation, renouveler les données de test sur une pile isolée avant de mesurer.
 
 ```bash
 sudo python3 - <<'PY'

@@ -232,6 +232,7 @@ impl MobileSessionRepository {
                AND family.revoked_at IS NULL
                AND family.expires_at > statement_timestamp()
                AND (NOT account.is_review_account OR family.review_cycle_hash = $3)
+               AND public.fct_published_onboarding_current($1)
                AND account.deleted_at IS NULL AND NOT account.is_banned",
         )
         .bind(session_id)
@@ -260,14 +261,14 @@ impl MobileSessionRepository {
                      WHERE user_id = account.user_id
                        AND consent_type = 'terms_of_service_acceptance'
                        AND granted = true AND withdrawn_at IS NULL
-                       AND document_version = $2
+                       AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2))
                    )
                    AND EXISTS (
                      SELECT 1 FROM user_consent
                      WHERE user_id = account.user_id
                        AND consent_type = 'privacy_notice_acknowledgement'
                        AND granted = true AND withdrawn_at IS NULL
-                       AND document_version = $3
+                       AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3))
                    )
                  )
                ) AS onboarding_complete, account.preferred_language

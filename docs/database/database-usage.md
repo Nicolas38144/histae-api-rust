@@ -2,13 +2,14 @@
 
 [Index](../README.md) · [Schéma et migrations](database.md)
 
-Les **68 tables du socle** de `db/001_schema_postgres.sql` et les trois tables de migration, publication et suivi des pertes sont regroupées ci-dessous
+Les **68 tables du socle** de `db/001_schema_postgres.sql` et les quatre tables de migration, publication, historique et suivi des pertes sont regroupées ci-dessous
 avec leur rôle et un point d’accès SQL dans le code.
 
 | Table | Utilisation | Point d’entrée SQL représentatif |
 | --- | --- | --- |
 | `histae_migration` | Historique des versions, empreintes et dates. | [Migrateur](../../src/infra/migrations.rs) |
-| `legal_publication` | Édition publiée et compatibilité par type. | [Migration 005](../../db/005_consistency.sql) |
+| `legal_publication` | Édition, date, gestion depuis le dashboard et compatibilité par type. | [Migration 006](../../db/006_legal_versions.sql) |
+| `legal_publication_history` | Identifiants réservés et historique des publications administratives. | [Migration 006](../../db/006_legal_versions.sql) |
 | `realtime_loss` | Dernier marqueur de perte par destinataire pour fermer les flux obsolètes. | [Contrôle SSE](../../src/identity/mobile/pg.rs) |
 | `user_account` | Identité, rôles, bannissement, pause et cycle de vie du compte. | [identity/mobile/account.rs](../../src/identity/mobile/account.rs) |
 | `swipe_decision` | Likes/passes, exclusions du feed et rétention des décisions. | [discovery/pg.rs](../../src/discovery/pg.rs) |

@@ -93,12 +93,16 @@ Les durées utilisent une unité, par exemple `5s`, `1m` ou `8h`.
 En production, renseigner `LEGAL_REVIEW_REFERENCE` et les paires `_VERSION` /
 `_URL` pour `TERMS_OF_SERVICE`, `PRIVACY_POLICY`, `SENSITIVE_DATA_CONSENT` et
 `LOCATION_CONSENT`. Les URL doivent utiliser HTTPS. Une augmentation de version modifie
-le consentement courant requis par les routes qui l’exigent. Le chargement
-des variables ne publie aucune édition. Toute livraison doit [vérifier les
+le consentement courant requis par les routes qui l’exigent. Les versions et les dates du fichier servent de valeurs initiales. Après
+publication depuis le dashboard, chaque document géré utilise exclusivement
+sa version et sa date PostgreSQL, y compris si cette dernière est nulle.
+Conserver les versions initiales valides et les URL dans le fichier. Les
+variables de production obligatoires restent exigées. Aucune nouvelle
+variable. Le chargement des variables ne publie aucune édition. Toute livraison doit [vérifier les
 publications PostgreSQL](../database/adoption.md#publication-des-éditions-par-le-propriétaire).
 
 Les quatre variables `_DOCUMENT_DATE` correspondantes sont facultatives. Elles
-décrivent la version courante au format `YYYY-MM-DD` et renvoient `document_date: null`
+décrivent la date initiale au format `YYYY-MM-DD` et renvoient `document_date: null`
 si elles sont absentes. Pour les suffixes de langue `_EN`, `_ES`, `_IT` des URL,
 voir [Internationalisation](../api/internationalization.md#documents-et-consentements).
 

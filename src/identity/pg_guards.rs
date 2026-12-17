@@ -27,6 +27,30 @@ pub(crate) async fn lock_user_pair(
     Ok(())
 }
 
+pub(crate) async fn lock_publications(connection: &mut PgConnection) -> Result<(), DatabaseError> {
+    sqlx::query("SELECT public.fct_lock_publications()")
+        .execute(connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    Ok(())
+}
+
+pub(crate) async fn lock_published_onboarding(
+    connection: &mut PgConnection,
+    actor: Uuid,
+) -> Result<(), DatabaseError> {
+    lock_publications(connection).await?;
+    if !sqlx::query_scalar::<_, bool>("SELECT public.fct_published_onboarding_current($1)")
+        .bind(actor)
+        .fetch_one(connection)
+        .await
+        .map_err(map_sqlx_error)?
+    {
+        return Err(DatabaseError::AccountUnavailable);
+    }
+    Ok(())
+}
+
 pub(crate) async fn lock_eligible_accounts(
     connection: &mut PgConnection,
     users: &[Uuid],
@@ -44,6 +68,9 @@ pub(crate) async fn lock_eligible_accounts(
     .map_err(map_sqlx_error)?;
     if accounts.len() != users.len() {
         return Err(DatabaseError::AccountUnavailable);
+    }
+    if legal.is_some() {
+        lock_publications(connection).await?;
     }
     for account in accounts {
         if account
@@ -66,7 +93,12 @@ pub(crate) async fn lock_eligible_accounts(
             let consents = sqlx::query(
                 "SELECT consent_type
                  FROM user_consent
-                 WHERE user_id=$1 AND granted AND withdrawn_at IS NULL AND ((consent_type='terms_of_service_acceptance' AND document_version=$2) OR (consent_type='privacy_notice_acknowledgement' AND document_version=$3)) FOR SHARE",
+                 WHERE user_id=$1 AND granted AND withdrawn_at IS NULL
+                   AND ((consent_type='terms_of_service_acceptance'
+                         AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2)))
+                     OR (consent_type='privacy_notice_acknowledgement'
+                         AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3))))
+                 FOR SHARE",
             )
         .bind(id)
         .bind(&legal.terms_version)

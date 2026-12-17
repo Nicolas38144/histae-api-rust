@@ -1,26 +1,18 @@
 # Transition Flutter et API
 
-Contrats vérifiés dans histae-app 1.0.19+19 (`3658264`) puis 1.0.20+20
-(`7f6b806`). Les deux versions envoient le type et le choix sans version
-de document et lisent les blocages en une seule fois. La 1.0.20 traite
-déjà les invalidations, les clôtures et les changements de partage.
-Aucun fichier Flutter modifié. Les chemins et codes existants restent décrits dans
-[le contrat HTTP](http-contract.md).
+Le code de histae-app `d2b25f7` fige les choix à partir des documents affichés.
+Après sauvegarde, `ConsentDecision.confirmedBy` vérifie le type, l’accord,
+`document_confirmed`, la version acceptée et la langue acceptée. Un retrait
+attend `granted: false`. Pour savoir si l’accord reste valable, comparer
+aussi sa version à celle désormais exigée. Le contrat JSON reste inchangé
+avec la migration 006. Voir [le contrat HTTP](http-contract.md).
 
-## À intégrer avant de retirer la compatibilité
+Les anciennes révisions `3658264` et `7f6b806` envoyaient uniquement type et
+choix et lisaient les blocages en une seule fois. La révision `7f6b806` et
+la révision récente déclarent toutes deux 1.0.20+20. Identifier le code
+effectivement distribué avant toute activation du mode strict.
 
-### Où intervenir dans la version 1.0.20
-
-- Dans `registration_legal_repository.dart` et `consent_state.dart`, conserver
-  l’édition et la traduction présentées. Transporter ces informations du
-  formulaire jusqu’à `features/auth/data/account_api.dart`. Aujourd’hui la
-  requête repart d’une simple association type et booléen.
-- Dans `privacy_repository.dart`, adapter `_fetchBlocks` et la portée du
-  cache de lecture. Exposer le curseur au contrôleur de confidentialité pour
-  charger la suite sans accumuler toutes les pages en mémoire.
-- Conserver les gestionnaires existants dans `realtime_client.dart`,
-  `matches_controller.dart` et `message_delivery.dart`. Vérifier leur reprise
-  sur téléphone avec l’API cible avant d’ajouter une logique supplémentaire.
+## Recette de compatibilité
 
 ### Accords explicites
 
@@ -65,7 +57,17 @@ un doublon ou le retrait des CGU ou de la notice sont refusés en 400.
 Pour retirer uniquement une autorisation facultative, envoyer le type et
 `granted: false`, même si l’édition affichée a changé.
 
-Depuis 005, l’accord versionné exige une édition déjà publiée par le propriétaire.
+Depuis 005, l’accord versionné exige une édition déjà publiée. Depuis 006,
+la publication par le superadmin est immédiatement commune à toutes les
+instances. Le catalogue et les décisions du GET authentifié sont lus dans
+le même état de la base. Une édition remplacée conserve sa décision et sa
+preuve initiales. `granted: true` et `document_confirmed: true` peuvent donc
+concerner une édition périmée. Pour l’éligibilité, comparer également
+`document_version` à `required_document_version`. Après une sauvegarde
+explicite, vérifier la confirmation et la langue effectivement enregistrée.
+Une nouvelle édition obligatoire invalide l’onboarding, une édition facultative
+suspend les opérations dépendantes sans effacer les données. Un retrait
+explicite continue de déclencher les effacements correspondants.
 Si le catalogue annoncé par le GET paraît correct et que le conflit persiste,
 signaler une divergence de publication et laisser les retraits accessibles.
 Ne jamais réessayer automatiquement en supprimant la preuve.
@@ -124,7 +126,8 @@ compter sur cet écran pour les comptes au-delà du seuil.
   existant une seule fois puis se réauthentifier si nécessaire.
 - Sur `subscription.updated`, relire les droits et quotas. Le flux peut
   aussi se fermer sans événement reçu lorsque le droit Premium change ou
-  qu’une invalidation finit en échec définitif. Traiter la coupure comme
+  qu’une invalidation finit en échec définitif, ou si une nouvelle édition
+  obligatoire attend une décision. Traiter la coupure comme
   toute perte du flux. Aucun champ de révision ni curseur SSE à transmettre.
 - Annuler les requêtes de l’ancienne génération et vider les caches privés
   sur `matches.invalidated` et changement de compte. Pour `match.updated` avec
@@ -196,8 +199,8 @@ data: {"occurred_at":"2026-01-01T00:00:01.000Z"}
    erreurs et la reprise SSE. Tester avec l’ancienne et la nouvelle API.
    Ne pas envoyer de nouveaux champs à une version qui les refuse.
 2. Sur une copie restaurée, puis lors de la livraison backend, suivre
-   [la procédure de migration](../database/adoption.md). Publier les quatre éditions
-   et vérifier les traductions sur chaque instance avant le trafic.
+   [la procédure de migration](../database/adoption.md). Vérifier les quatre éditions
+   et leurs traductions sur chaque instance avant le trafic.
 3. Activer les requêtes paginées et les preuves explicites sur les clients
    compatibles. Tant que les anciens clients restent actifs, surveiller
    les 409. Prévoir une invitation à mettre à jour l’application pour

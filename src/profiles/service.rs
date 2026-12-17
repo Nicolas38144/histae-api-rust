@@ -231,8 +231,8 @@ impl ProfileService {
         )
     }
 
-    pub(super) fn legal_documents(&self) -> LegalDocumentCatalog {
-        self.legal.clone()
+    pub(super) async fn legal_documents(&self) -> Result<LegalDocumentCatalog, ProfileError> {
+        Ok(self.legal.published(self.store.publications().await?))
     }
 
     pub async fn consents_in(
@@ -240,8 +240,10 @@ impl ProfileService {
         user_id: Uuid,
         language: Language,
     ) -> Result<ConsentState, ProfileError> {
-        let current = self.store.current_consents(user_id).await?;
-        let by_type = current
+        let snapshot = self.store.consent_snapshot(user_id).await?;
+        let legal = self.legal.published(snapshot.editions);
+        let by_type = snapshot
+            .records
             .into_iter()
             .map(|consent| (consent.consent_type, consent))
             .collect::<HashMap<_, _>>();
@@ -250,12 +252,11 @@ impl ProfileService {
             .filter(|consent_type| {
                 by_type.get(consent_type).is_none_or(|consent| {
                     !consent.granted
-                        || consent.document_version != consent_type.version(self.legal.config())
+                        || consent.document_version != consent_type.version(legal.config())
                 })
             })
             .collect::<Vec<_>>();
-        let consents = self
-            .legal
+        let consents = legal
             .documents(language)
             .into_iter()
             .map(|document| {
@@ -307,13 +308,14 @@ impl ProfileService {
         {
             return Err(ProfileError::InvalidConsentPayload);
         }
+        let legal = self.legal_documents().await?;
         let explicit = changes
             .iter()
             .any(|change| change.document_version.is_some() || change.document_language.is_some());
         let mut versioned = changes
             .into_iter()
             .map(|change| {
-                let document = self.legal.document(change.consent_type, language);
+                let document = legal.document(change.consent_type, language);
                 if explicit
                     && change.granted
                     && (change.document_version.as_ref()

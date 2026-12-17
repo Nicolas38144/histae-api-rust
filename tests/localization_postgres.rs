@@ -240,9 +240,10 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
     let profiles = PgProfileRepository::new(db.clone());
     assert!(
         profiles
-            .current_consents(user)
+            .consent_snapshot(user)
             .await
             .map_err(|e| format!("{e:?}"))?
+            .records
             .is_empty()
     );
     let change = |language| VersionedConsentChange {
@@ -275,9 +276,10 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         .await
         .map_err(|e| format!("{e:?}"))?;
     let consents = profiles
-        .current_consents(user)
+        .consent_snapshot(user)
         .await
-        .map_err(|e| format!("{e:?}"))?;
+        .map_err(|e| format!("{e:?}"))?
+        .records;
     assert_eq!(consents.len(), 1);
     assert_eq!(consents[0].document_language, Language::It);
     let mut confirmed = change(Language::En);
@@ -299,10 +301,10 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
     );
     assert!(left? && right?);
     assert_eq!(
-        profiles.current_consents(user).await?[0].document_language,
+        profiles.consent_snapshot(user).await?.records[0].document_language,
         Language::En
     );
-    assert!(profiles.current_consents(user).await?[0].document_confirmed);
+    assert!(profiles.consent_snapshot(user).await?.records[0].document_confirmed);
     let count: i64 = sqlx::query_scalar("SELECT count(*) FROM user_consent WHERE user_id=$1")
         .bind(user)
         .fetch_one(db.acquire().await?.as_mut())
@@ -342,7 +344,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         "SELECT EXISTS(SELECT FROM legal_publication WHERE consent_type='sensitive_data_consent' AND document_version='location-v1')",
     ).fetch_one(db.acquire().await?.as_mut()).await?;
     assert!(!pinned);
-    let retained = profiles.current_consents(user).await?;
+    let retained = profiles.consent_snapshot(user).await?.records;
     assert_eq!(retained.len(), 1);
     assert_eq!(retained[0].document_language, Language::En);
     assert!(retained[0].document_confirmed);
@@ -359,7 +361,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
             .await?
     );
     assert_eq!(
-        profiles.current_consents(user).await?[0].document_language,
+        profiles.consent_snapshot(user).await?.records[0].document_language,
         Language::Es
     );
     let history:Vec<(String,bool)>=sqlx::query_as("SELECT document_language,document_confirmed FROM user_consent WHERE user_id=$1 ORDER BY event_sequence")

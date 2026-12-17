@@ -69,7 +69,7 @@ changer les identifiants, les catégories et l’ordre des résultats.
 - Les contrôles de session admin, d’origine et de rôle restent obligatoires. L’écriture du libellé et des traductions est transactionnelle. La réponse de modification d’une question est lue dans cette transaction, sous le même verrou.
 - Les traductions initiales couvrent les traits et questions livrés, les plans et leurs fonctionnalités. Une question sans traduction utilise le libellé français.
 
-Seuls les catalogues publics sont mis en cache en mémoire, pendant 15 secondes. Les écritures HTTP invalident le cache du processus ; les autres instances convergent après ce délai. Les préférences privées et preuves de consentement ne sont pas mises en cache. La projection de compte déjà lue par le contrôle de session fournit la langue mobile : aucun aller-retour SQL supplémentaire n’est ajouté au feed pour cette préférence.
+Le cache de 15 secondes des catalogues publics ne s’applique pas aux documents légaux. Leur version et leur date sont relues à chaque requête. Les écritures HTTP invalident le cache du processus ; les autres instances convergent après ce délai. Les préférences privées et preuves de consentement ne sont pas mises en cache. La projection de compte déjà lue par le contrôle de session fournit la langue mobile : aucun aller-retour SQL supplémentaire n’est ajouté au feed pour cette préférence.
 
 ## Documents et consentements
 
@@ -85,6 +85,11 @@ LOCATION_CONSENT_URL_EN=https://example.org/en/location
 ```
 
 Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). La préférence linguistique ne vaut pas consentement.
+
+La version et la date sont communes aux quatre langues. Après la première
+publication de ce type dans le dashboard, la base fournit ces deux valeurs,
+même si la date est nulle. Les URL et la langue de repli restent configurées.
+Mettre en ligne et vérifier chaque traduction avant la publication.
 
 Une acceptation explicite porte sur une édition et sa traduction. Rejouer
 un accord identique conserve la preuve précédente. Confirmer explicitement

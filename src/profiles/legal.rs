@@ -23,6 +23,32 @@ impl LegalDocumentCatalog {
         self
     }
 
+    pub(super) fn published(&self, editions: Vec<super::store::PublishedEdition>) -> Self {
+        let mut catalog = self.clone();
+        let config = &mut catalog.config;
+        for edition in editions {
+            let dates = &mut config.document_dates;
+            let (version, date) = match edition.kind {
+                ConsentType::TermsOfServiceAcceptance => {
+                    (&mut config.terms_version, &mut dates.terms)
+                }
+                ConsentType::PrivacyNoticeAcknowledgement => {
+                    (&mut config.privacy_version, &mut dates.privacy)
+                }
+                ConsentType::SensitiveDataConsent => (
+                    &mut config.sensitive_data_consent_version,
+                    &mut dates.sensitive_data,
+                ),
+                ConsentType::LocationConsent => {
+                    (&mut config.location_consent_version, &mut dates.location)
+                }
+            };
+            *version = edition.version;
+            *date = edition.date;
+        }
+        catalog
+    }
+
     pub(super) fn config(&self) -> &LegalConfig {
         &self.config
     }

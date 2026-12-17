@@ -141,12 +141,14 @@ impl AdministrationStore for PgAdministrationStore {
                   (account.role <> 'user' OR (
                     EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
                       AND consent_type = 'terms_of_service_acceptance' AND granted
-                      AND withdrawn_at IS NULL AND document_version = ")
+                      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', ")
                 .push_bind(terms_version)
+                .push("))")
                 .push(") AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
                       AND consent_type = 'privacy_notice_acknowledgement' AND granted
-                      AND withdrawn_at IS NULL AND document_version = ")
+                      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', ")
                 .push_bind(privacy_version)
+                .push("))")
                 .push("))) AS onboarding_complete,
                   (SELECT count(*)::int FROM user_report WHERE reported_id = account.user_id) AS reports_received,
                   ((SELECT count(*) FROM match_init WHERE user1_id = account.user_id)
@@ -594,10 +596,10 @@ SELECT account.user_id AS id, account.role, account.is_banned, account.banned_at
   (account.role <> 'user' OR (
     EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'terms_of_service_acceptance' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = $2)
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2)))
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'privacy_notice_acknowledgement' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = $3)
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3)))
   )) AS onboarding_complete,
   (SELECT count(*)::int FROM user_report WHERE reported_id = account.user_id) AS reports_received,
   ((SELECT count(*) FROM match_init WHERE user1_id = account.user_id)

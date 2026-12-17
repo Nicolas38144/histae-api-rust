@@ -35,10 +35,10 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
         AND d.objid = c.oid AND d.deptype = 'e')
   LOOP
-    IF relation.relname IN ('histae_migration','legal_publication','realtime_loss') THEN
+    IF relation.relname IN ('histae_migration','legal_publication','legal_publication_history','realtime_loss') THEN
       IF relation.relowner <> 'histae_migrate'::regrole
         OR has_table_privilege(current_user,relation.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
-        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname<>'histae_migration') THEN
+        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname NOT IN ('histae_migration','legal_publication_history')) THEN
         RAISE EXCEPTION 'unexpected control table privileges';
       END IF;
       CONTINUE;
@@ -157,6 +157,51 @@ BEGIN
     WHERE sender_id = '87000000-0000-4000-8000-000000000001'
       AND content = '[Message supprimé]') THEN
     RAISE EXCEPTION 'message erasure did not complete';
+  END IF;
+END;
+$$;
+-- Exercise the application grant, optimistic check and old-version barrier.
+DO $$
+DECLARE
+  actor uuid;
+  credential uuid;
+  sid uuid;
+  kind text := 'location_consent';
+BEGIN
+  INSERT INTO user_account(role, phone_number_hash, phone_number_encrypted)
+    VALUES ('admin', 'publication-test', ''::bytea) RETURNING user_id INTO actor;
+  INSERT INTO admin_webauthn_credential(user_id,credential_id,public_key,device_type,backed_up,name)
+    VALUES (actor,'test-publication','x'::bytea,'singleDevice',false,'Fixture') RETURNING id INTO credential;
+  INSERT INTO admin_session(user_id,credential_id,token_hash,idle_expires_at,absolute_expires_at)
+    VALUES (actor,credential,decode(repeat('ab',32),'hex'),now()+interval '1 hour',now()+interval '2 hours')
+    RETURNING id INTO sid;
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','v2',NULL) <> 'forbidden' THEN
+    RAISE EXCEPTION 'ordinary admin published a version';
+  END IF;
+  UPDATE user_account SET role='superadmin' WHERE user_id=actor;
+  -- A withdrawn proof from before the takeover must still reserve its identifier.
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','role-test-v1',NULL) <> 'reused' THEN
+    RAISE EXCEPTION 'a withdrawn legacy edition was reused';
+  END IF;
+  IF fct_legal_version(kind,'v1') <> 'v1'
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','v2',DATE '2026-12-17') <> 'published' THEN
+    RAISE EXCEPTION 'failed first publication';
+  END IF;
+  IF fct_legal_version(kind,'v1') <> 'v2' OR fct_confirm_publication(kind,'v1',true)
+     OR NOT fct_confirm_publication(kind,'v2',true)
+     OR NOT EXISTS (SELECT FROM legal_publication WHERE consent_type=kind AND document_date=DATE '2026-12-17')
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v1','v3',NULL) <> 'conflict'
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v2','v1',NULL) <> 'reused' THEN
+    RAISE EXCEPTION 'publication did not guard the version';
+  END IF;
+  DELETE FROM user_consent WHERE user_id='87000000-0000-4000-8000-000000000001'
+    AND consent_type=kind AND document_version='role-test-v1';
+  IF NOT FOUND OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v2','role-test-v1',NULL) <> 'reused' THEN
+    RAISE EXCEPTION 'a legacy edition was not reserved after fixture cleanup';
+  END IF;
+  UPDATE admin_session SET revoked_at=now() WHERE id=sid;
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v1','v2','v3',NULL) <> 'session_invalid' THEN
+    RAISE EXCEPTION 'revoked session published a version';
   END IF;
 END;
 $$;

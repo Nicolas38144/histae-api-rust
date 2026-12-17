@@ -6,7 +6,6 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
 use super::domain::{ConsentChange, ConsentState, LookingFor, Sex};
-use super::legal::LegalDocumentCatalog;
 use super::service::{ProfileError, ProfileService};
 use crate::http::error::ApiError;
 use crate::http::extract::{ApiDto, ValidatedJson};
@@ -28,7 +27,7 @@ impl ProfileHttpState {
 pub fn routes(state: ProfileHttpState, auth: MobileAuthState) -> Router<HttpState> {
     let public = Router::new()
         .route("/api/legal/documents", get(get_legal_documents))
-        .layer(Extension(state.service.legal_documents()));
+        .layer(Extension(state.clone()));
     let authenticated = Router::new()
         .route("/api/users/me", get(get_profile))
         .route(
@@ -52,16 +51,21 @@ struct LegalDocumentsResponse {
 }
 
 async fn get_legal_documents(
-    Extension(documents): Extension<LegalDocumentCatalog>,
+    Extension(state): Extension<ProfileHttpState>,
     locale: Locale,
-) -> impl axum::response::IntoResponse {
+) -> Result<impl axum::response::IntoResponse, ApiError> {
     let locale = locale.anonymous();
-    (
+    let documents = state
+        .service
+        .legal_documents()
+        .await
+        .map_err(profile_error)?;
+    Ok((
         [(header::CACHE_CONTROL, "no-store")],
         Json(LegalDocumentsResponse {
             documents: documents.documents(locale.language),
         }),
-    )
+    ))
 }
 
 async fn get_profile(

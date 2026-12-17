@@ -264,7 +264,7 @@ def main():
             environment.setdefault("CARGO_BUILD_JOBS", "2")
             selected = args.test or (TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS))
             if "localization_postgres" in selected:
-                # The application role never publishes an edition.
+                # Bootstrap the initial edition as owner, without a dashboard session.
                 owner_sql("INSERT INTO legal_publication(consent_type,document_version) VALUES ('location_consent','location-v1')")
             for administrator_fixture in (False, True):
                 targets = [target for target in selected if target not in POSTGRES_FILTERS and (target in ADMIN_TESTS) == administrator_fixture]

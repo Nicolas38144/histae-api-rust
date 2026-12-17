@@ -182,10 +182,10 @@ const METRICS_SQL: &str = r#"
   LEFT JOIN effective_user_subscription subscription ON subscription.user_id = account.user_id AND (subscription.plan='free' OR subscription.access_granted)
   LEFT JOIN user_consent terms ON terms.user_id = account.user_id
     AND terms.consent_type = 'terms_of_service_acceptance' AND terms.granted
-    AND terms.withdrawn_at IS NULL AND terms.document_version = $2
+    AND terms.withdrawn_at IS NULL AND terms.document_version = (SELECT public.fct_legal_version('terms_of_service_acceptance', $2))
   LEFT JOIN user_consent privacy ON privacy.user_id = account.user_id
     AND privacy.consent_type = 'privacy_notice_acknowledgement' AND privacy.granted
-    AND privacy.withdrawn_at IS NULL AND privacy.document_version = $3
+    AND privacy.withdrawn_at IS NULL AND privacy.document_version = (SELECT public.fct_legal_version('privacy_notice_acknowledgement', $3))
   WHERE account.deleted_at IS NULL
   GROUP BY COALESCE(subscription.plan, 'free'),
     CASE WHEN subscription.plan = 'premium' THEN subscription.billing_period END

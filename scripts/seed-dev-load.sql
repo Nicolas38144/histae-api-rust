@@ -15,10 +15,10 @@ SELECT pg_advisory_xact_lock(86302007);
 
 CREATE TEMP TABLE seed_config ON COMMIT DROP AS
 SELECT CAST(:'seed_count' AS integer) AS user_count,
-       :'terms_version'::text AS terms_version,
-       :'privacy_version'::text AS privacy_version,
-       :'sensitive_version'::text AS sensitive_version,
-       :'location_version'::text AS location_version;
+       public.fct_legal_version('terms_of_service_acceptance', :'terms_version') AS terms_version,
+       public.fct_legal_version('privacy_notice_acknowledgement', :'privacy_version') AS privacy_version,
+       public.fct_legal_version('sensitive_data_consent', :'sensitive_version') AS sensitive_version,
+       public.fct_legal_version('location_consent', :'location_version') AS location_version;
 
 DO $$
 BEGIN

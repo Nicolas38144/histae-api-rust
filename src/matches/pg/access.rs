@@ -53,6 +53,7 @@ pub(super) async fn lock_available_match(
         None,
     )
     .await?;
+    crate::identity::pg_guards::lock_published_onboarding(connection, actor.user_id).await?;
     let now = lock_session(connection, actor).await?;
     if record.status == MatchStatus::Confirmed && record.expires_at <= now {
         // Access expires at the deadline even when the bounded purge job is late.

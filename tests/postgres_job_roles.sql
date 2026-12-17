@@ -15,6 +15,8 @@ DECLARE
     'SELECT otp_hash FROM otp_verification',
     'SELECT rotation_result FROM refresh_tokens',
     'SELECT * FROM admin_webauthn_credential',
+    'SELECT * FROM public.legal_publication_history',
+    'SELECT public.fct_publish_legal_document(NULL,NULL,NULL,600000,NULL,NULL,NULL,NULL,NULL)',
     'SELECT * FROM billing_store_finance',
     'SELECT body, response FROM support_case',
     'SELECT id FROM assisted_data_export',

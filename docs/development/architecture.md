@@ -100,6 +100,28 @@ initial. La décision d’ouvrir un historique expurgé distinct reste au produi
 Les notifications en attente réévaluent les deux comptes. Les paiements déjà
 effectués doivent rester réconciliables même pendant un ban.
 
+## Éditions légales
+
+Avant la première publication administrative d’un type, la configuration
+est la référence de présentation et la publication 005 reste le contrôle
+des accords. Ensuite la ligne `managed` fournit version et date. Le GET public
+ne lit aucune preuve. Le GET authentifié rapproche les dernières décisions
+et les éditions gérées dans une seule requête. Pas de cache de versions dans
+le processus. Les requêtes d’identité, métriques, découverte et administration
+résolvent leur version SQL dans la requête existante. Les sous-requêtes
+indépendantes des candidats évitent une lecture du catalogue par profil.
+
+Le superadmin est vérifié à l’entrée HTTP et dans la fonction SQL qui verrouille
+le compte, la clé puis la session. Le verrou de publication sérialise les
+éditeurs avec la validation 005 et les commandes dépendantes. La fraîcheur
+est évaluée à l’horloge de la base après attente. La comparaison de version,
+l’historique et le changement de référence partagent une transaction.
+Les lecteurs déjà engagés peuvent terminer sur leur instantané antérieur.
+Une nouvelle lecture après commit voit l’édition publiée. Les flux ouverts
+recontrôlent les publications obligatoires à leur contrôle périodique.
+Les [consignes de livraison](../database/adoption.md) couvrent le premier
+passage et les limites de la reprise historique.
+
 ## Du commit au téléphone
 
 | Signal | Mode | Récupération |

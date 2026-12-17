@@ -131,6 +131,117 @@ Conserver les volumes pour une mise à jour normale. Les déploiements livrés i
 Tester la [restauration](../database/database.md#sauvegarde-et-restauration) et le comportement de la
 livraison réelle avant de s’appuyer sur les données ou fournisseurs de production.
 
+## Passage de 005 à 006 sur une pile existante
+
+Depuis le dépôt de l’API, après livraison du commit sur `main`, garder le même
+terminal Bash. Vérifier la [recette sur copie](../database/adoption.md#recette-puis-livraison)
+et les sauvegardes des objets et secrets avant l’intervention. Cet exemple suppose
+la pile de production déjà démarrée avec supervision et ses dépendances saines.
+Arrêter au premier échec. Aucun nouveau paramètre d’environnement. Ne pas appliquer
+en plus le patch du dépôt dashboard.
+
+```bash
+cd ~/Projects/Histae/histae-api-rust
+git pull --ff-only origin main
+PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml -f compose.production-observability.yaml)
+"${PROD[@]}" config --quiet
+"${PROD[@]}" ps
+sudo docker inspect --format '{{.Image}}' "$("${PROD[@]}" ps -q api)"
+"${PROD[@]}" exec -T postgres sh -ec 'exec psql -X -v ON_ERROR_STOP=1 -U histae_migrate -d "$POSTGRES_DB"' <<'SQL'
+SELECT version, checksum FROM public.histae_migration ORDER BY version;
+SELECT consent_type, document_version, require_explicit FROM public.legal_publication ORDER BY consent_type;
+SQL
+"${PROD[@]}" build api
+```
+
+Conserver l’identifiant de l’image précédente. Vérifier le registre 1, 3, 4, 5
+et les quatre versions par rapport au catalogue de chaque instance. En cas de
+divergence, interrompre la livraison. L’API, le migrateur et le worker partagent
+l’image construite. Fermer le trafic et suspendre les autres producteurs d’écritures.
+Si les timers du dépôt histae-scripts sont installés, mémoriser uniquement les
+timers actifs et les suspendre. Attendre la fin des services déjà lancés avant
+la sauvegarde. Conserver le même terminal.
+
+```bash
+TIMERS=()
+for task in histae-maintenance histae-phone-blocklist; do
+  if sudo systemctl is-active --quiet "$task.timer"; then
+    TIMERS+=("$task.timer")
+  fi
+done
+if (( ${#TIMERS[@]} )); then sudo systemctl stop "${TIMERS[@]}"; fi
+sudo systemctl show -p Id -p ActiveState histae-maintenance.service histae-phone-blocklist.service
+```
+
+Vérifier que les services sont inactifs et qu’aucune autre tâche n’écrit en base.
+Choisir un répertoire privé chiffré hors du dépôt
+pour l’archive. Exécuter le bloc suivant dans un sous-shell Bash.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  BACKUP=$(mktemp "$HOME/histae-before-006-XXXXXXXX.dump")
+  printf 'Archive %s\n' "$BACKUP"
+  "${PROD[@]}" stop api outbox-worker
+  "${PROD[@]}" exec -T postgres sh -ec 'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$BACKUP"
+  "${PROD[@]}" exec -T postgres pg_restore --list < "$BACKUP" >/dev/null
+  sha256sum "$BACKUP"
+)
+```
+
+Sécuriser la sauvegarde et sa somme hors de l’hôte. Après validation, migrer
+avec le service dédié et vérifier le résultat.
+
+```bash
+"${PROD[@]}" run --rm --no-deps -T migrate &&
+"${PROD[@]}" exec -T postgres sh -ec 'exec psql -X -v ON_ERROR_STOP=1 -U histae_migrate -d "$POSTGRES_DB"' <<'SQL'
+SELECT version, checksum FROM public.histae_migration ORDER BY version;
+SELECT consent_type, document_version, document_date, managed, require_explicit
+FROM public.legal_publication ORDER BY consent_type;
+SELECT count(*) FROM public.legal_publication_history WHERE published_at IS NOT NULL;
+SQL
+```
+
+Attendre 1, 3, 4, 5, 6, les anciennes lignes inchangées avec `managed=false`
+et zéro publication attribuée lors de la première migration. Les dates initiales
+proviennent de la configuration. Si nécessaire, [initialiser les lignes absentes](../database/adoption.md#publication-des-éditions-par-le-propriétaire).
+Démarrer tous les nouveaux processus avant toute publication.
+
+```bash
+"${PROD[@]}" up -d --no-deps --no-build --wait --wait-timeout 180 api outbox-worker &&
+"${PROD[@]}" exec -T api node -e '
+(async () => {
+  for (const path of ["/health/live", "/health/ready", "/api/legal/documents"]) {
+    for (const language of path.startsWith("/api/") ? ["fr","en","es","it"] : ["fr"]) {
+      const r = await fetch("http://127.0.0.1:8080"+path, {headers: {"Accept-Language":language}});
+      if (!r.ok) throw Error(path+" HTTP "+r.status);
+      const data = await r.json();
+      if (path.startsWith("/api/") && data.documents?.length !== 4) throw Error("Catalogue incomplet");
+      console.log(path, language, data);
+    }
+  }
+})().catch(err => {console.error(err); process.exitCode = 1})' &&
+"${PROD[@]}" ps api outbox-worker
+```
+
+Comparer versions, dates et URL aux valeurs attendues, y compris via le proxy.
+Vérifier que le proxy ne met pas en cache le catalogue. Rouvrir ensuite le trafic
+et réactiver les tâches précédemment suspendues.
+
+```bash
+if (( ${#TIMERS[@]} )); then sudo systemctl start "${TIMERS[@]}"; fi
+```
+
+Une [publication ultérieure](../database/adoption.md#changer-une-édition-depuis-le-dashboard)
+ne nécessite aucune de ces commandes.
+
+En cas d’erreur, garder le trafic fermé et les tâches suspendues. Vérifier le
+registre et les logs avant de reprendre. Après validation de 006, privilégier
+un correctif compatible avec 006. Une restauration exceptionnelle se prépare
+sur une autre cible avec l’image correspondante et réconciliation des écritures.
+Ne jamais supprimer une ligne du registre pour forcer un retour à 005.
+
 ## Renommer le service Compose en Valkey
 
 Depuis la racine du dépôt à jour sur l’hôte de production, utiliser les mêmes fichiers Compose et

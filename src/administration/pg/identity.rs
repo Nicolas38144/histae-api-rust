@@ -56,10 +56,11 @@ impl super::PgAdministrationStore {
                         return Ok(IdentityCorrectionResult::NotFound);
                     }
                     if correction.sex.is_some() {
+                        crate::identity::pg_guards::lock_publications(connection).await?;
                         let consent: bool = sqlx::query_scalar(
                             "SELECT EXISTS(SELECT 1 FROM user_consent
                          WHERE user_id=$1 AND consent_type='sensitive_data_consent'
-                           AND granted=true AND withdrawn_at IS NULL AND document_version=$2)",
+                           AND granted=true AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))",
                         )
                         .bind(target_id)
                         .bind(sensitive_version)

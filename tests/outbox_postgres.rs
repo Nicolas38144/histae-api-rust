@@ -1,4 +1,7 @@
 #![cfg(feature = "postgres-integration")]
+#[cfg(feature = "webauthn-probe")]
+#[path = "outbox_postgres/legal.rs"]
+mod legal;
 
 use std::collections::BTreeMap;
 use std::env;
@@ -100,7 +103,10 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
             assert_claim_protocol(&database).await?;
             assert_durable_revocation(&database).await?;
             assert_stream_recovery(&database).await?;
-            assert_publication_barrier(&database).await
+            assert_publication_barrier(&database).await?;
+            #[cfg(feature = "webauthn-probe")]
+            legal::exercise(&database, &config).await?;
+            Ok::<_, Box<dyn std::error::Error>>(())
         })
         .catch_unwind()
         .await;

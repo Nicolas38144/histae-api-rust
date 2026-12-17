@@ -62,6 +62,10 @@ async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, Databa
         (3, include_str!("../../db/003_consent_proof.sql").to_owned()),
         (4, include_str!("../../db/004_realtime.sql").to_owned()),
         (5, include_str!("../../db/005_consistency.sql").to_owned()),
+        (
+            6,
+            include_str!("../../db/006_legal_versions.sql").to_owned(),
+        ),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -253,6 +257,17 @@ pub(super) async fn verify_current_schema(
           AND tgrelid='public.outbox_event'::regclass AND tgfoid=to_regprocedure('public.fct_mark_realtime_loss()'))
        AND has_table_privilege('histae_app','public.realtime_loss','SELECT')
        AND NOT has_table_privilege('histae_app','public.realtime_loss','INSERT,UPDATE,DELETE,TRUNCATE')
+       AND to_regclass('public.legal_publication_history') IS NOT NULL
+       AND NOT has_table_privilege('histae_app','public.legal_publication_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+       AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass
+           AND attname='managed' AND attnotnull AND NOT attisdropped)
+       AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass
+           AND attname='document_date' AND atttypid='date'::regtype AND NOT attisdropped)
+       AND to_regprocedure('public.fct_legal_version(text,text)') IS NOT NULL
+       AND to_regprocedure('public.fct_published_onboarding_current(uuid)') IS NOT NULL
+       AND to_regprocedure('public.fct_lock_publications()') IS NOT NULL
+       AND has_function_privilege('histae_app',to_regprocedure(
+          'public.fct_publish_legal_document(uuid,uuid,uuid,bigint,text,text,text,text,date)'),'EXECUTE')
        AND to_regprocedure('public.fct_confirm_publication(text,text,boolean)') IS NOT NULL
        AND (SELECT count(*)=5 FROM pg_trigger WHERE tgenabled='O'
           AND tgfoid=to_regprocedure('public.fct_invalidate_conversations()'))

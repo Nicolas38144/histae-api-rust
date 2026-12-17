@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **157 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **158 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -19,6 +19,7 @@ L’inventaire Axum et les deux collections Postman sont comparés aux tableaux 
   - [Temps réel](#appareils-et-temps-reel), [abonnement](#abonnement), [droits et effacement](#droits-effacement-et-surete)
 - [Administration](#administration)
   - [WebAuthn](#entree-webauthn), [sessions et passkeys](#sessions-et-passkeys)
+  - [Publication des documents légaux](#publication-des-documents-légaux)
   - [Comptes et droits](#comptes-signalements-et-droits), [catalogue et modération](#catalogue-et-moderation)
   - [Exploitation et reprises](#exploitation-et-reprises)
 - [Validation du contrat](#entretien-du-contrat)
@@ -733,12 +734,48 @@ Un nom de passkey normalisé contient 1–100 caractères, au plus 200 octets. I
 
 Erreurs : `invalid_or_expired_admin_bootstrap`, `invalid_or_expired_webauthn_challenge`, `webauthn_registration_failed`, `webauthn_authentication_failed`, `admin_session_invalid`, `admin_reauthentication_required`, `invalid_admin_request_origin`, `last_admin_credential`, `current_admin_credential`, `current_admin_session`, `admin_session_not_found`, `admin_credential_not_found`, `admin_auth_rate_limit_exceeded`.
 
+### Publication des documents légaux
+
+`PATCH /api/admin/legal/documents` reprend le cookie administrateur, l’origine
+autorisée et une authentification WebAuthn récente. Seul le superadmin publie.
+Exemple fictif, à ne pas envoyer sur une pile réelle.
+
+```json
+{
+  "consent_type": "terms_of_service_acceptance",
+  "expected_version": "v1",
+  "document_version": "v2",
+  "document_date": "2026-12-17"
+}
+```
+
+Les quatre champs sont requis. `consent_type` accepte les mêmes quatre valeurs
+que la route de consentements. Les deux identifiants doivent être distincts et
+respecter `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. La date commune aux traductions
+est une date civile valide `YYYY-MM-DD` (années 0001 à 9999) ou `null` pour
+supprimer la date. Les URL restent définies par la configuration.
+
+| HTTP | Traitement |
+|---|---|
+| 204 | Corps vide. Relire le catalogue. |
+| 400 | Vérifier les champs, le type, les deux identifiants et la date. |
+| 401 | `admin_session_invalid` ou `admin_reauthentication_required`. Se réauthentifier. |
+| 403 | Origine interdite ou rôle insuffisant. |
+| 409 | `legal_document_version_conflict` si la version lue a changé ou si la publication 005 et la configuration divergent. Relire avant de décider. |
+| 409 | `legal_document_version_reused` si cet identifiant a déjà servi pour ce type. Choisir un identifiant inédit. |
+
+Utiliser `required_document_version` du GET public comme `expected_version`.
+Après une perte de réponse, relire avant toute nouvelle tentative. La
+[procédure](../database/adoption.md#changer-une-édition-depuis-le-dashboard)
+décrit la transition et les contrôles.
+
 ### Comptes, signalements et droits
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
 | GET | `/api/admin/users` | `status, role, search, limit, cursor` (offset déprécié) → `200 { users, next_cursor }`. |
 | GET | `/api/admin/user-names` | `ids` : 1 à 100 UUID séparés par des virgules → `200 { users: [{ user_id, firstname }] }`. Comptes actifs uniquement. |
+| PATCH | `/api/admin/legal/documents` | Superadmin, authentification récente. Corps `{ consent_type, expected_version, document_version, document_date }`. Date ISO ou null. Succès 204. Conflit 409 `legal_document_version_conflict` ou `legal_document_version_reused`. |
 | GET | `/api/admin/users/:id` | UUID + query `reason?` → détail administratif audité. |
 | PATCH | `/api/admin/users/:id/status` | `{ is_banned, reason? }` → bannissement/débannissement. Motif requis pour bannir par un admin. |
 | PATCH | `/api/admin/users/:id/profile-identity` | **Récente** ; `{ firstname, birthdate: "YYYY-MM-DD", sex: "male" \| "female" \| "other" \| null, reason }` → `200 { message: "profile identity corrected" }`. Les quatre champs sont obligatoires, même `sex: null`. Correction atomique et auditée ; majorité et consentement sensible courant contrôlés. |

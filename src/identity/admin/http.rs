@@ -32,6 +32,10 @@ pub struct AdminAuthHttpState {
 }
 
 impl AdminAuthHttpState {
+    pub(crate) fn recent_authentication_ms(&self) -> i64 {
+        i64::try_from(self.config.recent_authentication_ttl.as_millis()).unwrap_or(0)
+    }
+
     pub fn new(
         service: AdminAuthService,
         limiter: RateLimiter,

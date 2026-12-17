@@ -4156,6 +4156,45 @@
               "response": []
             },
             {
+              "name": "⚠️ PATCH /api/admin/legal/documents",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Superadmin and recent WebAuthn required. Live publication. Read GET /api/legal/documents, fill in both versions and check translations. Date YYYY-MM-DD or null. Success 204. On 409, reload before making another decision.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"document_version\": \"{{newLegalDocumentVersion}}\",\n  \"document_date\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
               "name": "⚠️ PATCH /api/admin/sms-safety",
               "request": {
                 "method": "PATCH",
@@ -5275,6 +5314,11 @@
     }
   ],
   "variable": [
+    {
+      "key": "newLegalDocumentVersion",
+      "value": "",
+      "type": "string"
+    },
     {
       "key": "terms_of_service_acceptanceVersion",
       "value": "",

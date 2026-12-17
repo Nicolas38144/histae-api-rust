@@ -1,0 +1,392 @@
+//! Exercise the real cookie guard and two independent connection pools against
+//! the private database created by the migration fixture.
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
+};
+use histae_api_rust::{
+    administration::metrics::{AdminMetricsStore, PgAdminMetricsRepository, RevenuePeriod},
+    config::{
+        AdminAuthConfig, Environment, LegalConfig, LimitPolicy, PostgresConfig, SecretString,
+        TrustProxy,
+    },
+    discovery::{pg::PgDiscoveryRepository, store::DiscoveryRepository},
+    http::{
+        health::{DependencyProbe, ProbeFuture, Readiness},
+        rate_limit::RateLimiter,
+        router::{HttpState, build_router},
+    },
+    identity::{
+        AccountActor,
+        admin::{http::AdminAuthHttpState, pg::AdminAuthRepository, service::AdminAuthService},
+        mobile::{MobileActor, pg::MobileSessionRepository},
+        web::WebAccountRepository,
+    },
+    infra::postgres::{Database, DatabaseError},
+    localization::Language,
+    profiles::{
+        domain::{ConsentType, VersionedConsentChange},
+        pg::PgProfileRepository,
+        publication,
+        store::ProfileStore,
+    },
+};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+use tower::ServiceExt;
+use url::Url;
+use uuid::Uuid;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const ORIGIN: &str = "http://localhost:5173";
+const TERMS: &str = "terms_of_service_acceptance";
+const LOCATION: &str = "location_consent";
+
+struct Probe;
+impl DependencyProbe for Probe {
+    fn check(&self) -> ProbeFuture<'_> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn router(db: &Database, legal: LegalConfig) -> Router {
+    let policy = LimitPolicy {
+        max: 100,
+        window: Duration::from_secs(60),
+    };
+    let limiter = RateLimiter::memory(&SecretString::new(
+        "test-only-legal-publishing-12345678".to_owned(),
+    ));
+    let config = AdminAuthConfig {
+        origin: ORIGIN.into(),
+        rp_id: "localhost".into(),
+        rp_name: "Fixture".into(),
+        challenge_ttl: Duration::from_secs(300),
+        bootstrap_ttl: Duration::from_secs(900),
+        session_idle_ttl: Duration::from_secs(1800),
+        session_absolute_ttl: Duration::from_secs(3600),
+        recent_authentication_ttl: Duration::from_secs(600),
+        cookie_name: "histae_admin_session",
+        secure_cookie: false,
+    };
+    let service = AdminAuthService::new(
+        Arc::new(AdminAuthRepository::new(db.clone())),
+        config.clone(),
+    )
+    .expect("webauthn");
+    let auth = AdminAuthHttpState::new(service, limiter.clone(), policy.clone(), config);
+    let readiness = Readiness::new(Arc::new(Probe), Arc::new(Probe), Arc::new(Probe));
+    let state = HttpState::new(
+        readiness,
+        Environment::Test,
+        &TrustProxy::Disabled,
+        &[],
+        limiter,
+        policy,
+    )
+    .expect("state");
+    build_router(publication::routes(db.clone(), legal, auth), state)
+}
+
+async fn patch(app: &Router, origin: &str, payload: &Value) -> Result<(u16, String)> {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::patch("/api/admin/legal/documents")
+                .header("Cookie", format!("histae_admin_session={TOKEN}"))
+                .header("Origin", origin)
+                .header("Content-Type", "application/json")
+                .body(Body::from(payload.to_string()))?,
+        )
+        .await?;
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), 8192).await?;
+    if status == StatusCode::NO_CONTENT {
+        assert!(bytes.is_empty());
+        return Ok((204, String::new()));
+    }
+    let body: Value = serde_json::from_slice(&bytes)?;
+    Ok((
+        status.as_u16(),
+        body["error"]["code"].as_str().unwrap_or_default().into(),
+    ))
+}
+
+fn publication(kind: &str, expected: &str, version: &str) -> Value {
+    json!({"consent_type":kind,"expected_version":expected,"document_version":version,"document_date":null})
+}
+
+pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<()> {
+    let other = Database::connect(config).await?;
+    let legal = legal();
+    let app = router(db, legal.clone());
+    let replica = router(&other, legal.clone());
+    let mut c = db.acquire().await?;
+    let actor: Uuid = sqlx::query_scalar(
+        "INSERT INTO user_account(role,phone_number_hash,phone_number_encrypted)
+        VALUES ('admin','synthetic-publisher',''::bytea) RETURNING user_id",
+    )
+    .fetch_one(&mut *c)
+    .await?;
+    let credential: Uuid = sqlx::query_scalar(
+        "INSERT INTO admin_webauthn_credential(
+          user_id,credential_id,public_key,device_type,backed_up,name)
+        VALUES ($1,'synthetic-publisher','x'::bytea,'singleDevice',false,'Fixture') RETURNING id",
+    )
+    .bind(actor)
+    .fetch_one(&mut *c)
+    .await?;
+    let sid: Uuid = sqlx::query_scalar(
+        "INSERT INTO admin_session(user_id,credential_id,token_hash,idle_expires_at,absolute_expires_at)
+        VALUES ($1,$2,digest($3::text,'sha256'),now()+interval '30 minutes',now()+interval '1 hour') RETURNING id",
+    )
+    .bind(actor)
+    .bind(credential)
+    .bind(TOKEN)
+    .fetch_one(&mut *c)
+    .await?;
+    let mut first = publication(TERMS, "terms-v1", "terms-v2");
+    first["document_date"] = json!("2026-12-17");
+    assert_eq!(patch(&app, ORIGIN, &first).await?.0, 403);
+    sqlx::query("UPDATE user_account SET role='superadmin' WHERE user_id=$1")
+        .bind(actor)
+        .execute(&mut *c)
+        .await?;
+    assert_eq!(patch(&app, "https://wrong.test", &first).await?.0, 403);
+    assert_eq!(
+        patch(&app, ORIGIN, &publication(TERMS, "terms-v1", " v2"))
+            .await?
+            .0,
+        400
+    );
+    sqlx::query(
+        "UPDATE admin_session SET authenticated_at=now()-interval '11 minutes' WHERE id=$1",
+    )
+    .bind(sid)
+    .execute(&mut *c)
+    .await?;
+    assert_eq!(
+        patch(&app, ORIGIN, &first).await?,
+        (401, "admin_reauthentication_required".into())
+    );
+    let sql = "SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v1','terms-v1','terms-v2',NULL)";
+    let direct = || {
+        sqlx::query_scalar::<_, String>(sql)
+            .bind(actor)
+            .bind(sid)
+            .bind(credential)
+    };
+    assert_eq!(direct().fetch_one(&mut *c).await?, "reauthenticate");
+    sqlx::query(
+        "UPDATE admin_session SET authenticated_at=now(),created_at=now()-interval '1 hour',
+          idle_expires_at=now()-interval '1 second' WHERE id=$1",
+    )
+    .bind(sid)
+    .execute(&mut *c)
+    .await?;
+    assert_eq!(direct().fetch_one(&mut *c).await?, "session_invalid");
+    assert_eq!(patch(&app, ORIGIN, &first).await?.0, 401);
+    sqlx::query("UPDATE admin_session SET idle_expires_at=now()+interval '20 minutes' WHERE id=$1")
+        .bind(sid)
+        .execute(&mut *c)
+        .await?;
+
+    let user: Uuid = sqlx::query_scalar(
+        "INSERT INTO user_account(phone_number_hash,phone_number_encrypted)
+        VALUES ('synthetic-acceptor',''::bytea) RETURNING user_id",
+    )
+    .fetch_one(&mut *c)
+    .await?;
+    sqlx::query(
+        "INSERT INTO refresh_token_family(id,user_id,created_at,last_refreshed_at,expires_at)
+        VALUES ($1,$1,now(),now(),now()+interval '1 day')",
+    )
+    .bind(user)
+    .execute(&mut *c)
+    .await?;
+    sqlx::query("INSERT INTO web_account_session(token_hash,user_id) VALUES (encode(digest('fixture','sha256'),'hex'),$1)").bind(user).execute(&mut *c).await?;
+    sqlx::query("INSERT INTO user_consent(user_id,consent_type,granted,document_version,document_language,document_confirmed)
+        VALUES ($1,'terms_of_service_acceptance',true,'terms-v1','es',true),
+               ($1,'privacy_notice_acknowledgement',true,'privacy-v1','es',true),
+               ($1,'location_consent',true,'v2','es',true)").bind(user).execute(&mut *c).await?;
+    let mobile = MobileSessionRepository::new(other.clone());
+    let web = WebAccountRepository::new(other.clone(), legal);
+    let profiles = PgProfileRepository::new(other.clone());
+    let metrics =
+        PgAdminMetricsRepository::new(other.clone(), "terms-v1".into(), "privacy-v1".into());
+    let baseline = metrics
+        .metrics(RevenuePeriod::AllTime)
+        .await?
+        .users
+        .onboarded;
+    let active = || mobile.active_account(user, user, "terms-v1", "privacy-v1");
+    assert!(active().await?.unwrap().onboarding_complete);
+    assert!(web.identity("fixture").await?.unwrap().onboarding_complete);
+    assert_eq!(patch(&app, ORIGIN, &first).await?.0, 204);
+    assert_eq!(
+        patch(&replica, ORIGIN, &first).await?,
+        (409, "legal_document_version_conflict".into())
+    );
+    assert_eq!(
+        patch(
+            &replica,
+            ORIGIN,
+            &publication(TERMS, "terms-v2", "terms-v1")
+        )
+        .await?,
+        (409, "legal_document_version_reused".into())
+    );
+    assert!(!active().await?.unwrap().onboarding_complete);
+    assert!(!web.identity("fixture").await?.unwrap().onboarding_complete);
+    assert!(mobile.stream_revision(user, user).await?.is_none());
+    assert_eq!(
+        metrics
+            .metrics(RevenuePeriod::AllTime)
+            .await?
+            .users
+            .onboarded,
+        baseline - 1
+    );
+    let snapshot = profiles.consent_snapshot(user).await?;
+    assert!(
+        snapshot
+            .records
+            .iter()
+            .any(|r| r.document_version == "terms-v1" && r.granted && r.document_confirmed)
+    );
+    assert!(
+        snapshot
+            .editions
+            .iter()
+            .any(|e| e.version == "terms-v2" && e.date.unwrap().to_string() == "2026-12-17")
+    );
+    let accept = |edition: &str| {
+        profiles.record_consents(
+            AccountActor::Mobile(MobileActor {
+                user_id: user,
+                session_id: user,
+                access_expires_at_seconds: u64::MAX,
+            }),
+            vec![VersionedConsentChange {
+                consent_type: ConsentType::TermsOfServiceAcceptance,
+                document_version: edition.into(),
+                granted: true,
+                document_confirmed: true,
+                document_language: Language::It,
+            }],
+            String::new(),
+            String::new(),
+        )
+    };
+    assert_eq!(
+        accept("terms-v1").await,
+        Err(DatabaseError::LegalDocumentConflict)
+    );
+    assert!(accept("terms-v2").await?);
+    assert!(active().await?.unwrap().onboarding_complete);
+    assert!(web.identity("fixture").await?.unwrap().onboarding_complete);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM user_consent WHERE user_id=$1 AND document_version='terms-v1'
+      AND document_language='es' AND document_confirmed"
+        )
+        .bind(user)
+        .fetch_one(&mut *c)
+        .await?,
+        1
+    );
+
+    // The preceding migration fixture has published v2 in strict mode.
+    let discovery = PgDiscoveryRepository::new(other.clone());
+    assert!(
+        discovery
+            .status(user, "sensitive-v1", "v2")
+            .await?
+            .has_location_consent
+    );
+    let a = publication(LOCATION, "v2", "v3");
+    let b = publication(LOCATION, "v2", "v4");
+    let (a, b) = tokio::try_join!(patch(&app, ORIGIN, &a), patch(&replica, ORIGIN, &b))?;
+    assert!(matches!((a.0, b.0), (204, 409) | (409, 204)));
+    assert_eq!(
+        if a.0 == 409 { a.1 } else { b.1 },
+        "legal_document_version_conflict"
+    );
+    assert!(
+        !discovery
+            .status(user, "sensitive-v1", "v2")
+            .await?
+            .has_location_consent
+    );
+    let current: String = sqlx::query_scalar(
+        "SELECT document_version FROM legal_publication
+         WHERE consent_type='location_consent' AND require_explicit AND managed",
+    )
+    .fetch_one(&mut *c)
+    .await?;
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT fct_confirm_publication('location_consent',$1,false)"
+        )
+        .bind(&current)
+        .fetch_one(&mut *c)
+        .await?
+    );
+    let history: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT consent_type, previous_version, document_version FROM legal_publication_history
+         WHERE published_by=$1 AND published_at IS NOT NULL ORDER BY consent_type",
+    )
+    .bind(actor)
+    .fetch_all(&mut *c)
+    .await?;
+    assert_eq!(
+        history,
+        [
+            (LOCATION.into(), "v2".into(), current),
+            (TERMS.into(), "terms-v1".into(), "terms-v2".into()),
+        ]
+    );
+    assert_eq!(
+        patch(&app, ORIGIN, &publication(TERMS, "terms-v2", "terms-v3"))
+            .await?
+            .0,
+        204
+    );
+    assert!(
+        profiles
+            .publications()
+            .await?
+            .iter()
+            .any(|e| e.version == "terms-v3" && e.date.is_none())
+    );
+    sqlx::query("UPDATE admin_session SET revoked_at=now() WHERE id=$1")
+        .bind(sid)
+        .execute(&mut *c)
+        .await?;
+    assert_eq!(patch(&app, ORIGIN, &first).await?.0, 401);
+    other.close().await;
+    Ok(())
+}
+fn legal() -> LegalConfig {
+    LegalConfig {
+        document_dates: histae_api_rust::config::LegalDocumentDates {
+            terms: chrono::NaiveDate::from_ymd_opt(2026, 10, 26),
+            privacy: chrono::NaiveDate::from_ymd_opt(2026, 9, 30),
+            location: chrono::NaiveDate::from_ymd_opt(2024, 2, 29),
+            ..Default::default()
+        },
+        terms_version: "terms-v1".to_owned(),
+        privacy_version: "privacy-v1".to_owned(),
+        sensitive_data_consent_version: "sensitive-v1".to_owned(),
+        location_consent_version: "v2".to_owned(),
+        terms_url: Url::parse("https://histae.test/legal/terms").expect("terms URL"),
+        privacy_url: Url::parse("https://histae.test/legal/privacy").expect("privacy URL"),
+        sensitive_data_consent_url: Url::parse("https://histae.test/legal/sensitive-data")
+            .expect("sensitive URL"),
+        location_consent_url: Url::parse("https://histae.test/legal/location")
+            .expect("location URL"),
+        review_reference: "test-review".to_owned(),
+    }
+}

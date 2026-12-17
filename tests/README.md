@@ -132,6 +132,7 @@ avant toute modification des exclusions.
 | OTP et plafonds SMS | `otp_sweego_contract`, `otp_delivery`, `sms_safety_postgres` | [Protection SMS](../docs/features/sms-safety.md) |
 | Numéros publics et exceptions | `phone_blocklist_postgres` | [Politique SMS](../docs/features/phone-blocklist.md) |
 | Sessions et reprise de refresh | `mobile_auth_contract`, `mobile_identity` | [Reprise des sessions](../docs/features/refresh-recovery.md) |
+| Publication légale | `profiles_contract`, `outbox_postgres` (deux instances HTTP, WebAuthn), `postgres_roles.sql`, `verify-migration-copy.sh --fixture-v5` | [Migration et publication](../docs/database/adoption.md) |
 | Profil, consentements et langues | `profiles_contract`, `profiles_postgres`, `localization_postgres` | [Internationalisation](../docs/api/internationalization.md) |
 | Feed, pause et exclusions | `discovery_contract`, `discovery_postgres` | [Contrat HTTP](../docs/api/http-contract.md#decouverte-matchs-et-messages) |
 | Matchs, messages et crédits | `matches_contract`, `matches_postgres`, `matches_inactivity_postgres` | [Continuations](../docs/features/continuation-and-rewards.md) |

@@ -336,25 +336,28 @@ impl PgSwipeStore {
                             });
                         }
                     }
+                    crate::identity::pg_guards::lock_publications(connection).await?;
                     // Re-read consent and zone after acquiring both account locks.
                     // Consent changes and presence submissions take the same locks.
                     let eligible: Vec<Uuid> = sqlx::query_scalar(
                         "SELECT presence.user_id FROM user_presence presence
                          WHERE presence.user_id = ANY($1)
+                           AND public.fct_published_onboarding_current($5)
                            AND presence.updated_at <= statement_timestamp()
                            AND presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
                            AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
                            AND EXISTS (SELECT 1 FROM user_consent
                              WHERE user_id=presence.user_id AND consent_type='location_consent'
-                               AND granted AND withdrawn_at IS NULL AND document_version=$3)
+                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
                            AND EXISTS (SELECT 1 FROM user_consent
                              WHERE user_id=presence.user_id AND consent_type='sensitive_data_consent'
-                               AND granted AND withdrawn_at IS NULL AND document_version=$4)",
+                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $4)))",
                     )
                     .bind(&[actor_id, target_id][..])
                     .bind(ttl)
                     .bind(legal.location_consent_version)
                     .bind(legal.sensitive_data_consent_version)
+                    .bind(actor_id)
                     .fetch_all(&mut *connection)
                     .await
                     .map_err(map_sqlx_error)?;
@@ -548,10 +551,10 @@ SELECT
   EXISTS (SELECT 1 FROM user_preferences WHERE user_id = $1) AS has_preferences,
   EXISTS (SELECT 1 FROM user_consent WHERE user_id = $1
     AND consent_type = 'sensitive_data_consent' AND granted = true
-    AND withdrawn_at IS NULL AND document_version = $2) AS has_sensitive_consent,
+    AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2))) AS has_sensitive_consent,
   EXISTS (SELECT 1 FROM user_consent WHERE user_id = $1
     AND consent_type = 'location_consent' AND granted = true
-    AND withdrawn_at IS NULL AND document_version = $3) AS has_location_consent,
+    AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3))) AS has_location_consent,
   (SELECT updated_at FROM user_presence WHERE user_id = $1
     AND latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180) AS location_updated_at,
   statement_timestamp() AS checked_at
@@ -572,10 +575,10 @@ SELECT EXISTS (
       WHERE photo.user_id = account.user_id AND photo.status = 'ready')
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'sensitive_data_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = $2)
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'location_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = $3)
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
 ) AS ready
 "#;
 
@@ -606,10 +609,10 @@ WITH viewer AS MATERIALIZED (
       WHERE photo.user_id = account.user_id AND photo.status = 'ready')
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'sensitive_data_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = $2)
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))
     AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = account.user_id
       AND consent_type = 'location_consent' AND granted = true
-      AND withdrawn_at IS NULL AND document_version = $3)
+      AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
 )
 "#;
 
@@ -698,10 +701,10 @@ const FEED_PAGE_SQL: &str = r#"
       AND target_presence.distance_km <= preferences.max_distance_km
       AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = target.user_id
         AND consent_type = 'sensitive_data_consent' AND granted
-        AND withdrawn_at IS NULL AND document_version = $2)
+        AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2)))
       AND EXISTS (SELECT 1 FROM user_consent WHERE user_id = target.user_id
         AND consent_type = 'location_consent' AND granted
-        AND withdrawn_at IS NULL AND document_version = $3)
+        AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent', $3)))
       AND NOT EXISTS (SELECT 1 FROM excluded WHERE user_id = target.user_id)
     LIMIT 1
   ) AS candidate
@@ -716,9 +719,9 @@ const TARGET_SETS_SQL: &str = r#"
   JOIN user_consent location ON location.user_id = sensitive.user_id
   WHERE sensitive.user_id = $7
     AND sensitive.consent_type = 'sensitive_data_consent' AND sensitive.granted
-    AND sensitive.withdrawn_at IS NULL AND sensitive.document_version = $2
+    AND sensitive.withdrawn_at IS NULL AND sensitive.document_version = (SELECT public.fct_legal_version('sensitive_data_consent', $2))
     AND location.consent_type = 'location_consent' AND location.granted
-    AND location.withdrawn_at IS NULL AND location.document_version = $3
+    AND location.withdrawn_at IS NULL AND location.document_version = (SELECT public.fct_legal_version('location_consent', $3))
 ), excluded AS MATERIALIZED (
   SELECT $7::uuid AS user_id FROM match_init
     WHERE user1_id = least($1::uuid, $7::uuid) AND user2_id = greatest($1::uuid, $7::uuid)

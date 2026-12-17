@@ -1,3 +1,4 @@
+use histae_api_rust::profiles::store::{ConsentSnapshot, PublishedEdition};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -136,6 +137,7 @@ struct FakeProfileStore {
 
 #[derive(Clone)]
 struct ProfileState {
+    published_terms: Option<String>,
     profile: Option<ProfileRecord>,
     preferences: Option<Preferences>,
     consents: Vec<ConsentRecord>,
@@ -152,6 +154,7 @@ impl FakeProfileStore {
     fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(ProfileState {
+                published_terms: None,
                 profile: None,
                 preferences: None,
                 consents: Vec::new(),
@@ -171,7 +174,27 @@ impl FakeProfileStore {
     }
 }
 
+impl ProfileState {
+    fn editions(&self) -> Vec<PublishedEdition> {
+        self.published_terms
+            .iter()
+            .map(|version| PublishedEdition {
+                kind: ConsentType::TermsOfServiceAcceptance,
+                version: version.clone(),
+                date: None,
+            })
+            .collect()
+    }
+}
+
 impl ProfileStore for FakeProfileStore {
+    fn publications(&self) -> ProfileStoreFuture<'_, Vec<PublishedEdition>> {
+        Box::pin(async move {
+            let state = self.state.lock().expect("state");
+            Ok(state.editions())
+        })
+    }
+
     fn find_profile(&self, _user_id: Uuid) -> ProfileStoreFuture<'_, Option<ProfileRecord>> {
         Box::pin(async move {
             let state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
@@ -225,10 +248,16 @@ impl ProfileStore for FakeProfileStore {
         })
     }
 
-    fn current_consents(&self, _user_id: Uuid) -> ProfileStoreFuture<'_, Vec<ConsentRecord>> {
+    fn consent_snapshot(&self, _user_id: Uuid) -> ProfileStoreFuture<'_, ConsentSnapshot> {
         Box::pin(async move {
             let state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
-            Self::result(&state, state.consents.clone())
+            Self::result(
+                &state,
+                ConsentSnapshot {
+                    records: state.consents.clone(),
+                    editions: state.editions(),
+                },
+            )
         })
     }
 
@@ -461,6 +490,47 @@ async fn legal_documents_are_public_localized_metadata_without_account_reads() {
             assert!(document.get("granted").is_none());
         }
     }
+    assert!(
+        store
+            .state
+            .lock()
+            .expect("state")
+            .last_consent_changes
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn published_version_updates_both_catalogs_and_rejects_stale_acceptance() {
+    let store = FakeProfileStore::new();
+    let (app, tokens) = app(store.clone(), false);
+    store.state.lock().expect("state").published_terms = Some("terms-v2".into());
+    for (path, field) in [
+        ("/api/legal/documents", "documents"),
+        ("/api/users/me/consents", "consents"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request("GET", path, Some(&tokens.access_token), ""))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = json_body(response).await;
+        assert_eq!(body[field][0]["required_document_version"], "terms-v2");
+        assert_eq!(body[field][0]["document_language"], "fr");
+        assert_eq!(body[field][0].get("document_date"), Some(&Value::Null));
+    }
+    let response = app
+        .oneshot(request(
+            "PUT",
+            "/api/users/me/consents",
+            Some(&tokens.access_token),
+            r#"{"consents":[{"consent_type":"terms_of_service_acceptance","granted":true,
+                "document_version":"terms-v1","document_language":"fr"}]}"#,
+        ))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::CONFLICT);
     assert!(
         store
             .state

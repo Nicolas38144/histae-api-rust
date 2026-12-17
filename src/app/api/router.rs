@@ -401,6 +401,11 @@ impl ApiResources {
                 self.sms_safety.clone(),
                 admin_auth.clone(),
             ))
+            .merge(crate::profiles::publication::routes(
+                self.database.clone(),
+                config.legal.clone(),
+                admin_auth.clone(),
+            ))
             .merge(profile_routes(
                 ProfileHttpState::new(profile),
                 mobile_auth.clone(),

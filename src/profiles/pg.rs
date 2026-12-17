@@ -12,7 +12,7 @@ use super::domain::{
 use crate::config::LegalConfig;
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 
-use super::store::{ProfileStore, ProfileStoreFuture};
+use super::store::{ConsentSnapshot, ProfileStore, ProfileStoreFuture, PublishedEdition};
 
 #[derive(Clone)]
 pub struct PgProfileRepository {
@@ -23,9 +23,50 @@ impl PgProfileRepository {
     pub fn new(database: Database) -> Self {
         Self { database }
     }
+
+    #[cfg(feature = "webauthn-probe")]
+    pub(super) async fn publish_document(
+        &self,
+        actor: &crate::identity::admin::service::AuthenticatedAdmin,
+        recent_ms: i64,
+        initial: &str,
+        body: &super::publication::Publication,
+    ) -> Result<String, DatabaseError> {
+        // The entire authorization, compare-and-set and audit are one SQL transaction.
+        sqlx::query_scalar("SELECT public.fct_publish_legal_document($1,$2,$3,$4,$5,$6,$7,$8,$9)")
+            .bind(actor.user_id)
+            .bind(actor.session_id)
+            .bind(actor.credential_id)
+            .bind(recent_ms)
+            .bind(body.consent_type.as_str())
+            .bind(initial)
+            .bind(&body.expected_version)
+            .bind(&body.document_version)
+            .bind(body.document_date)
+            .fetch_one(self.database.pool())
+            .await
+            .map_err(map_sqlx_error)
+    }
 }
 
 impl ProfileStore for PgProfileRepository {
+    fn publications(&self) -> ProfileStoreFuture<'_, Vec<PublishedEdition>> {
+        Box::pin(async move {
+            let rows = sqlx::query_as::<_, (String,String,Option<NaiveDate>)>(
+                "SELECT consent_type,document_version,document_date FROM public.legal_publication WHERE managed"
+            ).fetch_all(self.database.pool()).await.map_err(map_sqlx_error)?;
+            rows.into_iter()
+                .map(|(name, version, date)| {
+                    Ok(PublishedEdition {
+                        kind: ConsentType::parse(&name).ok_or(DatabaseError::QueryFailed)?,
+                        version,
+                        date,
+                    })
+                })
+                .collect()
+        })
+    }
+
     fn find_profile(&self, user_id: Uuid) -> ProfileStoreFuture<'_, Option<ProfileRecord>> {
         Box::pin(async move {
             let mut connection = self.database.acquire().await?;
@@ -322,45 +363,50 @@ impl ProfileStore for PgProfileRepository {
         })
     }
 
-    fn current_consents(&self, user_id: Uuid) -> ProfileStoreFuture<'_, Vec<ConsentRecord>> {
+    fn consent_snapshot(&self, user_id: Uuid) -> ProfileStoreFuture<'_, ConsentSnapshot> {
         Box::pin(async move {
-            let mut connection = self.database.acquire().await?;
+            // The four published editions and the latest decisions must share a
+            // statement snapshot, including documents with no decision yet.
             let rows = sqlx::query(
-                r#"
-                SELECT DISTINCT ON (consent_type)
-                    consent_type, granted, document_version, document_language, document_confirmed, granted_at
-                FROM user_consent
-                WHERE user_id = $1
-                ORDER BY consent_type, event_sequence DESC
-                "#,
-            )
-            .bind(user_id)
-            .fetch_all(&mut *connection)
-            .await
-            .map_err(map_sqlx_error)?;
-            rows.into_iter()
-                .map(|row| {
-                    let consent_type: String =
-                        row.try_get("consent_type").map_err(map_sqlx_error)?;
-                    Ok(ConsentRecord {
+                "SELECT consent_type, p.document_version AS published_version, p.document_date,
+                        c.granted, c.document_version, c.document_language, c.document_confirmed, c.granted_at
+                 FROM (SELECT DISTINCT ON (consent_type) consent_type, granted, document_version,
+                            document_language, document_confirmed, granted_at
+                       FROM user_consent WHERE user_id=$1
+                       ORDER BY consent_type, event_sequence DESC) c
+                 FULL JOIN (SELECT consent_type,document_version,document_date
+                            FROM public.legal_publication WHERE managed) p USING (consent_type)"
+            ).bind(user_id).fetch_all(self.database.pool()).await.map_err(map_sqlx_error)?;
+            let mut snapshot = ConsentSnapshot::default();
+            for row in rows {
+                let name: &str = row.try_get("consent_type").map_err(map_sqlx_error)?;
+                let kind = ConsentType::parse(name).ok_or(DatabaseError::QueryFailed)?;
+                if let Some(version) = row.try_get("published_version").map_err(map_sqlx_error)? {
+                    snapshot.editions.push(PublishedEdition {
+                        kind,
+                        version,
+                        date: row.try_get("document_date").map_err(map_sqlx_error)?,
+                    });
+                }
+                if let Some(granted) = row.try_get("granted").map_err(map_sqlx_error)? {
+                    snapshot.records.push(ConsentRecord {
+                        consent_type: kind,
+                        granted,
                         document_confirmed: row
                             .try_get("document_confirmed")
                             .map_err(map_sqlx_error)?,
-                        consent_type: ConsentType::parse(&consent_type)
-                            .ok_or(DatabaseError::QueryFailed)?,
-                        granted: row.try_get("granted").map_err(map_sqlx_error)?,
                         document_version: row
                             .try_get("document_version")
                             .map_err(map_sqlx_error)?,
                         document_language: crate::localization::Language::parse(
-                            &row.try_get::<String, _>("document_language")
-                                .map_err(map_sqlx_error)?,
+                            row.try_get("document_language").map_err(map_sqlx_error)?,
                         )
                         .ok_or(DatabaseError::QueryFailed)?,
                         granted_at: row.try_get("granted_at").map_err(map_sqlx_error)?,
-                    })
-                })
-                .collect()
+                    });
+                }
+            }
+            Ok(snapshot)
         })
     }
 
@@ -526,27 +572,20 @@ async fn lock_legal_choices(
         .iter()
         .map(|consent| consent.as_str())
         .collect::<Vec<_>>();
-    let rows = sqlx::query(
-        r#"
-        SELECT consent_type, document_version FROM user_consent
-        WHERE user_id = $1 AND consent_type = ANY($2::text[])
-            AND granted = true AND withdrawn_at IS NULL
-        "#,
-    )
-    .bind(user_id)
-    .bind(names)
-    .fetch_all(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    for required_type in required {
-        let present = rows.iter().any(|row| {
-            row.try_get::<String, _>("consent_type").ok().as_deref() == Some(required_type.as_str())
-                && row.try_get::<String, _>("document_version").ok().as_deref()
-                    == Some(required_type.version(legal))
-        });
-        if !present {
-            return Ok(WriteOutcome::RequiredConsentMissing);
-        }
+    let versions = required
+        .iter()
+        .map(|kind| kind.version(legal))
+        .collect::<Vec<_>>();
+    crate::identity::pg_guards::lock_publications(connection).await?;
+    let present: bool=sqlx::query_scalar(
+        "SELECT NOT EXISTS (
+            SELECT FROM unnest($2::text[], $3::text[]) AS needed(kind, configured)
+            WHERE NOT EXISTS (SELECT FROM user_consent c
+              WHERE c.user_id=$1 AND c.consent_type=needed.kind AND c.granted AND c.withdrawn_at IS NULL
+                AND c.document_version=public.fct_legal_version(needed.kind,needed.configured)))"
+    ).bind(user_id).bind(names).bind(versions).fetch_one(connection).await.map_err(map_sqlx_error)?;
+    if !present {
+        return Ok(WriteOutcome::RequiredConsentMissing);
     }
     Ok(WriteOutcome::Updated)
 }
