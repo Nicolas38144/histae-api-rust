@@ -171,7 +171,7 @@ impl AdminAuthService {
             .webauthn
             .start_authentication()
             .map_err(|_| AdminAuthError::Internal)?;
-        self.persist_challenge(issued, ChallengePurpose::Authentication, None, None)
+        self.persist_challenge(issued, ChallengePurpose::Authentication, None, None, None)
             .await
     }
 
@@ -186,7 +186,7 @@ impl AdminAuthService {
             .await
             .map_err(internal)?
             .ok_or(AdminAuthError::InvalidBootstrap)?;
-        self.registration_options(bootstrap.user_id, Some(bootstrap.id))
+        self.registration_options(bootstrap.user_id, Some(bootstrap.id), None)
             .await
     }
 
@@ -217,7 +217,7 @@ impl AdminAuthService {
             .map_err(internal)?
             .ok_or(AdminAuthError::InvalidChallenge)?;
         let stored = self.finish_registration(credential, challenge.ceremony_state, name)?;
-        let secrets = self.new_session()?;
+        let secrets = self.new_session(challenge.created_at)?;
         let row = self
             .store
             .complete_bootstrap(bootstrap.id, secret_hash, stored, secrets.persisted)
@@ -262,7 +262,7 @@ impl AdminAuthService {
                 WebauthnError::InvalidPayload => AdminAuthError::InvalidWebauthnPayload,
                 _ => AdminAuthError::InvalidAuthentication,
             })?;
-        let secrets = self.new_session()?;
+        let secrets = self.new_session(challenge.created_at)?;
         let row = self
             .store
             .complete_authentication(
@@ -285,13 +285,14 @@ impl AdminAuthService {
     pub async fn authenticate_session(
         &self,
         token: &str,
+        renew: bool,
     ) -> Result<Option<AuthenticatedAdmin>, AdminAuthError> {
         let idle_millis = i64::try_from(self.config.session_idle_ttl.as_millis())
             .map_err(|_| AdminAuthError::Internal)?;
         self.store
             .active_session(
                 session_token_hash(token, self.config.secure_cookie),
-                idle_millis,
+                if renew { Some(idle_millis) } else { None },
             )
             .await
             .map_err(internal)
@@ -300,14 +301,15 @@ impl AdminAuthService {
 
     pub async fn additional_registration_options(
         &self,
-        user_id: Uuid,
+        actor: &AuthenticatedAdmin,
     ) -> Result<WebauthnOptions, AdminAuthError> {
-        self.registration_options(user_id, None).await
+        self.registration_options(actor.user_id, None, Some(actor.session_id))
+            .await
     }
 
     pub async fn add_credential(
         &self,
-        user_id: Uuid,
+        actor: &AuthenticatedAdmin,
         challenge_id: Uuid,
         credential: Value,
         name: &str,
@@ -317,16 +319,21 @@ impl AdminAuthService {
             .consume_challenge(
                 challenge_id,
                 ChallengePurpose::AdditionalRegistration,
-                Some(user_id),
+                Some(actor.user_id),
                 None,
             )
             .await
             .map_err(internal)?
             .ok_or(AdminAuthError::InvalidChallenge)?;
         let credential = self.finish_registration(credential, challenge.ceremony_state, name)?;
+        if challenge.initiating_session_id != Some(actor.session_id) {
+            return Err(AdminAuthError::InvalidChallenge);
+        }
+        let recent_ms = i64::try_from(self.config.recent_authentication_ttl.as_millis())
+            .map_err(|_| AdminAuthError::Internal)?;
         let added = self
             .store
-            .add_credential(user_id, credential)
+            .add_credential(actor.clone(), recent_ms, credential)
             .await
             .map_err(map_credential_conflict)?;
         if !added {
@@ -534,6 +541,7 @@ impl AdminAuthService {
         &self,
         user_id: Uuid,
         bootstrap_id: Option<Uuid>,
+        initiating_session_id: Option<Uuid>,
     ) -> Result<WebauthnOptions, AdminAuthError> {
         let existing = self
             .store
@@ -563,6 +571,7 @@ impl AdminAuthService {
             },
             Some(user_id),
             bootstrap_id,
+            initiating_session_id,
         )
         .await
     }
@@ -573,6 +582,7 @@ impl AdminAuthService {
         purpose: ChallengePurpose,
         user_id: Option<Uuid>,
         bootstrap_id: Option<Uuid>,
+        initiating_session_id: Option<Uuid>,
     ) -> Result<WebauthnOptions, AdminAuthError> {
         let state = issued
             .state
@@ -588,6 +598,7 @@ impl AdminAuthService {
                 ceremony_state: state,
                 user_id,
                 bootstrap_id,
+                initiating_session_id,
                 expires_at,
             })
             .await
@@ -625,13 +636,17 @@ impl AdminAuthService {
         })
     }
 
-    fn new_session(&self) -> Result<SessionSecrets, AdminAuthError> {
+    fn new_session(
+        &self,
+        challenge_created_at: DateTime<Utc>,
+    ) -> Result<SessionSecrets, AdminAuthError> {
         let mut secret = [0_u8; 32];
         random_fill(&mut secret).map_err(|_| AdminAuthError::Internal)?;
         let token = URL_SAFE_NO_PAD.encode(secret);
         let now = Utc::now();
         Ok(SessionSecrets {
             persisted: NewSession {
+                challenge_created_at,
                 token_hash: session_token_hash(&token, self.config.secure_cookie),
                 idle_expires_at: add_duration(now, self.config.session_idle_ttl)?,
                 absolute_expires_at: add_duration(now, self.config.session_absolute_ttl)?,

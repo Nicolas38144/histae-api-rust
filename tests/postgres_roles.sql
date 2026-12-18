@@ -35,10 +35,10 @@ BEGIN
       AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass
         AND d.objid = c.oid AND d.deptype = 'e')
   LOOP
-    IF relation.relname IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','realtime_loss') THEN
+    IF relation.relname IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','legal_mode_history','realtime_loss') THEN
       IF relation.relowner <> 'histae_migrate'::regrole
         OR has_table_privilege(current_user,relation.oid,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES')
-        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname NOT IN ('histae_migration','legal_publication_history','legal_review_reference_history')) THEN
+        OR has_table_privilege(current_user,relation.oid,'SELECT') <> (relation.relname NOT IN ('histae_migration','legal_publication_history','legal_review_reference_history','legal_mode_history')) THEN
         RAISE EXCEPTION 'unexpected control table privileges';
       END IF;
       CONTINUE;
@@ -178,6 +178,14 @@ BEGIN
   IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v2',NULL,'DPO-1') <> 'forbidden' THEN
     RAISE EXCEPTION 'ordinary admin published a version';
   END IF;
+  IF fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',true,false,'Compatibility',true) <> 'forbidden' THEN
+    RAISE EXCEPTION 'ordinary admin changed consent mode';
+  END IF;
+  BEGIN
+    PERFORM FROM fct_legal_history(actor,sid,credential,false,NULL,20);
+    RAISE EXCEPTION 'ordinary admin accessed history';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   UPDATE user_account SET role='superadmin' WHERE user_id=actor;
   -- A withdrawn proof from before the takeover must still reserve its identifier.
   IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'role-test-v1',NULL,'DPO-1') <> 'reused' THEN
@@ -187,6 +195,7 @@ BEGIN
      OR fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v2',DATE '2026-12-17','DPO-1') <> 'published' THEN
     RAISE EXCEPTION 'failed first publication';
   END IF;
+  IF fct_confirm_publication(kind,'v2',false) THEN RAISE EXCEPTION 'first publication not strict'; END IF;
   IF fct_legal_version(kind) <> 'v2' OR fct_confirm_publication(kind,'v1',true)
      OR NOT fct_confirm_publication(kind,'v2',true)
      OR NOT EXISTS (SELECT FROM legal_publication WHERE consent_type=kind AND document_date=DATE '2026-12-17')
@@ -199,7 +208,22 @@ BEGIN
   IF NOT FOUND OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'a legacy edition was not reserved after fixture cleanup';
   END IF;
+  IF fct_admin_guard(actor,sid,credential,'superadmin',600000) <> 'ok'
+     OR fct_admin_guard(actor,uuidv7(),credential,'superadmin',600000) <> 'session_invalid'
+     OR fct_admin_guard(actor,sid,uuidv7(),'superadmin',600000) <> 'session_invalid'
+     OR NOT EXISTS (SELECT FROM fct_legal_history(actor,sid,credential,false,NULL,20)
+                    WHERE entry->>'consent_type'=kind AND entry->>'document_version'='v2') THEN
+    RAISE EXCEPTION 'incorrect session binding or history access';
+  END IF;
+  IF fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',true,false,'Compatibility',false) <> 'invalid'
+     OR fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',true,false,'Compatibility',true) <> 'updated' THEN
+    RAISE EXCEPTION 'mode downgrade confirmation failed';
+  END IF;
+  IF NOT fct_confirm_publication(kind,'v2',false) THEN RAISE EXCEPTION 'compatible mode ignored'; END IF;
   UPDATE admin_session SET revoked_at=now() WHERE id=sid;
+  IF fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',false,true,'Restore strict mode',false) <> 'session_invalid' THEN
+    RAISE EXCEPTION 'revoked session changed consent mode';
+  END IF;
   IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','v3',NULL,'DPO-1') <> 'session_invalid' THEN
     RAISE EXCEPTION 'revoked session published a version';
   END IF;

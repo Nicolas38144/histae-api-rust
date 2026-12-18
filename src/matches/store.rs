@@ -1,6 +1,6 @@
 use super::domain::{
-    ContinuationResult, CursorMessageRow, MatchCommandResult, MatchEnd, MatchRecord,
-    MessageCreationResult, MessageRead, PageCursor, PhotoRevealConsent, UserMatchRow,
+    ContinuationResult, CursorMessageRow, MatchCommandResult, MatchEnd, MessageCreationResult,
+    MessageRead, PageCursor, PhotoRevealConsent, UserMatchRow,
 };
 use crate::infra::postgres::DatabaseError;
 use chrono::{DateTime, Utc};
@@ -31,14 +31,6 @@ impl From<DatabaseError> for MatchStoreError {
 }
 
 pub trait MatchStore: Send + Sync {
-    fn create(&self, record: MatchRecord) -> MatchStoreFuture<'_, ()>;
-
-    fn find_by_pair(
-        &self,
-        user1_id: Uuid,
-        user2_id: Uuid,
-    ) -> MatchStoreFuture<'_, Option<MatchRecord>>;
-
     fn list_for_user(
         &self,
         user_id: Uuid,

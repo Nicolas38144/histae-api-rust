@@ -27,8 +27,71 @@ impl PgProfileRepository {
     pub(super) async fn admin_editions(
         &self,
     ) -> Result<Vec<super::publication::AdminEdition>, DatabaseError> {
-        sqlx::query_as("SELECT consent_type,document_version,document_date,review_reference FROM public.legal_publication")
-            .fetch_all(self.database.pool()).await.map_err(map_sqlx_error)
+        let query = sqlx::query_as(
+            "SELECT consent_type,document_version,document_date,review_reference,require_explicit FROM public.legal_publication",
+        );
+        self.database
+            .transaction(move |connection| {
+                Box::pin(async move { query.fetch_all(connection).await.map_err(map_sqlx_error) })
+            })
+            .await
+    }
+
+    #[cfg(feature = "webauthn-probe")]
+    pub(super) async fn change_mode(
+        &self,
+        actor: &crate::identity::admin::service::AuthenticatedAdmin,
+        recent_ms: i64,
+        body: &super::publication::ModeChange,
+    ) -> Result<String, DatabaseError> {
+        let query = sqlx::query_scalar(
+            "SELECT public.fct_change_legal_mode($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(actor.user_id)
+        .bind(actor.session_id)
+        .bind(actor.credential_id)
+        .bind(recent_ms)
+        .bind(body.consent_type.as_str())
+        .bind(body.expected_version.clone())
+        .bind(body.expected_require_explicit)
+        .bind(body.require_explicit)
+        .bind(body.reason.trim().to_owned())
+        .bind(body.confirm_disable);
+        self.database
+            .transaction(move |connection| {
+                Box::pin(async move { query.fetch_one(connection).await.map_err(map_sqlx_error) })
+            })
+            .await
+    }
+
+    #[cfg(feature = "webauthn-probe")]
+    pub(super) async fn legal_history(
+        &self,
+        actor: &crate::identity::admin::service::AuthenticatedAdmin,
+        corrections: bool,
+        cursor: Option<String>,
+        size: i32,
+    ) -> Result<Vec<(Value, String)>, DatabaseError> {
+        let query = sqlx::query_as(
+            "SELECT entry,sort_key FROM public.fct_legal_history($1,$2,$3,$4,$5,$6)",
+        )
+        .bind(actor.user_id)
+        .bind(actor.session_id)
+        .bind(actor.credential_id)
+        .bind(corrections)
+        .bind(cursor)
+        .bind(size);
+        let permit = crate::identity::admin::guard::Permit::new(actor, None);
+        self.database
+            .transaction(move |connection| {
+                Box::pin(async move {
+                    // Report a concurrent revocation as an authentication failure,
+                    // before the restricted history function checks its own ACL.
+                    permit.check(connection).await?;
+                    query.fetch_all(connection).await.map_err(map_sqlx_error)
+                })
+            })
+            .await
     }
 
     #[cfg(feature = "webauthn-probe")]
@@ -38,7 +101,7 @@ impl PgProfileRepository {
         recent_ms: i64,
         body: &super::publication::ReviewReferenceUpdate,
     ) -> Result<String, DatabaseError> {
-        sqlx::query_scalar(
+        let query = sqlx::query_scalar(
             "SELECT public.fct_update_legal_review_reference($1,$2,$3,$4,$5,$6,$7,$8)",
         )
         .bind(actor.user_id)
@@ -46,12 +109,14 @@ impl PgProfileRepository {
         .bind(actor.credential_id)
         .bind(recent_ms)
         .bind(body.consent_type.as_str())
-        .bind(&body.expected_version)
-        .bind(&body.expected_review_reference)
-        .bind(&body.review_reference)
-        .fetch_one(self.database.pool())
-        .await
-        .map_err(map_sqlx_error)
+        .bind(body.expected_version.clone())
+        .bind(body.expected_review_reference.clone())
+        .bind(body.review_reference.clone());
+        self.database
+            .transaction(move |connection| {
+                Box::pin(async move { query.fetch_one(connection).await.map_err(map_sqlx_error) })
+            })
+            .await
     }
 
     #[cfg(feature = "webauthn-probe")]
@@ -61,20 +126,24 @@ impl PgProfileRepository {
         recent_ms: i64,
         body: &super::publication::Publication,
     ) -> Result<String, DatabaseError> {
-        // The entire authorization, compare-and-set and audit are one SQL transaction.
-        sqlx::query_scalar("SELECT public.fct_publish_legal_document($1,$2,$3,$4,$5,$6,$7,$8,$9)")
-            .bind(actor.user_id)
-            .bind(actor.session_id)
-            .bind(actor.credential_id)
-            .bind(recent_ms)
-            .bind(body.consent_type.as_str())
-            .bind(&body.expected_version)
-            .bind(&body.document_version)
-            .bind(body.document_date)
-            .bind(&body.review_reference)
-            .fetch_one(self.database.pool())
+        // Keep the original SQL guards and recheck after all audit writes, before commit.
+        let query = sqlx::query_scalar(
+            "SELECT public.fct_publish_legal_document($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        )
+        .bind(actor.user_id)
+        .bind(actor.session_id)
+        .bind(actor.credential_id)
+        .bind(recent_ms)
+        .bind(body.consent_type.as_str())
+        .bind(body.expected_version.clone())
+        .bind(body.document_version.clone())
+        .bind(body.document_date)
+        .bind(body.review_reference.clone());
+        self.database
+            .transaction(move |connection| {
+                Box::pin(async move { query.fetch_one(connection).await.map_err(map_sqlx_error) })
+            })
             .await
-            .map_err(map_sqlx_error)
     }
 }
 
@@ -463,103 +532,24 @@ impl ProfileStore for PgProfileRepository {
                         if account.is_none() {
                             return Ok(false);
                         }
-                        crate::identity::pg_guards::lock_account_session(connection, &actor).await?;
+                        crate::identity::pg_guards::lock_account_session(connection, &actor)
+                            .await?;
                         for change in changes.iter().filter(|item| item.granted) {
-                            let current: bool = sqlx::query_scalar("SELECT fct_confirm_publication($1,$2,$3)")
-                                .bind(change.consent_type.as_str())
-                                .bind(&change.document_version)
-                                .bind(change.document_confirmed)
-                                .fetch_one(&mut *connection)
-                                .await
-                                .map_err(map_sqlx_error)?;
+                            let current: bool =
+                                sqlx::query_scalar("SELECT fct_confirm_publication($1,$2,$3)")
+                                    .bind(change.consent_type.as_str())
+                                    .bind(&change.document_version)
+                                    .bind(change.document_confirmed)
+                                    .fetch_one(&mut *connection)
+                                    .await
+                                    .map_err(map_sqlx_error)?;
                             if !current {
                                 return Err(DatabaseError::LegalDocumentConflict);
                             }
                         }
                         for change in changes {
-                            let current = sqlx::query(
-                                r#"
-                                SELECT granted, document_version, document_language, document_confirmed
-                                FROM user_consent
-                                WHERE user_id = $1 AND consent_type = $2
-                                ORDER BY event_sequence DESC
-                                LIMIT 1
-                                "#,
-                            )
-                            .bind(user_id)
-                            .bind(change.consent_type.as_str())
-                            .fetch_optional(&mut *connection)
-                            .await
-                            .map_err(map_sqlx_error)?;
-                            if let Some(row) = current
-                                && row.try_get::<bool, _>("granted").map_err(map_sqlx_error)? == change.granted
-                                && row.try_get::<&str, _>("document_version").map_err(map_sqlx_error)? == change.document_version
-                                && (!change.document_confirmed ||
-                                    (row.try_get::<bool,_>("document_confirmed").map_err(map_sqlx_error)? &&
-                                     row.try_get::<&str,_>("document_language").map_err(map_sqlx_error)? == change.document_language.as_str()))
-                            {
-                                continue;
-                            }
-                            sqlx::query(
-                                r#"
-                                UPDATE user_consent SET withdrawn_at = clock_timestamp()
-                                WHERE user_id = $1 AND consent_type = $2
-                                    AND granted = true AND withdrawn_at IS NULL
-                                "#,
-                            )
-                            .bind(user_id)
-                            .bind(change.consent_type.as_str())
-                            .execute(&mut *connection)
-                            .await
-                            .map_err(map_sqlx_error)?;
-                            sqlx::query(
-                                r#"
-                                INSERT INTO user_consent (
-                                    user_id, consent_type, granted, document_version,
-                                    ip_address, user_agent, document_language, document_confirmed, granted_at, withdrawn_at
-                                ) VALUES (
-                                    $1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp(),
-                                    CASE WHEN $3 THEN NULL ELSE clock_timestamp() END
-                                )
-                                "#,
-                            )
-                            .bind(user_id)
-                            .bind(change.consent_type.as_str())
-                            .bind(change.granted)
-                            .bind(&change.document_version)
-                            .bind((!ip_address.is_empty()).then_some(ip_address.as_str()))
-                            .bind((!user_agent.is_empty()).then_some(user_agent.as_str()))
-                            .bind(change.document_language.as_str())
-                            .bind(change.document_confirmed)
-                            .execute(&mut *connection)
-                            .await
-                            .map_err(map_sqlx_error)?;
-
-                            if !change.granted
-                                && change.consent_type == ConsentType::SensitiveDataConsent
-                            {
-                                sqlx::query(
-                                    "UPDATE user_profile SET sex = NULL WHERE user_id = $1",
-                                )
-                                .bind(user_id)
-                                .execute(&mut *connection)
-                                .await
-                                .map_err(map_sqlx_error)?;
-                                sqlx::query("DELETE FROM user_preferences WHERE user_id = $1")
-                                    .bind(user_id)
-                                    .execute(&mut *connection)
-                                    .await
-                                    .map_err(map_sqlx_error)?;
-                            }
-                            if !change.granted
-                                && change.consent_type == ConsentType::LocationConsent
-                            {
-                                sqlx::query("DELETE FROM user_presence WHERE user_id = $1")
-                                    .bind(user_id)
-                                    .execute(&mut *connection)
-                                    .await
-                                    .map_err(map_sqlx_error)?;
-                            }
+                            save_consent(connection, user_id, change, &ip_address, &user_agent)
+                                .await?;
                         }
                         Ok(true)
                     })
@@ -567,6 +557,108 @@ impl ProfileStore for PgProfileRepository {
                 .await
         })
     }
+}
+
+/// The account is locked and all positive decisions have been checked before
+/// the first change. A withdrawal never depends on a publication.
+async fn save_consent(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    change: VersionedConsentChange,
+    ip_address: &str,
+    user_agent: &str,
+) -> Result<(), DatabaseError> {
+    let kind = change.consent_type;
+    let ip = (!ip_address.is_empty()).then_some(ip_address);
+    let agent = (!user_agent.is_empty()).then_some(user_agent);
+    if !change.granted {
+        if kind.is_non_withdrawable() {
+            return Err(DatabaseError::LegalDocumentConflict);
+        }
+        // Only an active proof can supply the edition. Replays produce no event.
+        sqlx::query(
+            "WITH withdrawn AS (
+                UPDATE user_consent SET withdrawn_at=clock_timestamp()
+                WHERE user_id=$1 AND consent_type=$2 AND granted AND withdrawn_at IS NULL
+                RETURNING user_id,consent_type,document_version,document_language,withdrawn_at
+             )
+             INSERT INTO user_consent(user_id,consent_type,granted,document_version,document_language,
+                document_confirmed,ip_address,user_agent,granted_at,withdrawn_at)
+             SELECT user_id,consent_type,false,document_version,document_language,false,$3,$4,
+                    withdrawn_at,withdrawn_at FROM withdrawn"
+        ).bind(user_id).bind(kind.as_str()).bind(ip).bind(agent)
+         .execute(&mut *connection).await.map_err(map_sqlx_error)?;
+        if kind == ConsentType::SensitiveDataConsent {
+            sqlx::query(
+                "UPDATE user_profile SET sex = NULL WHERE user_id = $1 AND sex IS NOT NULL",
+            )
+            .bind(user_id)
+            .execute(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
+            sqlx::query("DELETE FROM user_preferences WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&mut *connection)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
+        if kind == ConsentType::LocationConsent {
+            sqlx::query("DELETE FROM user_presence WHERE user_id = $1")
+                .bind(user_id)
+                .execute(&mut *connection)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
+        return Ok(());
+    }
+
+    let version = change
+        .document_version
+        .as_deref()
+        .ok_or(DatabaseError::LegalDocumentConflict)?;
+    let language = change.document_language.as_str();
+    // Legacy clients must not downgrade an existing explicit confirmation.
+    let unchanged: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM user_consent
+          WHERE user_id=$1 AND consent_type=$2 AND granted AND withdrawn_at IS NULL
+            AND document_version=$3 AND (NOT $4 OR (document_confirmed AND document_language=$5)))",
+    )
+    .bind(user_id)
+    .bind(kind.as_str())
+    .bind(version)
+    .bind(change.document_confirmed)
+    .bind(language)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    if unchanged {
+        return Ok(());
+    }
+    sqlx::query(
+        "UPDATE user_consent SET withdrawn_at=clock_timestamp()
+         WHERE user_id=$1 AND consent_type=$2 AND granted AND withdrawn_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(kind.as_str())
+    .execute(&mut *connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    sqlx::query(
+        "INSERT INTO user_consent(user_id,consent_type,granted,document_version,
+            ip_address,user_agent,document_language,document_confirmed,granted_at)
+         VALUES ($1,$2,true,$3,$4,$5,$6,$7,clock_timestamp())",
+    )
+    .bind(user_id)
+    .bind(kind.as_str())
+    .bind(version)
+    .bind(ip)
+    .bind(agent)
+    .bind(language)
+    .bind(change.document_confirmed)
+    .execute(connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    Ok(())
 }
 
 async fn lock_legal_choices(

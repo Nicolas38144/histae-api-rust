@@ -148,7 +148,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             document_confirmed: false,
             consent_type: ConsentType::SensitiveDataConsent,
             granted,
-            document_version: "sensitive-v1".to_owned(),
+            document_version: Some("sensitive-v1".to_owned()),
             document_language: histae_api_rust::localization::Language::Fr,
         };
         repository
@@ -478,7 +478,7 @@ async fn sensitive_commands_wait_for_revocation_and_never_partially_write()
             consent_type: ConsentType::LocationConsent,
             granted: false,
             document_confirmed: false,
-            document_version: "location-v1".into(),
+            document_version: None,
             document_language: histae_api_rust::localization::Language::Fr,
         }]
     };

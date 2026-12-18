@@ -275,18 +275,14 @@ impl AdministrationStore for PgAdministrationStore {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
-                        let role: Option<String> = sqlx::query_scalar(
-                            "SELECT role FROM user_account
-                             WHERE user_id = $1 AND deleted_at IS NULL FOR UPDATE",
-                        )
-                        .bind(target_id)
-                        .fetch_optional(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        let Some(role) = role else {
+                        let accounts = lock_accounts(connection, admin_id, target_id).await?;
+                        if !accounts.authorized(admin_id, admin_role) {
+                            return Ok(BanResult::Forbidden);
+                        }
+                        let Some(target) = accounts.find(target_id) else {
                             return Ok(BanResult::NotFound);
                         };
-                        let role = AdminUserRole::parse(&role).ok_or(DatabaseError::QueryFailed)?;
+                        let role = target.role;
                         if target_id == admin_id
                             || role == AdminUserRole::Superadmin
                             || (admin_role == AdminRole::Admin && role != AdminUserRole::User)
@@ -294,7 +290,8 @@ impl AdministrationStore for PgAdministrationStore {
                             return Ok(BanResult::Forbidden);
                         }
                         sqlx::query(
-                            "UPDATE user_account SET is_banned = $2,
+                            "UPDATE user_account SET is_banned = $2, admin_login_not_before=CASE WHEN is_banned OR $2 THEN clock_timestamp()
+                                 ELSE admin_login_not_before END,
                                banned_at = CASE WHEN $2 THEN clock_timestamp() ELSE NULL END,
                                banned_reason = CASE WHEN $2 THEN $3 ELSE NULL END,
                                banned_by = CASE WHEN $2 THEN $4::uuid ELSE NULL END
@@ -307,8 +304,12 @@ impl AdministrationStore for PgAdministrationStore {
                         .execute(&mut *connection)
                         .await
                         .map_err(map_sqlx_error)?;
-                        if is_banned {
+                        // Include bans predating migration 009 when lifting a ban.
+                        if is_banned || target.is_banned {
                             revoke_mobile_sessions(connection, target_id).await?;
+                            revoke_admin_sessions(connection, target_id).await?;
+                            sqlx::query("DELETE FROM web_account_session WHERE user_id=$1").bind(target_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
+                            sqlx::query("UPDATE web_account_challenge SET consumed=true WHERE user_id=$1 AND NOT consumed").bind(target_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
                         }
                         record_audit(
                             connection,
@@ -341,32 +342,14 @@ impl AdministrationStore for PgAdministrationStore {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
-                        let actor: Option<Uuid> = sqlx::query_scalar(
-                            "SELECT user_id FROM user_account WHERE user_id = $1
-                             AND role = 'superadmin' AND deleted_at IS NULL
-                             AND is_banned = false FOR UPDATE",
-                        )
-                        .bind(actor_id)
-                        .fetch_optional(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        if actor.is_none() || target_id == actor_id {
+                        let accounts = lock_accounts(connection, actor_id, target_id).await?;
+                        if actor_id == target_id || !accounts.authorized(actor_id, AdminRole::Superadmin) {
                             return Ok(RoleChangeResult::Forbidden);
                         }
-                        let target: Option<(String, bool, bool)> = sqlx::query_as(
-                            "SELECT role, is_banned, is_review_account FROM user_account
-                             WHERE user_id = $1 AND deleted_at IS NULL FOR UPDATE",
-                        )
-                        .bind(target_id)
-                        .fetch_optional(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        let Some((current_role_raw, is_banned, is_review)) = target else {
+                        let Some(target) = accounts.find(target_id) else {
                             return Ok(RoleChangeResult::NotFound);
                         };
-                        let Some(current_role) = AdminUserRole::parse(&current_role_raw) else {
-                            return Err(DatabaseError::QueryFailed);
-                        };
+                        let LockedAccount { role: current_role, is_banned, is_review, .. } = *target;
                         if current_role == AdminUserRole::Superadmin
                             || role == AdminUserRole::Superadmin
                             || (role == AdminUserRole::Admin && is_banned)
@@ -384,7 +367,9 @@ impl AdministrationStore for PgAdministrationStore {
                             .await
                             .map_err(map_sqlx_error)?;
                         if role == AdminUserRole::User {
-                            revoke_admin_access(connection, target_id).await?;
+                            sqlx::query("UPDATE admin_webauthn_credential SET revoked_at=clock_timestamp() WHERE user_id=$1 AND revoked_at IS NULL")
+                               .bind(target_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
+                            revoke_admin_sessions(connection, target_id).await?;
                         }
                         record_audit(
                             connection,
@@ -474,6 +459,51 @@ fn map_preferences(row: &sqlx::postgres::PgRow) -> Result<AdminPreferences, Data
     })
 }
 
+#[derive(Clone, Copy)]
+struct LockedAccount {
+    id: Uuid,
+    role: AdminUserRole,
+    is_banned: bool,
+    is_review: bool,
+}
+
+struct LockedAccounts(Vec<LockedAccount>);
+impl LockedAccounts {
+    fn find(&self, user: Uuid) -> Option<&LockedAccount> {
+        self.0.iter().find(|row| row.id == user)
+    }
+    fn authorized(&self, actor: Uuid, role: AdminRole) -> bool {
+        self.find(actor)
+            .is_some_and(|row| !row.is_banned && row.role.as_str() == role.as_str())
+    }
+}
+
+/// All account administration locks the same ordered set, including self edits.
+async fn lock_accounts(
+    connection: &mut sqlx::PgConnection,
+    actor: Uuid,
+    target: Uuid,
+) -> Result<LockedAccounts, DatabaseError> {
+    let rows = sqlx::query_as::<_, (Uuid, String, bool, bool)>(
+        "SELECT user_id,role,is_banned,is_review_account FROM user_account
+         WHERE user_id=ANY($1) AND deleted_at IS NULL ORDER BY user_id FOR NO KEY UPDATE",
+    )
+    .bind(&[actor, target][..])
+    .fetch_all(connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    let mut accounts = Vec::with_capacity(rows.len());
+    for (id, role, is_banned, is_review) in rows {
+        accounts.push(LockedAccount {
+            id,
+            role: AdminUserRole::parse(&role).ok_or(DatabaseError::QueryFailed)?,
+            is_banned,
+            is_review,
+        });
+    }
+    Ok(LockedAccounts(accounts))
+}
+
 async fn revoke_mobile_sessions(
     connection: &mut sqlx::PgConnection,
     user_id: Uuid,
@@ -503,13 +533,12 @@ async fn revoke_mobile_sessions(
     Ok(())
 }
 
-async fn revoke_admin_access(
+async fn revoke_admin_sessions(
     connection: &mut sqlx::PgConnection,
     user_id: Uuid,
 ) -> Result<(), DatabaseError> {
     for query in [
         "UPDATE admin_session SET revoked_at = clock_timestamp() WHERE user_id = $1 AND revoked_at IS NULL",
-        "UPDATE admin_webauthn_credential SET revoked_at = clock_timestamp() WHERE user_id = $1 AND revoked_at IS NULL",
         "UPDATE admin_webauthn_bootstrap SET consumed_at = clock_timestamp() WHERE user_id = $1 AND consumed_at IS NULL",
         "UPDATE admin_webauthn_challenge SET consumed_at = clock_timestamp() WHERE user_id = $1 AND consumed_at IS NULL",
     ] {

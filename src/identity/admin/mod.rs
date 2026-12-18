@@ -1,4 +1,5 @@
 pub mod domain;
+pub(crate) mod guard;
 pub mod http;
 pub mod pg;
 pub mod service;

@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **160 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **164 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -263,9 +263,9 @@ Onboarding incomplet accepté.
 | GET | `/api/users/me/language` | `200 { language }` (`fr`, `en`, `es`, `it`) ; onboarding incomplet accepté. |
 | PATCH | `/api/users/me/language` | `{ language }` → même préférence ; onboarding incomplet accepté, aucun consentement modifié. |
 | GET | `/api/users/me/consents` | `200 { consents, onboarding_complete, required_actions }`. |
-| PUT | `/api/users/me/consents` | `{ consents: [{ consent_type, granted, document_version?, document_language? }] }` → même état enrichi. |
+| PUT | `/api/users/me/consents` | `{ consents: [{ consent_type, granted, document_version?, document_language? }] }` → état enrichi (200), ou 204 sans corps si le lot contient uniquement des retraits validés et que la relecture est indisponible. |
 
-Types : `terms_of_service_acceptance`, `privacy_notice_acknowledgement`, `sensitive_data_consent`, `location_consent`. Aucun choix marketing. Chaque type apparaît au plus une fois. Chaque choix retourné indique sa version acceptée éventuelle, `required_document_version`, `document_url` et `document_date` de la version courante requise ; le mobile doit présenter ce texte. Aucune preuve technique IP/user-agent n’est exposée. Pour un lot versionné, fournir les deux champs documentaires sur chaque accord positif. Le serveur compare la version et la langue présentées avec son catalogue. L’accord explicite exige aussi une édition publiée en base. Seul `document_confirmed: true` identifie une preuve explicite. Le format historique reste admis par défaut, sauf divergence avec une édition publiée ou activation du mode strict pour ce type. Un conflit renvoie 409 `legal_document_version_conflict` sans écriture partielle. Un retrait facultatif isolé ne requiert aucune preuve. [Compatibilité, retraits et exemples](mobile-transition.md).
+Types : `terms_of_service_acceptance`, `privacy_notice_acknowledgement`, `sensitive_data_consent`, `location_consent`. Aucun choix marketing. Chaque type apparaît au plus une fois. Chaque choix retourné indique sa version acceptée éventuelle, `required_document_version`, `document_url` et `document_date` de la version courante requise ; le mobile doit présenter ce texte. Aucune preuve technique IP/user-agent n’est exposée. Pour un lot versionné, fournir les deux champs documentaires sur chaque accord positif. Le serveur compare la version et la langue présentées avec son catalogue. L’accord explicite exige aussi une édition publiée en base. Seul `document_confirmed: true` identifie une preuve explicite. Le format historique reste admis uniquement pour les éditions en mode compatible. La première publication est stricte par défaut depuis 009. Un conflit renvoie 409 `legal_document_version_conflict` sans écriture partielle. Un retrait facultatif isolé ne requiert aucune preuve. [Compatibilité, retraits et exemples](mobile-transition.md).
 
 Les CGU et la notice ne peuvent pas être retirées via cette route : on peut refuser l’onboarding ou supprimer son compte. Retirer le consentement sensible efface sexe/préférences ; retirer la localisation efface la présence. Un rejeu identique est idempotent.
 
@@ -716,7 +716,8 @@ Toutes les routes suivantes exigent la session admin. Expiration inactive de 30 
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
-| GET | `/api/admin/auth/session` | Session courante après vérification du compte et de la passkey. |
+| GET | `/api/admin/auth/session` | Vérification passive sans renouvellement. |
+| POST | `/api/admin/auth/session/activity` | Sans corps, même réponse 200. Renouvelle uniquement l’inactivité sur interaction humaine. [Contrat dashboard](admin-permissions.md). |
 | GET | `/api/admin/auth/monitoring` | **Superadmin** ; contrôle du proxy → `204` avec `X-Histae-Monitoring-User`. Exige `X-Forwarded-Method` et `X-Forwarded-Uri` sous `/monitoring/grafana/`, `/monitoring/prometheus/` ou `/monitoring/alertmanager/`. Toute Origin fournie doit être exacte ; obligatoire pour une méthode transférée non sûre. |
 | GET | `/api/admin/me` | `200 { user_id, role }`, alias métier ; préférer la route session. |
 | POST | `/api/admin/auth/logout` | Aucun corps → `204`, expire aussi le cookie. |
@@ -805,8 +806,11 @@ et les consentements restent intacts.
 | --- | --- | --- |
 | GET | `/api/admin/users` | `status, role, search, limit, cursor` (offset déprécié) → `200 { users, next_cursor }`. |
 | GET | `/api/admin/user-names` | `ids` : 1 à 100 UUID séparés par des virgules → `200 { users: [{ user_id, firstname }] }`. Comptes actifs uniquement. |
-| GET | `/api/admin/legal/documents` | Superadmin. Même structure que le catalogue public, avec `review_reference` (chaîne ou null). Avant publication, version, date et référence sont nulles. |
+| GET | `/api/admin/legal/documents` | Superadmin. Même structure que le catalogue public, avec `review_reference` (chaîne ou null) et `require_explicit` (booléen). Avant publication, version, date et référence sont nulles. |
 | PATCH | `/api/admin/legal/documents` | Superadmin, WebAuthn récent. Corps décrit dans [Publication des documents légaux](#publication-des-documents-légaux). Succès 204. |
+| GET | `/api/admin/legal/documents/publications` | Superadmin, historique paginé des publications. [Pagination](admin-permissions.md). |
+| GET | `/api/admin/legal/documents/review-references` | Superadmin, historique paginé des corrections internes. [Pagination](admin-permissions.md). |
+| PATCH | `/api/admin/legal/documents/explicit-mode` | Superadmin récent, changement motivé et audité → 204. [Contrat](admin-permissions.md). |
 | PATCH | `/api/admin/legal/documents/review-reference` | Superadmin, WebAuthn récent. [Corriger la référence interne](#correction-de-la-référence-juridique) sans republier. 204. |
 | GET | `/api/admin/users/:id` | UUID + query `reason?` → détail administratif audité. |
 | PATCH | `/api/admin/users/:id/status` | `{ is_banned, reason? }` → bannissement/débannissement. Motif requis pour bannir par un admin. |

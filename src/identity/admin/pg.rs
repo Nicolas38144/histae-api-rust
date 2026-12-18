@@ -44,20 +44,26 @@ impl AdminAuthRepository {
     }
 
     async fn create_challenge_impl(&self, input: NewChallenge) -> Result<Uuid, DatabaseError> {
+        self.database.transaction(|connection|Box::pin(async move{
+        if let Some(user)=input.user_id{
+            sqlx::query_scalar::<_,Uuid>("SELECT user_id FROM user_account WHERE user_id=$1 AND NOT is_banned AND deleted_at IS NULL AND role IN ('admin','superadmin') FOR SHARE")
+                .bind(user).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?.ok_or(DatabaseError::AccountUnavailable)?;
+        }
         sqlx::query_scalar(
             "INSERT INTO admin_webauthn_challenge
-             (purpose, challenge_hash, ceremony_state, user_id, bootstrap_id, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+             (purpose, challenge_hash, ceremony_state, user_id, bootstrap_id, expires_at,initiating_session_id)
+             VALUES ($1, $2, $3, $4, $5, $6,$7) RETURNING id",
         )
         .bind(input.purpose.as_str())
         .bind(input.challenge_hash.as_slice())
         .bind(input.ceremony_state)
         .bind(input.user_id)
         .bind(input.bootstrap_id)
-        .bind(input.expires_at)
-        .fetch_one(self.database.pool())
+        .bind(input.expires_at).bind(input.initiating_session_id)
+        .fetch_one(connection)
         .await
         .map_err(map_sqlx_error)
+        })).await
     }
 
     async fn consume_challenge_impl(
@@ -67,13 +73,13 @@ impl AdminAuthRepository {
         user_id: Option<Uuid>,
         bootstrap_id: Option<Uuid>,
     ) -> Result<Option<ChallengeRow>, DatabaseError> {
-        let state = sqlx::query_scalar::<_, Vec<u8>>(
+        let state = sqlx::query_as::<_, (Vec<u8>, Option<Uuid>, DateTime<Utc>)>(
             "UPDATE admin_webauthn_challenge SET consumed_at = clock_timestamp()
              WHERE id = $1 AND purpose = $2 AND consumed_at IS NULL
                AND expires_at > clock_timestamp() AND ceremony_state IS NOT NULL
                AND user_id IS NOT DISTINCT FROM $3::uuid
                AND bootstrap_id IS NOT DISTINCT FROM $4::uuid
-             RETURNING ceremony_state",
+             RETURNING ceremony_state,initiating_session_id,created_at",
         )
         .bind(id)
         .bind(purpose.as_str())
@@ -82,7 +88,13 @@ impl AdminAuthRepository {
         .fetch_optional(self.database.pool())
         .await
         .map_err(map_sqlx_error)?;
-        Ok(state.map(|ceremony_state| ChallengeRow { ceremony_state }))
+        Ok(state.map(
+            |(ceremony_state, initiating_session_id, created_at)| ChallengeRow {
+                ceremony_state,
+                initiating_session_id,
+                created_at,
+            },
+        ))
     }
 
     async fn active_credentials_impl(
@@ -140,6 +152,19 @@ impl AdminAuthRepository {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    let owner = sqlx::query_scalar::<_, Uuid>(
+                        "SELECT user_id FROM user_account
+                         WHERE user_id = (SELECT user_id FROM admin_webauthn_bootstrap WHERE id=$1)
+                           AND deleted_at IS NULL AND NOT is_banned AND role IN ('admin','superadmin')
+                            FOR SHARE",
+                    )
+                    .bind(bootstrap_id)
+                    .fetch_optional(&mut *connection)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    if owner.is_none() {
+                        return Ok(None);
+                    }
                     let bootstrap = sqlx::query_as::<_, (Uuid, String)>(
                         "UPDATE admin_webauthn_bootstrap AS bootstrap
                          SET consumed_at = clock_timestamp()
@@ -180,12 +205,14 @@ impl AdminAuthRepository {
 
     async fn add_credential_impl(
         &self,
-        user_id: Uuid,
+        actor: super::service::AuthenticatedAdmin,
+        recent_ms: i64,
         credential: NewCredential,
     ) -> Result<bool, DatabaseError> {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    let user_id = actor.user_id;
                     let active = sqlx::query_scalar::<_, String>(
                         "SELECT role FROM user_account
                          WHERE user_id = $1 AND role IN ('admin', 'superadmin')
@@ -198,6 +225,14 @@ impl AdminAuthRepository {
                     .map_err(map_sqlx_error)?;
                     if active.is_none() {
                         return Ok(false);
+                    }
+                    match super::guard::Permit::new(&actor, Some(recent_ms))
+                        .check(connection)
+                        .await
+                    {
+                        Ok(()) => (),
+                        Err(DatabaseError::SessionRevoked) => return Ok(false),
+                        Err(error) => return Err(error),
                     }
                     let credential_id = insert_credential(connection, user_id, credential).await?;
                     insert_event(
@@ -226,6 +261,20 @@ impl AdminAuthRepository {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    let owner = sqlx::query_scalar::<_, Uuid>(
+                        "SELECT user_id FROM user_account
+                         WHERE user_id = (SELECT user_id FROM admin_webauthn_credential WHERE id=$1)
+                           AND deleted_at IS NULL AND NOT is_banned AND role IN ('admin','superadmin')
+                           AND (admin_login_not_before IS NULL OR admin_login_not_before < $2) FOR SHARE",
+                    )
+                    .bind(credential_id)
+                    .bind(session.challenge_created_at)
+                    .fetch_optional(&mut *connection)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    if owner.is_none() {
+                        return Ok(None);
+                    }
                     let locked = sqlx::query_as::<_, (i64, Uuid, String)>(
                         "SELECT credential.counter, credential.user_id, account.role
                          FROM admin_webauthn_credential AS credential
@@ -277,32 +326,36 @@ impl AdminAuthRepository {
     async fn active_session_impl(
         &self,
         token_hash: [u8; 32],
-        idle_ttl_millis: i64,
+        idle_ttl_millis: Option<i64>,
     ) -> Result<Option<ActiveSessionRow>, DatabaseError> {
-        let row = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>)>(
-            "UPDATE admin_session AS session
-             SET last_seen_at = clock_timestamp(),
-                 idle_expires_at = LEAST(session.absolute_expires_at,
-                   clock_timestamp() + ($2::bigint * INTERVAL '1 millisecond'))
-             FROM user_account AS account, admin_webauthn_credential AS credential
-             WHERE session.token_hash = $1 AND session.user_id = account.user_id
-               AND session.credential_id = credential.id
-               AND credential.user_id = session.user_id AND credential.revoked_at IS NULL
-               AND session.revoked_at IS NULL
-               AND session.idle_expires_at > clock_timestamp()
-               AND session.absolute_expires_at > clock_timestamp()
-               AND account.role IN ('admin', 'superadmin')
-               AND account.deleted_at IS NULL AND account.is_banned = false
-             RETURNING session.id, session.user_id, session.credential_id, account.role,
-               session.authenticated_at,
-               LEAST(session.idle_expires_at, session.absolute_expires_at)",
-        )
-        .bind(token_hash.as_slice())
-        .bind(idle_ttl_millis)
-        .fetch_optional(self.database.pool())
-        .await
-        .map_err(map_sqlx_error)?;
-        row.map(active_session_row).transpose()
+        let columns = "session.id,session.user_id,session.credential_id,account.role,session.authenticated_at,least(session.idle_expires_at,session.absolute_expires_at)";
+        let condition = "session.token_hash=$1 AND session.user_id=account.user_id AND session.credential_id=credential.id
+               AND credential.user_id=session.user_id AND credential.revoked_at IS NULL
+               AND session.revoked_at IS NULL AND session.idle_expires_at>clock_timestamp() AND session.absolute_expires_at>clock_timestamp()
+               AND account.role IN ('admin','superadmin') AND account.deleted_at IS NULL AND NOT account.is_banned";
+        let sql = if idle_ttl_millis.is_some() {
+            format!("WITH locked AS MATERIALIZED (
+                 SELECT id FROM admin_session WHERE token_hash=$1 FOR UPDATE
+             )
+             UPDATE admin_session AS session SET last_seen_at=clock_timestamp(), idle_expires_at=least(session.absolute_expires_at,clock_timestamp()+$2::bigint*interval '1 millisecond')
+             FROM locked,user_account account,admin_webauthn_credential credential WHERE session.id=locked.id AND {condition} RETURNING {columns}")
+        } else {
+            format!(
+                "SELECT {columns} FROM admin_session session,user_account account,admin_webauthn_credential credential WHERE {condition}"
+            )
+        };
+        let mut query =
+            sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>)>(&sql)
+                .bind(token_hash.as_slice());
+        if let Some(ttl) = idle_ttl_millis {
+            query = query.bind(ttl);
+        }
+        query
+            .fetch_optional(self.database.pool())
+            .await
+            .map_err(map_sqlx_error)?
+            .map(active_session_row)
+            .transpose()
     }
 
     async fn revoke_session_impl(
@@ -330,6 +383,7 @@ impl AdminAuthRepository {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    crate::identity::pg_guards::lock_active_owner(connection, user_id).await?;
                     let result = sqlx::query(
                         "UPDATE admin_session SET revoked_at = clock_timestamp()
                  WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
@@ -405,6 +459,7 @@ impl AdminAuthRepository {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    crate::identity::pg_guards::lock_active_owner(connection, user_id).await?;
                     let result = sqlx::query(
                         "UPDATE admin_session SET revoked_at = clock_timestamp()
                  WHERE id = $1 AND user_id = $2 AND id <> $3 AND revoked_at IS NULL
@@ -444,6 +499,7 @@ impl AdminAuthRepository {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    crate::identity::pg_guards::lock_active_owner(connection, user_id).await?;
                     let result = sqlx::query(
                         "UPDATE admin_webauthn_credential SET name = $3
                  WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
@@ -510,6 +566,7 @@ impl AdminAuthRepository {
         current_session_id: Uuid,
     ) -> Result<CredentialRevocation, DatabaseError> {
         self.database.transaction(|connection| Box::pin(async move {
+            crate::identity::pg_guards::lock_active_owner(connection, user_id).await?;
             let credentials = sqlx::query_scalar::<_, Uuid>(
                 "SELECT id FROM admin_webauthn_credential
                  WHERE user_id = $1 AND revoked_at IS NULL ORDER BY id FOR UPDATE",
@@ -723,8 +780,13 @@ impl AdminAuthStore for AdminAuthRepository {
     ) -> AdminStoreFuture<'_, Option<ActiveSessionRow>> {
         Box::pin(self.complete_bootstrap_impl(id, hash, credential, session))
     }
-    fn add_credential(&self, user: Uuid, credential: NewCredential) -> AdminStoreFuture<'_, bool> {
-        Box::pin(self.add_credential_impl(user, credential))
+    fn add_credential(
+        &self,
+        actor: super::service::AuthenticatedAdmin,
+        recent_ms: i64,
+        credential: NewCredential,
+    ) -> AdminStoreFuture<'_, bool> {
+        Box::pin(self.add_credential_impl(actor, recent_ms, credential))
     }
     fn complete_authentication(
         &self,
@@ -740,7 +802,7 @@ impl AdminAuthStore for AdminAuthRepository {
     fn active_session(
         &self,
         hash: [u8; 32],
-        ttl: i64,
+        ttl: Option<i64>,
     ) -> AdminStoreFuture<'_, Option<ActiveSessionRow>> {
         Box::pin(self.active_session_impl(hash, ttl))
     }

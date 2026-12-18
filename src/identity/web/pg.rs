@@ -17,7 +17,7 @@ const CREATE_CHALLENGE_SQL: &str = r#"
 INSERT INTO web_account_challenge(id, idempotency_key, requested_user_id, user_id,
 phone_hash, language) VALUES($1, $2, $3, (SELECT user_id FROM user_account WHERE
 user_id=$3 AND phone_number_hash=$4 AND deleted_at IS NULL AND NOT is_banned
-AND NOT is_review_account), $4, $5) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id, expires_at
+AND NOT is_review_account FOR SHARE), $4, $5) ON CONFLICT(idempotency_key) DO NOTHING RETURNING id, expires_at
 "#;
 
 const EXISTING_CHALLENGE_SQL: &str = r#"
@@ -135,6 +135,8 @@ impl WebAccountRepository {
         self.database
             .transaction(|connection| {
                 Box::pin(async move {
+                    if sqlx::query_scalar::<_,Uuid>("SELECT user_id FROM user_account WHERE user_id=$1 AND deleted_at IS NULL AND NOT is_banned AND NOT is_review_account FOR SHARE")
+                       .bind(user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?.is_none(){return Ok(false);}
                     let changed = sqlx::query(CONSUME_CHALLENGE_SQL)
                         .bind(challenge)
                         .bind(user_id)

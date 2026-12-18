@@ -9,7 +9,7 @@ use uuid::{Uuid, Variant, Version};
 
 use super::domain::{
     ContinuationQuota, ContinuationResult, MATCH_WINDOW_HOURS, MatchAvailabilityFailure,
-    MatchCommandResult, MatchRecord, MatchStatus, MessageCreationResult, MessageRead, PageCursor,
+    MatchCommandResult, MatchStatus, MessageCreationResult, MessageRead, PageCursor,
     PhotoRevealConsent, PublicMatch, PublicMessage, PublicUserMatch,
 };
 use super::store::{MatchActor, MatchMessageStore, MatchStore, MatchStoreError};
@@ -160,47 +160,6 @@ impl MatchService {
             photo_urls,
             events,
             clock,
-        }
-    }
-
-    pub async fn create_from_mutual_like(
-        &self,
-        first_user_id: Uuid,
-        second_user_id: Uuid,
-    ) -> Result<PublicMatch, MatchError> {
-        if first_user_id.is_nil() || second_user_id.is_nil() || first_user_id == second_user_id {
-            return Err(MatchError::InvalidRequest);
-        }
-        let [user1_id, user2_id] = if first_user_id < second_user_id {
-            [first_user_id, second_user_id]
-        } else {
-            [second_user_id, first_user_id]
-        };
-        let now = self.clock.now();
-        let record = MatchRecord {
-            id: Uuid::new_v4(),
-            user1_id,
-            user2_id,
-            status: MatchStatus::Active,
-            expires_at: now + TimeDelta::hours(MATCH_WINDOW_HOURS),
-            purge_after: None,
-            continuation_initiator_id: None,
-            created_at: now,
-            last_message_at: None,
-        };
-        match self.store.create(record.clone()).await {
-            Ok(()) => {
-                let public = PublicMatch::from_record_at(record, now);
-                self.events.created(&public).await;
-                Ok(public)
-            }
-            Err(MatchStoreError::PairExists) => self
-                .store
-                .find_by_pair(user1_id, user2_id)
-                .await?
-                .map(|record| PublicMatch::from_record_at(record, self.clock.now()))
-                .ok_or(MatchError::Database(DatabaseError::QueryFailed)),
-            Err(error) => Err(error.into()),
         }
     }
 

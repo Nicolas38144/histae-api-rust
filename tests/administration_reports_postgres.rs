@@ -433,3 +433,71 @@ async fn administrative_messages_require_a_report_in_the_exact_conversation()
     database.close().await;
     result
 }
+
+#[tokio::test]
+async fn ban_revokes_all_logins_and_racing_web_login_cannot_survive_unban()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::identity::web::WebAccountRepository;
+    use sqlx::Connection;
+    let db = Database::connect(&local_config()?).await?;
+    let actor = Uuid::new_v4();
+    let user = Uuid::new_v4();
+    insert_account(&db, actor, "superadmin").await?;
+    insert_account(&db, user, "admin").await?;
+    let mut c = db.acquire().await?;
+    match_session::open_session(&mut c, user).await?;
+    let challenge = Uuid::new_v4();
+    sqlx::query("INSERT INTO web_account_challenge(id,idempotency_key,requested_user_id,user_id,phone_hash,language) VALUES($1,$1,$2,$2,'test','fr')").bind(challenge).bind(user).execute(&mut *c).await?;
+    sqlx::query("INSERT INTO web_account_session(token_hash,user_id) VALUES ($1::uuid::text,$1),($2::uuid::text,$2)").bind(user).bind(actor).execute(&mut *c).await?;
+    let credential:Uuid=sqlx::query_scalar("INSERT INTO admin_webauthn_credential(user_id,credential_id,public_key,device_type,backed_up,name) VALUES($1,$1::uuid::text,'x'::bytea,'singleDevice',false,'test') RETURNING id").bind(user).fetch_one(&mut *c).await?;
+    sqlx::query("INSERT INTO admin_session(user_id,credential_id,token_hash,idle_expires_at,absolute_expires_at) VALUES($1,$2,decode(repeat('bc',32),'hex'),now()+interval '1 hour',now()+interval '2 hours')").bind(user).bind(credential).execute(&mut *c).await?;
+    sqlx::query("INSERT INTO admin_webauthn_bootstrap(user_id,id,secret_hash,expires_at) VALUES($1,$1,decode(repeat('cd',32),'hex'),now()+interval '1 hour')").bind(user).execute(&mut *c).await?;
+    sqlx::query("INSERT INTO admin_webauthn_challenge(user_id,purpose,challenge_hash,expires_at) VALUES($1,'additional_registration',decode(repeat('ab',32),'hex'),now()+interval '1 hour')").bind(user).execute(&mut *c).await?;
+    let store = PgAdministrationStore::new(db.clone());
+    let web = WebAccountRepository::new(db.clone());
+    let mut tx = c.begin().await?;
+    sqlx::query("SELECT user_id FROM user_account WHERE user_id=$1 FOR UPDATE")
+        .bind(user)
+        .execute(&mut *tx)
+        .await?;
+    let ban = store.set_ban(
+        user,
+        true,
+        "Suspension".into(),
+        actor,
+        AdminRole::Superadmin,
+    );
+    tokio::pin!(ban);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), &mut ban)
+            .await
+            .is_err()
+    );
+    let login = web.open_session(challenge, user, "racing");
+    tokio::pin!(login);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), &mut login)
+            .await
+            .is_err()
+    );
+    tx.commit().await?;
+    assert_eq!(ban.await?, BanResult::Updated);
+    assert!(!login.await?);
+    assert_eq!(
+        store
+            .set_ban(user, false, "Appeal".into(), actor, AdminRole::Superadmin)
+            .await?,
+        BanResult::Updated
+    );
+    assert!(!web.open_session(challenge, user, "retry").await?);
+    assert!(sqlx::query_scalar::<_,bool>("SELECT
+        NOT EXISTS(SELECT FROM refresh_token_family WHERE user_id=$1 AND revoked_at IS NULL)
+        AND NOT EXISTS(SELECT FROM admin_session WHERE user_id=$1 AND revoked_at IS NULL)
+        AND NOT EXISTS(SELECT FROM web_account_session WHERE user_id=$1)
+        AND NOT EXISTS(SELECT FROM admin_webauthn_challenge WHERE user_id=$1 AND consumed_at IS NULL)
+        AND NOT EXISTS(SELECT FROM admin_webauthn_bootstrap WHERE user_id=$1 AND consumed_at IS NULL)
+        AND EXISTS(SELECT FROM admin_webauthn_credential WHERE user_id=$1 AND revoked_at IS NULL)
+        AND EXISTS(SELECT FROM web_account_session WHERE user_id=$2)").bind(user).bind(actor).fetch_one(&mut *c).await?);
+    cleanup(&db, &[user, actor]).await?;
+    Ok(())
+}

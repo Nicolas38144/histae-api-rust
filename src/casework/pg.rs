@@ -74,6 +74,7 @@ impl CaseworkRepository {
             &format!("Report {id} moved to {status}"),
         )
         .await?;
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(true)
     }
@@ -108,6 +109,7 @@ impl CaseworkRepository {
         if let ThreadAccess::Admin(admin, reason) = access {
             audit(&mut tx, user, admin, "view_dsr_thread", reason).await?;
         }
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(Some(Thread {
             details,
@@ -146,6 +148,7 @@ impl CaseworkRepository {
         if stored.rows_affected() == 0 {
             return Ok(MessageOutcome::Full);
         }
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(MessageOutcome::Stored)
     }
@@ -216,6 +219,7 @@ impl CaseworkRepository {
             },
         )
         .await?;
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(true)
     }
@@ -288,6 +292,7 @@ impl CaseworkRepository {
             },
         )
         .await?;
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(Some(grant.into()))
     }
@@ -313,6 +318,7 @@ impl CaseworkRepository {
             return Ok(None);
         };
         audit(&mut tx, user, admin, "view_dsr_export", reason).await?;
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(Some((id, expires_at).into()))
     }
@@ -389,6 +395,7 @@ impl CaseworkRepository {
         .fetch_optional(&mut *tx)
         .await
         .map_err(map_sqlx_error)?;
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(id)
     }
@@ -463,6 +470,7 @@ impl CaseworkRepository {
             reason,
         )
         .await?;
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(Some(detail))
     }
@@ -511,6 +519,7 @@ impl CaseworkRepository {
             return Ok(false);
         };
         if previous_status == status && previous_response.as_deref() == Some(response) {
+            crate::identity::admin::guard::before_commit(&mut tx).await?;
             tx.commit().await.map_err(map_sqlx_error)?;
             return Ok(true);
         }
@@ -546,6 +555,7 @@ impl CaseworkRepository {
             )
             .await?;
         }
+        crate::identity::admin::guard::before_commit(&mut tx).await?;
         tx.commit().await.map_err(map_sqlx_error)?;
         Ok(true)
     }
@@ -584,32 +594,9 @@ async fn lock_admin(
     connection: &mut sqlx::PgConnection,
     admin: &AuthenticatedAdmin,
 ) -> Result<(), DatabaseError> {
-    // Account, credential, then session: suspension, demotion and WebAuthn
-    // revocation must serialize with the sensitive operation.
-    let role: Option<String> = sqlx::query_scalar(
-        "SELECT role FROM user_account WHERE user_id=$1 AND deleted_at IS NULL AND NOT is_banned FOR SHARE",
-    ).bind(admin.user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
-    if role.as_deref() != Some(admin.role.as_str()) {
-        return Err(DatabaseError::AccountUnavailable);
-    }
-    let credential: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM admin_webauthn_credential WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE",
-    ).bind(admin.credential_id).bind(admin.user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
-    if credential.is_none() {
-        return Err(DatabaseError::AccountUnavailable);
-    }
-    let session: Option<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM admin_session WHERE id=$1 AND user_id=$2 AND credential_id=$3
-           AND revoked_at IS NULL AND idle_expires_at > clock_timestamp()
-           AND absolute_expires_at > clock_timestamp() FOR SHARE",
-    )
-    .bind(admin.session_id)
-    .bind(admin.user_id)
-    .bind(admin.credential_id)
-    .fetch_optional(connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    session.map(|_| ()).ok_or(DatabaseError::AccountUnavailable)
+    crate::identity::admin::guard::Permit::new(admin, None)
+        .check(connection)
+        .await
 }
 
 async fn audit(

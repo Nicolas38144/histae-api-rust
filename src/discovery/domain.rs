@@ -226,8 +226,10 @@ pub struct SwipeRecord {
     pub swiped_at: DateTime<Utc>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct RecordedSwipe {
+    /// The public result and whether to notify the realtime publisher after commit.
+    pub matched: Option<(crate::matches::domain::PublicMatch, bool)>,
     pub created: bool,
     pub decision: SwipeDecision,
 }

@@ -1,6 +1,4 @@
 use std::fmt;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -15,34 +13,9 @@ use crate::identity::mobile::domain::wire_timestamp;
 use crate::infra::postgres::DatabaseError;
 use crate::infra::postgres_locks::AccountActivityError;
 use crate::matches::domain::PublicMatch;
-use crate::matches::service::{MatchError, MatchService};
+use crate::matches::service::{MatchError, MatchEventPublisher};
 
 const MAX_FEED_BATCHES: usize = 20;
-
-pub type MatchCreatorFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<PublicMatch, MatchError>> + Send + 'a>>;
-
-pub trait MatchCreator: Send + Sync {
-    fn create_from_mutual_like(
-        &self,
-        first_user_id: Uuid,
-        second_user_id: Uuid,
-    ) -> MatchCreatorFuture<'_>;
-}
-
-impl MatchCreator for MatchService {
-    fn create_from_mutual_like(
-        &self,
-        first_user_id: Uuid,
-        second_user_id: Uuid,
-    ) -> MatchCreatorFuture<'_> {
-        Box::pin(MatchService::create_from_mutual_like(
-            self,
-            first_user_id,
-            second_user_id,
-        ))
-    }
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiscoveryError {
@@ -96,7 +69,7 @@ pub struct SwipeResponse {
 pub struct DiscoveryService {
     repository: Arc<dyn DiscoveryRepository>,
     swipes: Arc<dyn SwipeStore>,
-    matches: Arc<dyn MatchCreator>,
+    events: Arc<dyn MatchEventPublisher>,
     cursors: FeedCursorCodec,
 }
 
@@ -104,13 +77,13 @@ impl DiscoveryService {
     pub fn new(
         repository: Arc<dyn DiscoveryRepository>,
         swipes: Arc<dyn SwipeStore>,
-        matches: Arc<dyn MatchCreator>,
+        events: Arc<dyn MatchEventPublisher>,
         cursors: FeedCursorCodec,
     ) -> Self {
         Self {
             repository,
             swipes,
-            matches,
+            events,
             cursors,
         }
     }
@@ -261,16 +234,8 @@ impl DiscoveryService {
         if actor_id.is_nil() || target_id.is_nil() || actor_id == target_id {
             return Err(DiscoveryError::InvalidSwipeRequest);
         }
-        self.require_ready(actor_id).await?;
-        let available = self
-            .repository
-            .candidate_batch(actor_id, 1, None, Some(target_id))
-            .await
-            .map_err(repository_error)?;
-        if available.len() != 1 {
-            return Err(DiscoveryError::CandidateNotFound);
-        }
-
+        // Only the store can evaluate eligibility on the snapshot that writes
+        // the decision and potentially creates a match.
         let recorded = self
             .swipes
             .record(actor, target_id, decision)
@@ -279,34 +244,14 @@ impl DiscoveryService {
         if !recorded.created && recorded.decision != decision {
             return Err(DiscoveryError::SwipeAlreadyRecorded);
         }
-        if decision == SwipeDecision::Pass {
-            return Ok(SwipeResponse {
-                decision,
-                matched: false,
-                r#match: None,
-            });
+        let matched = recorded.matched;
+        if let Some((item, true)) = &matched {
+            self.events.created(item).await;
         }
-        let reciprocal = self
-            .swipes
-            .find(target_id, actor_id)
-            .await
-            .map_err(swipe_error)?;
-        if reciprocal.is_none_or(|swipe| swipe.decision != SwipeDecision::Like) {
-            return Ok(SwipeResponse {
-                decision,
-                matched: false,
-                r#match: None,
-            });
-        }
-        let created = self
-            .matches
-            .create_from_mutual_like(actor_id, target_id)
-            .await
-            .map_err(DiscoveryError::Match)?;
         Ok(SwipeResponse {
             decision,
-            matched: true,
-            r#match: Some(created),
+            matched: matched.is_some(),
+            r#match: matched.map(|m| m.0),
         })
     }
 
@@ -326,6 +271,7 @@ impl DiscoveryService {
 
 fn repository_error(error: DiscoveryStoreError) -> DiscoveryError {
     match error {
+        DiscoveryStoreError::Match(err) => DiscoveryError::Match(err.into()),
         DiscoveryStoreError::NotReady => DiscoveryError::NotReady,
         DiscoveryStoreError::CandidateNotFound => DiscoveryError::CandidateNotFound,
         DiscoveryStoreError::Database(error) => DiscoveryError::Database(error),
@@ -338,6 +284,7 @@ fn repository_error(error: DiscoveryStoreError) -> DiscoveryError {
 
 fn swipe_error(error: DiscoveryStoreError) -> DiscoveryError {
     match error {
+        DiscoveryStoreError::Match(err) => DiscoveryError::Match(err.into()),
         DiscoveryStoreError::NotReady => DiscoveryError::NotReady,
         DiscoveryStoreError::CandidateNotFound => DiscoveryError::CandidateNotFound,
         DiscoveryStoreError::AccountActivity(error) => DiscoveryError::AccountActivity(error),

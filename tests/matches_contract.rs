@@ -203,18 +203,6 @@ impl FakeMatchStore {
 }
 
 impl MatchStore for FakeMatchStore {
-    fn create(&self, _record: MatchRecord) -> MatchStoreFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn find_by_pair(
-        &self,
-        _user1_id: Uuid,
-        _user2_id: Uuid,
-    ) -> MatchStoreFuture<'_, Option<MatchRecord>> {
-        Box::pin(async { Ok(None) })
-    }
-
     fn list_for_user(
         &self,
         _user_id: Uuid,

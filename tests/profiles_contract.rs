@@ -532,6 +532,22 @@ async fn missing_catalog_does_not_expose_placeholders_or_record_grants() {
         );
     }
     assert!(store.state.lock().unwrap().last_consent_changes.is_empty());
+    let response=app.clone().oneshot(request("PUT","/api/users/me/consents",Some(&tokens.access_token),r#"{"consents":[{"consent_type":"location_consent","granted":false},{"consent_type":"sensitive_data_consent","granted":true}]}"#)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(store.state.lock().unwrap().last_consent_changes.is_empty());
+    let response = app
+        .oneshot(request(
+            "PUT",
+            "/api/users/me/consents",
+            Some(&tokens.access_token),
+            r#"{"consents":[{"consent_type":"location_consent","granted":false}]}"#,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let state = store.state.lock().unwrap();
+    assert_eq!(state.last_consent_changes.len(), 1);
+    assert!(state.last_consent_changes[0].document_version.is_none());
 }
 
 #[tokio::test]
@@ -1123,8 +1139,8 @@ async fn consent_payload_rules_and_version_assignment_are_preserved() {
     assert_eq!(state.last_consent_changes.len(), 1);
     assert!(!state.last_consent_changes[0].document_confirmed);
     assert_eq!(
-        state.last_consent_changes[0].document_version,
-        "sensitive-v1"
+        state.last_consent_changes[0].document_version.as_deref(),
+        Some("sensitive-v1")
     );
 }
 

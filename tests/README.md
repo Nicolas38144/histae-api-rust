@@ -132,6 +132,7 @@ avant toute modification des exclusions.
 | OTP et plafonds SMS | `otp_sweego_contract`, `otp_delivery`, `sms_safety_postgres` | [Protection SMS](../docs/features/sms-safety.md) |
 | Numéros publics et exceptions | `phone_blocklist_postgres` | [Politique SMS](../docs/features/phone-blocklist.md) |
 | Sessions et reprise de refresh | `mobile_auth_contract`, `mobile_identity` | [Reprise des sessions](../docs/features/refresh-recovery.md) |
+| Identité et permissions admin | `route_inventory`, `moderation_postgres`, `administration_reports_postgres`, `outbox_postgres` | [Matrice et session](../docs/api/admin-permissions.md) |
 | Publication légale | `profiles_contract`, `outbox_postgres` (deux instances HTTP, WebAuthn), `postgres_roles.sql`, `verify-migration-copy.sh --fixture-v5` | [Migration et publication](../docs/database/adoption.md) |
 | Profil, consentements et langues | `profiles_contract`, `profiles_postgres`, `localization_postgres` | [Internationalisation](../docs/api/internationalization.md) |
 | Feed, pause et exclusions | `discovery_contract`, `discovery_postgres` | [Contrat HTTP](../docs/api/http-contract.md#decouverte-matchs-et-messages) |
@@ -143,6 +144,20 @@ avant toute modification des exclusions.
 | SQL et outbox | `query_performance_postgres`, `outbox_postgres`, `maintenance_outbox_postgres` | [Base de données](../docs/database/database.md) |
 
 <a id="mode-pause"></a>
+
+### Reproduire les scénarios de la migration 009
+
+Utiliser le [lanceur PostgreSQL isolé](../scripts/verify-continuation-postgres.py) avec un migrateur à jour. Les premières suites utilisent le rôle applicatif. La suite outbox travaille dans sa propre base jetable, où elle simule notamment un échec d’écriture d’événement. Elle ne doit jamais viser un service réel.
+
+```bash
+cargo build --locked --bin db-migrate
+python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate \
+  --test administration_reports_postgres --test moderation_postgres \
+  --test discovery_postgres --test profiles_postgres --test outbox_postgres
+cargo test --locked --test route_inventory --test profiles_contract --test discovery_contract
+```
+
+La [procédure de restauration 008](../docs/database/adoption.md) vérifie séparément les preuves, les modes de compatibilité et le second passage du migrateur.
 
 ### Vérifier la pause de découverte
 

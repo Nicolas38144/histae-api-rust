@@ -32,6 +32,8 @@ pub struct BootstrapRow {
 
 #[derive(Clone, Debug)]
 pub struct ChallengeRow {
+    pub created_at: DateTime<Utc>,
+    pub initiating_session_id: Option<Uuid>,
     pub ceremony_state: Vec<u8>,
 }
 
@@ -76,6 +78,7 @@ pub struct NewCredential {
 
 #[derive(Clone, Debug)]
 pub struct NewSession {
+    pub challenge_created_at: DateTime<Utc>,
     pub token_hash: [u8; 32],
     pub idle_expires_at: DateTime<Utc>,
     pub absolute_expires_at: DateTime<Utc>,

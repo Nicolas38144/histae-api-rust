@@ -1,6 +1,7 @@
 use crate::localization::http::Locale;
 use axum::extract::Extension;
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
@@ -120,7 +121,7 @@ async fn update_consents(
     Extension(ClientIp(client_ip)): Extension<ClientIp>,
     headers: HeaderMap,
     ValidatedJson(body): ValidatedJson<UpdateConsentsBody>,
-) -> Result<Json<ConsentState>, ApiError> {
+) -> Result<Response, ApiError> {
     let user_agent = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
@@ -137,7 +138,10 @@ async fn update_consents(
             locale.language,
         )
         .await
-        .map(Json)
+        .map(|state| match state {
+            Some(state) => Json(state).into_response(),
+            None => StatusCode::NO_CONTENT.into_response(),
+        })
         .map_err(profile_error)
 }
 

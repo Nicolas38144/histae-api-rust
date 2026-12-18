@@ -16,6 +16,7 @@ pub type AdminStoreFuture<'a, T> =
 
 #[derive(Clone, Debug)]
 pub struct NewChallenge {
+    pub initiating_session_id: Option<Uuid>,
     pub purpose: ChallengePurpose,
     pub challenge_hash: [u8; 32],
     pub ceremony_state: Vec<u8>,
@@ -52,7 +53,8 @@ pub trait AdminAuthStore: Send + Sync {
     ) -> AdminStoreFuture<'_, Option<ActiveSessionRow>>;
     fn add_credential(
         &self,
-        user_id: Uuid,
+        actor: super::service::AuthenticatedAdmin,
+        recent_ms: i64,
         credential: NewCredential,
     ) -> AdminStoreFuture<'_, bool>;
     fn complete_authentication(
@@ -67,7 +69,7 @@ pub trait AdminAuthStore: Send + Sync {
     fn active_session(
         &self,
         token_hash: [u8; 32],
-        idle_ttl_millis: i64,
+        idle_ttl_millis: Option<i64>,
     ) -> AdminStoreFuture<'_, Option<ActiveSessionRow>>;
     fn revoke_session(&self, user_id: Uuid, session_id: Uuid) -> AdminStoreFuture<'_, ()>;
     fn revoke_other_sessions(

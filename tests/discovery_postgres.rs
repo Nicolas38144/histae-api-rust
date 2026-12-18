@@ -2,8 +2,7 @@
 
 #[path = "support/match_actor.rs"]
 mod match_actor;
-#[path = "support/match_session.rs"]
-mod match_session;
+
 use match_actor::actor;
 
 use std::env;
@@ -22,9 +21,9 @@ use histae_api_rust::discovery::store::{DiscoveryRepository, SwipeStore};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::infra::postgres_locks::AccountActivityPool;
 use histae_api_rust::matches::pg::{PgMatchMessageRepository, PgMatchRepository};
-use histae_api_rust::matches::service::{MatchService, NoopMatchEventPublisher};
+use histae_api_rust::matches::service::NoopMatchEventPublisher;
 use histae_api_rust::privacy::maintenance::PrivacyMaintenanceRepository;
-use histae_api_rust::profiles::service::{ProfilePhotoUrlFuture, ProfilePhotoUrlProvider};
+
 use histae_api_rust::shared::clock::SystemClock;
 use uuid::Uuid;
 
@@ -78,106 +77,9 @@ fn postgres_config() -> Result<PostgresConfig, FixtureError> {
     })
 }
 
-#[derive(Clone, Copy)]
-struct NoPhotoUrls;
-
-impl ProfilePhotoUrlProvider for NoPhotoUrls {
-    fn url_for_key(&self, _object_key: Option<String>) -> ProfilePhotoUrlFuture<'_> {
-        Box::pin(async { Ok(None) })
-    }
-}
-
-async fn ready_user(
-    database: &Database,
-    user_id: Uuid,
-    ordinal: i32,
-    latitude: f64,
-) -> Result<(), DatabaseError> {
-    let mut connection = database.acquire().await?;
-    sqlx::query(
-        "INSERT INTO user_account
-         (user_id, role, phone_number_hash, phone_number_encrypted)
-         VALUES ($1, 'user', $2, $3)",
-    )
-    .bind(user_id)
-    .bind(format!("s19-{user_id}"))
-    .bind(Vec::<u8>::new())
-    .execute(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    match_session::open_session(&mut connection, user_id)
-        .await
-        .map_err(map_sqlx_error)?;
-    let sex = if ordinal % 2 == 0 { "female" } else { "male" };
-    sqlx::query(
-        "INSERT INTO user_profile (user_id, firstname, birthdate, sex, bio)
-         VALUES ($1, $2, DATE '1990-01-01', $3, 'Approved S19 biography')",
-    )
-    .bind(user_id)
-    .bind(format!("S19 {ordinal}"))
-    .bind(sex)
-    .execute(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    sqlx::query(
-        "INSERT INTO user_preferences (user_id, min_age, max_age, max_distance_km, looking_for)
-         VALUES ($1, 18, 99, 500, 'both')",
-    )
-    .bind(user_id)
-    .execute(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    sqlx::query(
-        "INSERT INTO user_presence (user_id, latitude, longitude, is_location_fresh, updated_at)
-         VALUES ($1, $2, 2.3522, true, clock_timestamp())",
-    )
-    .bind(user_id)
-    .bind(latitude)
-    .execute(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    let photo_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO user_photo
-         (id, user_id, object_key, status, mime_type, size_bytes, width, height, sha256)
-         VALUES ($1,$2,$3,'ready','image/webp',128,32,32,$4)",
-    )
-    .bind(photo_id)
-    .bind(user_id)
-    .bind(format!("profile-photos/{user_id}/{photo_id}.webp"))
-    .bind(vec![7_u8; 32])
-    .execute(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    sqlx::query(
-        "INSERT INTO content_moderation_case
-         (id,user_id,content_type,photo_id,status,policy_version)
-         VALUES ($1,$2,'photo',$3,'approved','photo-discovery-test')",
-    )
-    .bind(Uuid::new_v4())
-    .bind(user_id)
-    .bind(photo_id)
-    .execute(&mut *connection)
-    .await
-    .map_err(map_sqlx_error)?;
-    for consent_type in [
-        "terms_of_service_acceptance",
-        "privacy_notice_acknowledgement",
-        "sensitive_data_consent",
-        "location_consent",
-    ] {
-        sqlx::query(
-            "INSERT INTO user_consent (user_id, consent_type, granted, document_version)
-             VALUES ($1, $2, true, public.fct_legal_version($2))",
-        )
-        .bind(user_id)
-        .bind(consent_type)
-        .execute(&mut *connection)
-        .await
-        .map_err(map_sqlx_error)?;
-    }
-    Ok(())
-}
+#[path = "support/discovery_fixture.rs"]
+mod discovery_fixture;
+use discovery_fixture::ready_user;
 
 async fn cleanup(database: &Database, users: &[Uuid]) -> Result<(), DatabaseError> {
     let mut connection = database.acquire().await?;
@@ -219,17 +121,10 @@ async fn services(
     let database = Database::connect(config).await?;
     let activity = AccountActivityPool::connect(config).await?;
     let swipes = PgSwipeStore::new(database.clone(), activity.clone());
-    let matches = MatchService::new(
-        Arc::new(PgMatchRepository::new(database.clone())),
-        Arc::new(PgMatchMessageRepository::new(database.clone())),
-        Arc::new(NoPhotoUrls),
-        Arc::new(NoopMatchEventPublisher),
-        Arc::new(SystemClock),
-    );
     let service = DiscoveryService::new(
         Arc::new(PgDiscoveryRepository::new(database.clone())),
         Arc::new(swipes.clone()),
-        Arc::new(matches),
+        Arc::new(NoopMatchEventPublisher),
         FeedCursorCodec::new(
             &SecretString::new("test-cursor-secret-0123456789abcdef".to_owned()),
             Arc::new(SystemClock),
@@ -728,7 +623,7 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         let withdrawn = VersionedConsentChange {
             document_confirmed: false,
             consent_type: ConsentType::LocationConsent, granted: false,
-            document_version: "location-v1".into(),
+            document_version: None,
             document_language: Language::Fr,
         };
         let (write, withdrawal) = tokio::join!(
@@ -785,6 +680,8 @@ async fn polar_feed_preserves_exact_radius_and_live_eligibility_checks()
         assert!(repository.candidate_batch(viewer, 1, None, Some(beyond_target_radius)).await?.is_empty());
 
         for (reject, restore) in [
+            ("UPDATE user_consent SET document_version='old' WHERE user_id=$1 AND consent_type='terms_of_service_acceptance'", "UPDATE user_consent SET document_version='terms-v1' WHERE user_id=$1 AND consent_type='terms_of_service_acceptance'"),
+            ("UPDATE user_consent SET document_version='old' WHERE user_id=$1 AND consent_type='privacy_notice_acknowledgement'", "UPDATE user_consent SET document_version='privacy-v1' WHERE user_id=$1 AND consent_type='privacy_notice_acknowledgement'"),
             ("UPDATE user_account SET is_banned = true WHERE user_id = $1", "UPDATE user_account SET is_banned = false WHERE user_id = $1"),
             ("UPDATE user_consent SET document_version = 'old' WHERE user_id = $1 AND consent_type = 'sensitive_data_consent'", "UPDATE user_consent SET document_version = 'sensitive-v1' WHERE user_id = $1 AND consent_type = 'sensitive_data_consent'"),
             ("UPDATE user_consent SET withdrawn_at = clock_timestamp() WHERE user_id = $1 AND consent_type = 'location_consent'", "UPDATE user_consent SET withdrawn_at = NULL WHERE user_id = $1 AND consent_type = 'location_consent'"),
@@ -823,7 +720,23 @@ async fn simultaneous_mutual_likes_create_one_match_and_keep_decisions_immutable
             service.swipe(match_actor::actor(second), first, SwipeDecision::Like),
         );
         let outcomes = [left?, right?];
-        assert!(outcomes.iter().any(|outcome| outcome.matched));
+        assert_eq!(outcomes.iter().filter(|outcome| outcome.matched).count(),1);
+        let id=outcomes.iter().find_map(|o|o.r#match.as_ref()).unwrap().id;
+        assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM match_state WHERE match_id=$1").bind(id).fetch_one(database.acquire().await?.as_mut()).await?,2);
+        use histae_api_rust::matches::store::MatchStore;
+        let repo=PgMatchRepository::new(database.clone());
+        assert!(repo.list_for_user(first,20,0,None).await?[0].other_sex.is_some());
+        for mutation in [
+            "UPDATE user_consent SET document_version='old' WHERE user_id=$1 AND consent_type='sensitive_data_consent'",
+            "UPDATE user_consent SET withdrawn_at=now() WHERE user_id=$1 AND consent_type='sensitive_data_consent'",
+            "DELETE FROM user_consent WHERE user_id=$1 AND consent_type='sensitive_data_consent'",
+        ]{
+            sqlx::query(mutation).bind(second).execute(database.acquire().await?.as_mut()).await?;
+            let items=repo.list_for_user(first,20,0,None).await?;
+            assert_eq!(items.len(),1);
+            assert!(items[0].other_sex.is_none());
+            assert!(sqlx::query_scalar::<_,bool>("SELECT sex IS NOT NULL FROM user_profile WHERE user_id=$1").bind(second).fetch_one(database.acquire().await?.as_mut()).await?);
+        }
         let mut connection = database.acquire().await?;
         let count: i64 = sqlx::query_scalar(
             "SELECT count(*)::bigint FROM match_init
@@ -944,16 +857,9 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
                 MessageCreationResult::Available(_)
             ));
         }
-        let creator = MatchService::new(
-            Arc::new(matches),
-            Arc::new(PgMatchMessageRepository::new(database.clone())),
-            Arc::new(NoPhotoUrls),
-            Arc::new(NoopMatchEventPublisher),
-            Arc::new(SystemClock),
-        );
         assert!(
-            creator
-                .create_from_mutual_like(users[0], users[2])
+            service
+                .swipe(actor(users[2]), users[0], SwipeDecision::Like)
                 .await
                 .is_err()
         );
@@ -980,8 +886,8 @@ async fn paused_profiles_are_filtered_and_atomic_writes_preserve_existing_matche
 #[tokio::test]
 async fn writes_wait_for_a_concurrent_pause_and_recheck_both_participants()
 -> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::discovery::service::DiscoveryError;
     use histae_api_rust::discovery::store::DiscoveryStoreError;
-    use histae_api_rust::matches::service::MatchError;
 
     let (database, activity, service, swipes) = services(&postgres_config()?).await?;
     let users = [Uuid::new_v4(), Uuid::new_v4()];
@@ -998,18 +904,17 @@ async fn writes_wait_for_a_concurrent_pause_and_recheck_both_participants()
                     .execute(&mut *pausing)
                     .await?;
                 let pending = if create_match {
-                    let creator = MatchService::new(
-                        Arc::new(PgMatchRepository::new(database.clone())),
-                        Arc::new(PgMatchMessageRepository::new(database.clone())),
-                        Arc::new(NoPhotoUrls),
-                        Arc::new(NoopMatchEventPublisher),
-                        Arc::new(SystemClock),
-                    );
+                    let service = service.clone();
                     tokio::spawn(async move {
-                        matches!(
-                            creator.create_from_mutual_like(users[0], users[1]).await,
-                            Err(MatchError::CandidateNotFound)
-                        )
+                        let expected = if paused_user == users[0] {
+                            DiscoveryError::NotReady
+                        } else {
+                            DiscoveryError::CandidateNotFound
+                        };
+                        service
+                            .swipe(actor(users[0]), users[1], SwipeDecision::Like)
+                            .await
+                            == Err(expected)
                     })
                 } else {
                     let swipes = swipes.clone();
@@ -1146,5 +1051,45 @@ async fn review_accounts_are_isolated_in_discovery_and_swipes()
     database.close().await;
     result?;
     cleaned?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdrawing_during_reciprocal_like_prevents_both_writes()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::discovery::service::DiscoveryError;
+    use sqlx::Connection;
+    let (db, activity, service, _) = services(&postgres_config()?).await?;
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    ready_user(&db, a, 1, 48.85).await?;
+    ready_user(&db, b, 2, 48.85).await?;
+    assert!(
+        !service
+            .swipe(actor(a), b, SwipeDecision::Like)
+            .await?
+            .matched
+    );
+    let mut c = db.acquire().await?;
+    let mut tx = c.begin().await?;
+    sqlx::query("SELECT user_id FROM user_account WHERE user_id=$1 FOR UPDATE")
+        .bind(a)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE user_consent SET withdrawn_at=clock_timestamp() WHERE user_id=$1 AND consent_type='location_consent'").bind(a).execute(&mut *tx).await?;
+    let pending = service.swipe(actor(b), a, SwipeDecision::Like);
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(120), &mut pending)
+            .await
+            .is_err()
+    );
+    tx.commit().await?;
+    assert_eq!(pending.await, Err(DiscoveryError::CandidateNotFound));
+    assert!(sqlx::query_scalar::<_,bool>("SELECT NOT EXISTS(SELECT FROM match_init WHERE $1 IN(user1_id,user2_id)) AND NOT EXISTS(SELECT FROM swipe_decision WHERE actor_id=$1)").bind(b).fetch_one(&mut *c).await?);
+    drop(c);
+    cleanup(&db, &[a, b]).await?;
+    activity.close().await;
+    db.close().await;
     Ok(())
 }

@@ -171,7 +171,7 @@ async fn moderation_and_photo_routes_accept_older_sessions_but_keep_origin_and_c
             .merge(photos_http::routes(AdminPhotoHttpState::new(AdminPhotoService::new(Arc::new(PgAdminPhotoRepository::new(database.clone(), outbox)), Arc::new(SystemClock))), auth.clone()))
             .merge(auth_http::routes(auth));
         // Use inert health probes to focus on the real guards and session lookup.
-        let routes: axum::Router = routes.with_state::<()>(http_fixture_state()?);
+        let routes: axum::Router = histae_api_rust::http::build_router(routes, http_fixture_state()?);
         let cases = [
             ("PATCH", format!("/api/admin/content-moderation/{}", Uuid::new_v4()), r#"{"version":1,"decision":"approved","reason":"Manual verification"}"#, 404, "moderation_case_not_found"),
             ("POST", format!("/api/admin/photo-reconciliation/{}/retry", Uuid::new_v4()), r#"{"reason":"Manual verification"}"#, 404, "photo_not_found"),

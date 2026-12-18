@@ -13,12 +13,12 @@ use crate::{
     config::LegalConfig,
     http::{
         error::ApiError,
-        extract::{ApiDto, ValidatedJson},
+        extract::{ApiDto, ValidatedJson, ValidatedQuery},
         router::HttpState,
     },
     identity::{
+        admin::http::require_superadmin,
         admin::http::{AdminAuthHttpState, AdminIdentity, RecentAdminIdentity},
-        admin_role::AdminRole,
     },
     infra::postgres::Database,
 };
@@ -51,20 +51,30 @@ pub fn routes(
             "/api/admin/legal/documents/review-reference",
             patch(update_review_reference),
         )
+        .route(
+            "/api/admin/legal/documents/explicit-mode",
+            patch(change_mode),
+        )
+        .route(
+            "/api/admin/legal/documents/publications",
+            get(publication_history),
+        )
+        .route(
+            "/api/admin/legal/documents/review-references",
+            get(correction_history),
+        )
         .layer(Extension(state))
         .layer(Extension(auth))
 }
 
-pub(super) type AdminEdition = (String, String, Option<NaiveDate>, Option<String>);
+pub(super) type AdminEdition = (String, String, Option<NaiveDate>, Option<String>, bool);
 
 async fn admin_documents(
     AdminIdentity(actor): AdminIdentity,
     Extension(state): Extension<PublicationState>,
     locale: crate::localization::http::Locale,
 ) -> Result<axum::Json<serde_json::Value>, ApiError> {
-    if actor.role != AdminRole::Superadmin {
-        return Err(forbidden());
-    }
+    require_superadmin(&actor)?;
     let editions = state.repository.admin_editions().await?;
     let language = locale.anonymous().language;
     let documents = ConsentType::ALL.map(|kind| {
@@ -74,6 +84,7 @@ async fn admin_documents(
             "consent_type": kind,
             "required_document_version": row.map(|e| &e.1),
             "document_date": row.and_then(|e| e.2),
+            "require_explicit":row.is_none_or(|e|e.4),
             "review_reference": row.and_then(|e| e.3.as_ref()),
             "document_language": language,
             "document_url": url
@@ -165,9 +176,7 @@ async fn publish(
     Extension(state): Extension<PublicationState>,
     ValidatedJson(body): ValidatedJson<Publication>,
 ) -> Result<StatusCode, ApiError> {
-    if actor.role != AdminRole::Superadmin {
-        return Err(forbidden());
-    }
+    require_superadmin(&actor)?;
     let status = state
         .repository
         .publish_document(&actor, state.recent_ms, &body)
@@ -180,9 +189,7 @@ async fn update_review_reference(
     Extension(state): Extension<PublicationState>,
     ValidatedJson(body): ValidatedJson<ReviewReferenceUpdate>,
 ) -> Result<StatusCode, ApiError> {
-    if actor.role != AdminRole::Superadmin {
-        return Err(forbidden());
-    }
+    require_superadmin(&actor)?;
     let status = state
         .repository
         .update_review_reference(&actor, state.recent_ms, &body)
@@ -210,6 +217,11 @@ fn write_response(status: &str) -> Result<StatusCode, ApiError> {
             "legal_document_version_conflict",
             "Reload the document and check the published version.",
         )),
+        "mode_conflict" => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "legal_explicit_mode_conflict",
+            "Reload the document and check its consent mode.",
+        )),
         "reference_conflict" => Err(ApiError::new(
             StatusCode::CONFLICT,
             "legal_review_reference_conflict",
@@ -224,10 +236,135 @@ fn write_response(status: &str) -> Result<StatusCode, ApiError> {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ModeChange {
+    pub consent_type: ConsentType,
+    pub expected_version: String,
+    pub expected_require_explicit: bool,
+    pub require_explicit: bool,
+    pub reason: String,
+    #[serde(default)]
+    pub confirm_disable: bool,
+}
+impl ApiDto for ModeChange {
+    fn is_valid(&self) -> bool {
+        valid_version(&self.expected_version)
+            && self.expected_require_explicit != self.require_explicit
+            && self.confirm_disable != self.require_explicit
+            && (3..=1000).contains(&self.reason.trim().chars().count())
+            && !self.reason.chars().any(char::is_control)
+    }
+}
+async fn change_mode(
+    RecentAdminIdentity(actor): RecentAdminIdentity,
+    Extension(state): Extension<PublicationState>,
+    ValidatedJson(body): ValidatedJson<ModeChange>,
+) -> Result<StatusCode, ApiError> {
+    require_superadmin(&actor)?;
+    let status = state
+        .repository
+        .change_mode(&actor, state.recent_ms, &body)
+        .await?;
+    write_response(&status)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryPage {
+    limit: Option<i32>,
+    cursor: Option<String>,
+}
+impl ApiDto for HistoryPage {
+    const ERROR_CODE: &'static str = "invalid_history_page";
+    fn is_valid(&self) -> bool {
+        (1..=100).contains(&self.limit.unwrap_or(20))
+            && self
+                .cursor
+                .as_deref()
+                .is_none_or(|c| (1..=160).contains(&c.len()))
+    }
+}
+type HistoryResponse = Result<axum::Json<serde_json::Value>, ApiError>;
+async fn publication_history(
+    AdminIdentity(actor): AdminIdentity,
+    Extension(state): Extension<PublicationState>,
+    ValidatedQuery(page): ValidatedQuery<HistoryPage>,
+) -> HistoryResponse {
+    history(actor, state, page, false).await
+}
+async fn correction_history(
+    AdminIdentity(actor): AdminIdentity,
+    Extension(state): Extension<PublicationState>,
+    ValidatedQuery(page): ValidatedQuery<HistoryPage>,
+) -> HistoryResponse {
+    history(actor, state, page, true).await
+}
+async fn history(
+    actor: crate::identity::admin::service::AuthenticatedAdmin,
+    state: PublicationState,
+    page: HistoryPage,
+    corrections: bool,
+) -> HistoryResponse {
+    require_superadmin(&actor)?;
+    if let Some(key) = page.cursor.as_deref() {
+        let valid = if corrections {
+            uuid::Uuid::try_parse(key).is_ok_and(|id| id.to_string() == key)
+        } else {
+            let parts = key.split(':').collect::<Vec<_>>();
+            matches!(parts.as_slice(),[time,kind,edition] if time.len()==20 && time.bytes().all(|c|c.is_ascii_digit()) && ConsentType::ALL.iter().any(|k|k.as_str()==*kind) && valid_version(edition))
+        };
+        if !valid {
+            return Err(ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_history_page",
+                "Invalid history cursor.",
+            ));
+        }
+    }
+    let limit = page.limit.unwrap_or(20);
+    let mut rows = state
+        .repository
+        .legal_history(&actor, corrections, page.cursor, limit + 1)
+        .await?;
+    let more = rows.len() > limit as usize;
+    rows.truncate(limit as usize);
+    let next = if more {
+        rows.last().map(|r| r.1.clone())
+    } else {
+        None
+    };
+    let items = rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+    Ok(axum::Json(
+        serde_json::json!({"items":items,"next_cursor":next}),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn relaxing_explicit_consent_requires_confirmation_and_a_reason() {
+        let mut change: ModeChange = serde_json::from_value(json!({
+            "consent_type":"location_consent", "expected_version":"v1",
+            "expected_require_explicit":true, "require_explicit":false, "reason":"Legacy client"
+        }))
+        .unwrap();
+        assert!(!change.is_valid());
+        change.confirm_disable = true;
+        assert!(change.is_valid());
+        change.reason = "  ".into();
+        assert!(!change.is_valid());
+        change.reason = "Legacy client".into();
+        change.expected_require_explicit = false;
+        assert!(!change.is_valid());
+        change.require_explicit = true;
+        assert!(!change.is_valid());
+        change.confirm_disable = false;
+        assert!(change.is_valid());
+    }
 
     #[test]
     fn correction_requires_a_version_and_an_explicit_previous_reference() {

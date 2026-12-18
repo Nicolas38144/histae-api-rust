@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Histae API Rust",
-    "description": "Collection issue de docs/api/http-contract.md (156 routes). Importer dans Postman, régler baseUrl sur http://IP_DU_SERVEUR:PORT_API pour un accès réseau local, puis renseigner les variables. Parcours mobile : OTP send, OTP verify, consentements, profil. Les réponses OTP verify et refresh alimentent accessToken et refreshToken. Les sessions admin utilisent adminCookie (valeur complète « nom=valeur ») et adminOrigin ; une preuve WebAuthn réelle est nécessaire pour se connecter. Les webhooks exigent de vraies signatures. Les requêtes marquées ⚠️ ont des effets réels : ne pas lancer toute la collection avec Collection Runner. Ne pas exporter la collection après tests si elle contient des tokens. Contrat détaillé : docs/api/http-contract.md.",
+    "description": "Collection issue de docs/api/http-contract.md (164 routes). Importer dans Postman, régler baseUrl sur http://IP_DU_SERVEUR:PORT_API pour un accès réseau local, puis renseigner les variables. Parcours mobile : OTP send, OTP verify, consentements, profil. Les réponses OTP verify et refresh alimentent accessToken et refreshToken. Les sessions admin utilisent adminCookie (valeur complète « nom=valeur ») et adminOrigin ; une preuve WebAuthn réelle est nécessaire pour se connecter. Les webhooks exigent de vraies signatures. Les requêtes marquées ⚠️ ont des effets réels : ne pas lancer toute la collection avec Collection Runner. Ne pas exporter la collection après tests si elle contient des tokens. Contrat détaillé : docs/api/http-contract.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -3064,6 +3064,32 @@
               "response": []
             },
             {
+              "name": "POST /api/admin/auth/session/activity",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/auth/session/activity",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Activité humaine uniquement. Renouvelle le délai d’inactivité dans la limite absolue."
+              },
+              "response": []
+            },
+            {
               "name": "GET /api/admin/auth/events",
               "request": {
                 "method": "GET",
@@ -4178,6 +4204,50 @@
               "response": []
             },
             {
+              "name": "GET /api/admin/legal/documents/publications",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/publications?limit=20",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Publications. Superadmin uniquement. Ajouter cursor avec la valeur next_cursor pour la suite."
+              },
+              "response": []
+            },
+            {
+              "name": "GET /api/admin/legal/documents/review-references",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/review-references?limit=20",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Corrections de référence. Superadmin uniquement. Ajouter cursor avec la valeur next_cursor pour la suite."
+              },
+              "response": []
+            },
+            {
               "name": "⚠️ PATCH /api/admin/legal/documents",
               "request": {
                 "method": "PATCH",
@@ -4246,6 +4316,45 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"expected_review_reference\": \"{{currentLegalReviewReference}}\",\n  \"review_reference\": \"{{legalReviewReference}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "⚠️ PATCH /api/admin/legal/documents/explicit-mode",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/explicit-mode",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Active le mode strict. Superadmin récent. Relire la version et le mode avant toute modification. La désactivation exige confirm_disable à true.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"expected_require_explicit\": false,\n  \"require_explicit\": true,\n  \"reason\": \"Compatibilité des applications vérifiée\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"

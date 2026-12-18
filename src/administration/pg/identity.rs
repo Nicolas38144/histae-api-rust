@@ -17,31 +17,16 @@ impl super::PgAdministrationStore {
         self.database
             .transaction(move |connection| {
                 Box::pin(async move {
-                    // Serialize with profile creation, consent withdrawal, deletion and
-                    // role changes. Stable ordering also covers corrections of oneself.
-                    let accounts = sqlx::query_as::<_, (Uuid, String, bool)>(
-                        "SELECT user_id, role, is_banned FROM user_account
-                     WHERE user_id = ANY($1::uuid[]) AND deleted_at IS NULL
-                     ORDER BY user_id FOR UPDATE",
-                    )
-                    .bind(vec![actor_id, target_id])
-                    .fetch_all(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                    let Some((_, current_role, is_banned)) =
-                        accounts.iter().find(|(id, ..)| *id == actor_id)
-                    else {
-                        return Ok(IdentityCorrectionResult::Forbidden);
-                    };
-                    if current_role != actor_role.as_str() || *is_banned {
+                    let accounts = super::lock_accounts(connection, actor_id, target_id).await?;
+                    if !accounts.authorized(actor_id, actor_role) {
                         return Ok(IdentityCorrectionResult::Forbidden);
                     }
-                    let Some((_, target_role, _)) =
-                        accounts.iter().find(|(id, ..)| *id == target_id)
-                    else {
+                    let Some(target) = accounts.find(target_id) else {
                         return Ok(IdentityCorrectionResult::NotFound);
                     };
-                    if actor_role == AdminRole::Admin && target_role != "user" {
+                    if actor_role == AdminRole::Admin
+                        && target.role != crate::administration::domain::AdminUserRole::User
+                    {
                         return Ok(IdentityCorrectionResult::Forbidden);
                     }
                     let profile: Option<Uuid> = sqlx::query_scalar(

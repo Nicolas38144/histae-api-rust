@@ -3,7 +3,7 @@ mod continuation;
 pub mod credits;
 mod inactivity;
 mod maintenance;
-mod matches;
+pub(crate) mod matches;
 mod messages;
 mod reminders;
 mod reveal;

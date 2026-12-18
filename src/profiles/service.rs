@@ -296,7 +296,7 @@ impl ProfileService {
         ip_address: String,
         user_agent: String,
         language: Language,
-    ) -> Result<ConsentState, ProfileError> {
+    ) -> Result<Option<ConsentState>, ProfileError> {
         let user_id = actor.user_id();
         let unique = changes
             .iter()
@@ -310,13 +310,27 @@ impl ProfileService {
         {
             return Err(ProfileError::InvalidConsentPayload);
         }
-        let documents = self.legal_documents(language).await?;
+        let withdrawals_only = changes.iter().all(|change| !change.granted);
+        let documents = if withdrawals_only {
+            Vec::new()
+        } else {
+            self.legal_documents(language).await?
+        };
         let explicit = changes
             .iter()
             .any(|change| change.document_version.is_some() || change.document_language.is_some());
         let mut versioned = changes
             .into_iter()
             .map(|change| {
+                if !change.granted {
+                    return Ok(VersionedConsentChange {
+                        consent_type: change.consent_type,
+                        granted: false,
+                        document_confirmed: false,
+                        document_version: None,
+                        document_language: language,
+                    });
+                }
                 let document = documents
                     .iter()
                     .find(|d| d.consent_type == change.consent_type)
@@ -333,7 +347,7 @@ impl ProfileService {
                     document_confirmed: explicit && change.granted,
                     consent_type: change.consent_type,
                     granted: change.granted,
-                    document_version: document.required_document_version.clone(),
+                    document_version: Some(document.required_document_version.clone()),
                     document_language: document.document_language,
                 })
             })
@@ -347,7 +361,17 @@ impl ProfileService {
         {
             return Err(ProfileError::AccountNotFound);
         }
-        self.consents_in(user_id, language).await
+        match self.consents_in(user_id, language).await {
+            Ok(state) => Ok(Some(state)),
+            // The withdrawal is already committed. Never synthesize a catalogue
+            // or report a failed write solely because read-back failed.
+            Err(ProfileError::CatalogueIncomplete | ProfileError::Database(_))
+                if withdrawals_only =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
     }
 
     fn apply_write(&self, outcome: WriteOutcome) -> Result<(), ProfileError> {

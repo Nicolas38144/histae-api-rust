@@ -74,134 +74,117 @@ impl PgMatchRepository {
     }
 }
 
-impl PgMatchRepository {}
+pub(crate) async fn insert_match(
+    connection: &mut PgConnection,
+    record: &MatchRecord,
+) -> Result<(), MatchStoreError> {
+    let inserted = sqlx::query(
+        "INSERT INTO match_init
+     (id, user1_id, user2_id, status, expires_at, purge_after,
+      continuation_initiator_id, created_at, last_message_at)
+     SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+     FROM user_account AS first_account
+     JOIN user_account AS second_account ON second_account.user_id = $3
+     WHERE first_account.user_id = $2
+       AND first_account.deleted_at IS NULL
+       AND first_account.is_banned = false
+       AND second_account.deleted_at IS NULL
+       AND second_account.is_banned = false
+       AND first_account.is_review_account = second_account.is_review_account
+       AND NOT EXISTS (
+         SELECT 1 FROM user_block
+         WHERE (blocker_id = $2 AND blocked_id = $3)
+            OR (blocker_id = $3 AND blocked_id = $2)
+       )",
+    )
+    .bind(record.id)
+    .bind(record.user1_id)
+    .bind(record.user2_id)
+    .bind(record.status.as_str())
+    .bind(record.expires_at)
+    .bind(record.purge_after)
+    .bind(record.continuation_initiator_id)
+    .bind(record.created_at)
+    .bind(record.last_message_at)
+    .execute(&mut *connection)
+    .await
+    .map_err(|error| {
+        if error.as_database_error().and_then(|db| db.constraint())
+            == Some("match_init_user1_id_user2_id_key")
+        {
+            MatchStoreError::PairExists
+        } else {
+            MatchStoreError::Database(map_sqlx_error(error))
+        }
+    })?;
+    if inserted.rows_affected() != 1 {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+           SELECT 1 FROM user_block
+           WHERE (blocker_id = $1 AND blocked_id = $2)
+              OR (blocker_id = $2 AND blocked_id = $1)
+         )",
+        )
+        .bind(record.user1_id)
+        .bind(record.user2_id)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
+        return Err(if blocked {
+            MatchStoreError::Blocked
+        } else {
+            MatchStoreError::ParticipantUnavailable
+        });
+    }
+    sqlx::query(
+        "INSERT INTO match_state (match_id, user_id, revealed, continued)
+     VALUES ($1, $2, false, false), ($1, $3, false, false)",
+    )
+    .bind(record.id)
+    .bind(record.user1_id)
+    .bind(record.user2_id)
+    .execute(&mut *connection)
+    .await
+    .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
+    let source_id = record.id.hyphenated().to_string();
+    let intent = NotificationIntent::NewMatch {
+        match_id: record.id,
+    };
+    enqueue_notification(connection, record.user1_id, &source_id, &intent).await?;
+    enqueue_notification(connection, record.user2_id, &source_id, &intent).await?;
+    Ok(())
+}
+
+pub(crate) async fn lock_match(
+    connection: &mut PgConnection,
+    a: Uuid,
+    b: Uuid,
+) -> Result<Option<MatchRecord>, DatabaseError> {
+    sqlx::query("SELECT id,user1_id,user2_id,status,expires_at,purge_after,continuation_initiator_id,created_at,last_message_at FROM match_init WHERE user1_id=$1 AND user2_id=$2 FOR UPDATE")
+ .bind(a.min(b)).bind(a.max(b)).fetch_optional(connection).await.map_err(map_sqlx_error)?.map(|row|map_match_record(&row)).transpose()
+}
+
+#[cfg(feature = "postgres-integration")]
+impl PgMatchRepository {
+    /// Integration fixture for conversations in a specific state.
+    pub async fn create(&self, record: MatchRecord) -> Result<(), MatchStoreError> {
+        self.database
+            .transaction(|connection| {
+                Box::pin(async move {
+                    crate::identity::pg_guards::lock_user_pair(
+                        connection,
+                        record.user1_id,
+                        record.user2_id,
+                    )
+                    .await?;
+                    insert_match(connection, &record).await
+                })
+            })
+            .await
+    }
+}
 
 impl MatchStore for PgMatchRepository {
-    fn create(&self, record: MatchRecord) -> MatchStoreFuture<'_, ()> {
-        Box::pin(async move {
-            self.database
-                .transaction(|connection| {
-                    Box::pin(async move {
-                        crate::identity::pg_guards::lock_user_pair(
-                            connection,
-                            record.user1_id,
-                            record.user2_id,
-                        )
-                        .await?;
-                        let available: Vec<bool> = sqlx::query_scalar(
-                            "SELECT discovery_paused FROM user_account
-                             WHERE user_id=ANY($1) AND deleted_at IS NULL AND NOT is_banned
-                             ORDER BY user_id FOR SHARE",
-                        )
-                        .bind(vec![record.user1_id, record.user2_id])
-                        .fetch_all(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        if available.len() != 2 || available.into_iter().any(|paused| paused) {
-                            return Err(MatchStoreError::ParticipantUnavailable);
-                        }
-                        let inserted = sqlx::query(
-                            "INSERT INTO match_init
-                             (id, user1_id, user2_id, status, expires_at, purge_after,
-                              continuation_initiator_id, created_at, last_message_at)
-                             SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
-                             FROM user_account AS first_account
-                             JOIN user_account AS second_account ON second_account.user_id = $3
-                             WHERE first_account.user_id = $2
-                               AND first_account.deleted_at IS NULL
-                               AND first_account.is_banned = false
-                               AND second_account.deleted_at IS NULL
-                               AND second_account.is_banned = false
-                               AND first_account.is_review_account = second_account.is_review_account
-                               AND NOT EXISTS (
-                                 SELECT 1 FROM user_block
-                                 WHERE (blocker_id = $2 AND blocked_id = $3)
-                                    OR (blocker_id = $3 AND blocked_id = $2)
-                               )",
-                        )
-                        .bind(record.id)
-                        .bind(record.user1_id)
-                        .bind(record.user2_id)
-                        .bind(record.status.as_str())
-                        .bind(record.expires_at)
-                        .bind(record.purge_after)
-                        .bind(record.continuation_initiator_id)
-                        .bind(record.created_at)
-                        .bind(record.last_message_at)
-                        .execute(&mut *connection)
-                        .await
-                        .map_err(|error| {
-                            if error.as_database_error().and_then(|db|db.constraint())==Some("match_init_user1_id_user2_id_key"){
-                                MatchStoreError::PairExists
-                            }else{MatchStoreError::Database(map_sqlx_error(error))}
-                        })?;
-                        if inserted.rows_affected() != 1 {
-                            let blocked: bool = sqlx::query_scalar(
-                                "SELECT EXISTS (
-                                   SELECT 1 FROM user_block
-                                   WHERE (blocker_id = $1 AND blocked_id = $2)
-                                      OR (blocker_id = $2 AND blocked_id = $1)
-                                 )",
-                            )
-                            .bind(record.user1_id)
-                            .bind(record.user2_id)
-                            .fetch_one(&mut *connection)
-                            .await
-                            .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
-                            return Err(if blocked {
-                                MatchStoreError::Blocked
-                            } else {
-                                MatchStoreError::ParticipantUnavailable
-                            });
-                        }
-                        sqlx::query(
-                            "INSERT INTO match_state (match_id, user_id, revealed, continued)
-                             VALUES ($1, $2, false, false), ($1, $3, false, false)",
-                        )
-                        .bind(record.id)
-                        .bind(record.user1_id)
-                        .bind(record.user2_id)
-                        .execute(&mut *connection)
-                        .await
-                        .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;
-                        let source_id = record.id.hyphenated().to_string();
-                        let intent = NotificationIntent::NewMatch {
-                            match_id: record.id,
-                        };
-                        enqueue_notification(connection, record.user1_id, &source_id, &intent)
-                            .await?;
-                        enqueue_notification(connection, record.user2_id, &source_id, &intent)
-                            .await?;
-                        Ok(())
-                    })
-                })
-                .await
-        })
-    }
-
-    fn find_by_pair(
-        &self,
-        user1_id: Uuid,
-        user2_id: Uuid,
-    ) -> MatchStoreFuture<'_, Option<MatchRecord>> {
-        Box::pin(async move {
-            let mut connection = self.database.acquire().await?;
-            sqlx::query(
-                "SELECT id, user1_id, user2_id, status, expires_at, purge_after,
-                        continuation_initiator_id, created_at, last_message_at
-                 FROM match_init WHERE user1_id = $1 AND user2_id = $2",
-            )
-            .bind(user1_id)
-            .bind(user2_id)
-            .fetch_optional(&mut *connection)
-            .await
-            .map_err(map_sqlx_error)?
-            .map(|row| map_match_record(&row))
-            .transpose()
-            .map_err(MatchStoreError::from)
-        })
-    }
-
     fn list_for_user(
         &self,
         user_id: Uuid,
@@ -520,7 +503,10 @@ SELECT match_record.id, match_record.user1_id, match_record.user2_id,
   match_record.last_message_at, other_profile.user_id AS other_user_id,
   other_profile.firstname AS other_firstname,
   date_part('year', age(current_date, other_profile.birthdate))::integer AS other_age,
-  other_profile.sex AS other_sex,
+  CASE WHEN EXISTS (SELECT FROM user_consent c WHERE c.user_id=other_profile.user_id
+      AND c.consent_type='sensitive_data_consent' AND c.granted AND c.withdrawn_at IS NULL
+      AND c.document_version=(SELECT public.fct_legal_version('sensitive_data_consent')))
+    THEN other_profile.sex END AS other_sex,
   CASE WHEN other_bio_moderation.status = 'approved'
     THEN other_profile.bio ELSE NULL END AS other_bio,
   CASE WHEN COALESCE(my_state.revealed, false)

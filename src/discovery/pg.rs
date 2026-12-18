@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::TimeDelta;
 use serde_json::Value;
 use sqlx::Row;
 use uuid::Uuid;
@@ -241,146 +241,151 @@ impl PgSwipeStore {
         decision: SwipeDecision,
         lease: &ActivityLease,
     ) -> Result<RecordedSwipe, DiscoveryStoreError> {
-        let actor_id = actor.user_id;
         lease.assert_held()?;
-        let now = Utc::now();
-        let expires_at = now + TimeDelta::days(SWIPE_RETENTION_DAYS);
         let ttl = self.location.discovery.as_secs() as i64;
         let result = self
             .database
             .transaction(|connection| {
                 Box::pin(async move {
-                    let accounts = sqlx::query(
-                        "SELECT user_id, discovery_paused, is_review_account,
-                           EXISTS (SELECT 1 FROM user_photo AS photo
-                             JOIN content_moderation_case AS moderation
-                               ON moderation.photo_id = photo.id AND moderation.status = 'approved'
-                             WHERE photo.user_id = user_account.user_id AND photo.status = 'ready') AS has_approved_photo
-                         FROM user_account
-                         WHERE user_id=ANY($1) AND deleted_at IS NULL AND NOT is_banned
-                         ORDER BY user_id FOR SHARE",
-                    )
-                    .bind(vec![actor_id, target_id])
-                    .fetch_all(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                    if accounts.len() != 2 {
-                        return Err(DiscoveryStoreError::CandidateNotFound);
-                    }
-                    if accounts[0].try_get::<bool, _>("is_review_account").map_err(map_sqlx_error)?
-                        != accounts[1].try_get::<bool, _>("is_review_account").map_err(map_sqlx_error)?
-                    {
-                        return Err(DiscoveryStoreError::CandidateNotFound);
-                    }
-                    for account in accounts {
-                        if account
-                            .try_get::<bool, _>("discovery_paused")
-                            .map_err(map_sqlx_error)?
-                            || !account
-                                .try_get::<bool, _>("has_approved_photo")
-                                .map_err(map_sqlx_error)?
-                        {
-                            let id: Uuid = account.try_get("user_id").map_err(map_sqlx_error)?;
-                            return Err(if id == actor_id {
-                                DiscoveryStoreError::NotReady
-                            } else {
-                                DiscoveryStoreError::CandidateNotFound
-                            });
-                        }
-                    }
-                    crate::identity::pg_guards::lock_publications(connection).await?;
-                    // Re-read consent and zone after acquiring both account locks.
-                    // Consent changes and presence submissions take the same locks.
-                    let eligible: Vec<Uuid> = sqlx::query_scalar(
-                        "SELECT presence.user_id FROM user_presence presence
-                         WHERE presence.user_id = ANY($1)
-                           AND public.fct_published_onboarding_current($3)
-                           AND presence.updated_at <= statement_timestamp()
-                           AND presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
-                           AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
-                           AND EXISTS (SELECT 1 FROM user_consent
-                             WHERE user_id=presence.user_id AND consent_type='location_consent'
-                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('location_consent')))
-                           AND EXISTS (SELECT 1 FROM user_consent
-                             WHERE user_id=presence.user_id AND consent_type='sensitive_data_consent'
-                               AND granted AND withdrawn_at IS NULL AND document_version = (SELECT public.fct_legal_version('sensitive_data_consent')))",
-                    )
-                    .bind(&[actor_id, target_id][..])
-                    .bind(ttl)
-                    .bind(actor_id)
-                    .fetch_all(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                    if !eligible.contains(&actor_id) {
-                        return Err(DiscoveryStoreError::NotReady);
-                    }
-                    if !eligible.contains(&target_id) {
-                        return Err(DiscoveryStoreError::CandidateNotFound);
-                    }
-                    crate::identity::pg_guards::lock_session(connection,actor).await?;
-                    if let Some(stored) = sqlx::query_scalar::<_, String>(
-                        "INSERT INTO swipe_decision
-                         (actor_id, target_id, decision, swiped_at, expires_at)
-                         VALUES ($1, $2, $3, $4, $5)
-                         ON CONFLICT (actor_id, target_id) DO NOTHING
-                         RETURNING decision",
-                    )
-                    .bind(actor_id)
-                    .bind(target_id)
-                    .bind(decision.as_str())
-                    .bind(now)
-                    .bind(expires_at)
-                    .fetch_optional(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?
-                    {
-                        return parsed_recorded(true, &stored);
-                    }
-
-                    let row = sqlx::query(
-                        "SELECT decision, expires_at FROM swipe_decision
-                         WHERE actor_id = $1 AND target_id = $2 FOR UPDATE",
-                    )
-                    .bind(actor_id)
-                    .bind(target_id)
-                    .fetch_optional(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?
-                    .ok_or(DiscoveryStoreError::InvalidStoredData)?;
-                    let stored: String = row.try_get("decision").map_err(map_sqlx_error)?;
-                    let stored_decision = SwipeDecision::parse(&stored)
-                        .ok_or(DiscoveryStoreError::InvalidStoredData)?;
-                    let stored_expiry: DateTime<Utc> =
-                        row.try_get("expires_at").map_err(map_sqlx_error)?;
-                    if stored_expiry > now {
-                        return Ok(RecordedSwipe {
-                            created: false,
-                            decision: stored_decision,
-                        });
-                    }
-
-                    let replaced = sqlx::query_scalar::<_, String>(
-                        "UPDATE swipe_decision
-                         SET decision = $3, swiped_at = $4, expires_at = $5
-                         WHERE actor_id = $1 AND target_id = $2
-                         RETURNING decision",
-                    )
-                    .bind(actor_id)
-                    .bind(target_id)
-                    .bind(decision.as_str())
-                    .bind(now)
-                    .bind(expires_at)
-                    .fetch_optional(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?
-                    .ok_or(DiscoveryStoreError::InvalidStoredData)?;
-                    parsed_recorded(true, &replaced)
+                    let outcome = swipe_on(connection, actor, target_id, decision, ttl).await?;
+                    crate::identity::pg_guards::lock_session(connection, actor).await?;
+                    Ok::<_, DiscoveryStoreError>(outcome)
                 })
             })
             .await?;
         lease.assert_held()?;
         Ok(result)
     }
+}
+
+async fn swipe_on(
+    connection: &mut sqlx::PgConnection,
+    actor: crate::identity::mobile::MobileActor,
+    target_id: Uuid,
+    decision: SwipeDecision,
+    ttl: i64,
+) -> Result<RecordedSwipe, DiscoveryStoreError> {
+    let actor_id = actor.user_id;
+    use crate::identity::pg_guards::{lock_publications, lock_session, lock_user_pair};
+    use crate::matches::domain::{MATCH_WINDOW_HOURS, MatchRecord, MatchStatus, PublicMatch};
+    use crate::matches::pg::matches::{insert_match, lock_match};
+    // Same order as blocking / conversation writes. Never upgrade account locks.
+    lock_user_pair(connection, actor_id, target_id).await?;
+    let existing = lock_match(connection, actor_id, target_id).await?;
+    let pair = [actor_id, target_id];
+    let accounts=sqlx::query_scalar::<_,Uuid>("SELECT user_id FROM user_account
+                WHERE user_id=ANY($1) AND deleted_at IS NULL AND NOT is_banned ORDER BY user_id FOR NO KEY UPDATE")
+                .bind(&pair[..]).fetch_all(&mut *connection).await.map_err(map_sqlx_error)?;
+    if accounts.len() != 2 {
+        return Err(DiscoveryStoreError::CandidateNotFound);
+    }
+    lock_publications(connection).await?;
+    // Lock inputs also updated by background tasks or moderators without the owner lock.
+    for query in [
+        "SELECT 1 FROM user_consent WHERE user_id=ANY($1) AND granted AND withdrawn_at IS NULL ORDER BY user_id,consent_type FOR SHARE",
+        "SELECT 1 FROM user_presence WHERE user_id=ANY($1) ORDER BY user_id FOR SHARE",
+        "SELECT 1 FROM user_photo p JOIN content_moderation_case m ON m.photo_id=p.id WHERE p.user_id=ANY($1) ORDER BY p.user_id,p.id FOR SHARE OF m,p NOWAIT",
+        "SELECT 1 FROM swipe_decision WHERE actor_id=ANY($1) AND target_id=ANY($1) ORDER BY actor_id,target_id FOR UPDATE",
+    ] {
+        sqlx::query(query)
+            .bind(&pair[..])
+            .execute(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
+    }
+    let now = lock_session(connection, actor).await?;
+    // Re-evaluate the exact targeted candidate query on a fresh snapshot after waiting.
+    let query = format!(
+        "{VIEWER_SQL}{TARGET_SETS_SQL}{CANDIDATE_COLUMNS_SQL}{GEO_JOIN_SQL}{CANDIDATE_PAGE_SQL}
+              SELECT EXISTS(SELECT FROM viewer), EXISTS(SELECT FROM page)"
+    );
+    let (ready, available): (bool, bool) = sqlx::query_as(&query)
+        .bind(actor_id)
+        .bind(None::<f64>)
+        .bind(None::<Uuid>)
+        .bind(1_i64)
+        .bind(target_id)
+        .bind(ttl)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(map_sqlx_error)?;
+    if !ready {
+        return Err(DiscoveryStoreError::NotReady);
+    }
+    if !available {
+        return Err(DiscoveryStoreError::CandidateNotFound);
+    }
+    let mut outcome = record_decision(connection, actor_id, target_id, decision, now).await?;
+    if decision != SwipeDecision::Like || outcome.decision != decision {
+        return Ok(outcome);
+    }
+    let reciprocal: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT FROM swipe_decision WHERE actor_id=$1 AND target_id=$2
+                AND decision='like' AND expires_at>clock_timestamp())",
+    )
+    .bind(target_id)
+    .bind(actor_id)
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    if !reciprocal {
+        return Ok(outcome);
+    }
+    let is_new = existing.is_none();
+    let record = if let Some(row) = existing {
+        row
+    } else {
+        let row = MatchRecord {
+            id: Uuid::new_v4(),
+            user1_id: actor_id.min(target_id),
+            user2_id: actor_id.max(target_id),
+            status: MatchStatus::Active,
+            expires_at: now + TimeDelta::hours(MATCH_WINDOW_HOURS),
+            purge_after: None,
+            continuation_initiator_id: None,
+            created_at: now,
+            last_message_at: None,
+        };
+        insert_match(connection, &row)
+            .await
+            .map_err(DiscoveryStoreError::Match)?;
+        row
+    };
+    outcome.matched = Some((PublicMatch::from_record_at(record, now), is_new));
+    Ok(outcome)
+}
+
+async fn record_decision(
+    connection: &mut sqlx::PgConnection,
+    actor_id: Uuid,
+    target_id: Uuid,
+    decision: SwipeDecision,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<RecordedSwipe, DiscoveryStoreError> {
+    let stored:Option<String>=sqlx::query_scalar("INSERT INTO swipe_decision(actor_id,target_id,decision,swiped_at,expires_at)
+              VALUES ($1,$2,$3,$4,$5) ON CONFLICT (actor_id,target_id) DO UPDATE
+              SET decision=excluded.decision,swiped_at=excluded.swiped_at,expires_at=excluded.expires_at
+              WHERE swipe_decision.expires_at<=excluded.swiped_at RETURNING decision")
+              .bind(actor_id).bind(target_id).bind(decision.as_str()).bind(now).bind(now+TimeDelta::days(SWIPE_RETENTION_DAYS))
+              .fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
+    let created = stored.is_some();
+    let stored = match stored {
+        Some(value) => value,
+        None => sqlx::query_scalar(
+            "SELECT decision FROM swipe_decision WHERE actor_id=$1 AND target_id=$2",
+        )
+        .bind(actor_id)
+        .bind(target_id)
+        .fetch_one(&mut *connection)
+        .await
+        .map_err(map_sqlx_error)?,
+    };
+    let outcome = RecordedSwipe {
+        created,
+        decision: SwipeDecision::parse(&stored).ok_or(DiscoveryStoreError::InvalidStoredData)?,
+        matched: None,
+    };
+    Ok(outcome)
 }
 
 impl SwipeStore for PgSwipeStore {
@@ -403,6 +408,12 @@ impl SwipeStore for PgSwipeStore {
                     })
                 })
                 .await
+                .map_err(|error| match error {
+                    DiscoveryStoreError::AccountActivity(
+                        crate::infra::postgres_locks::AccountActivityError::AccountUnavailable,
+                    ) => DiscoveryStoreError::CandidateNotFound,
+                    other => other,
+                })
         })
     }
 
@@ -462,13 +473,6 @@ impl SwipeStore for PgSwipeStore {
     }
 }
 
-fn parsed_recorded(created: bool, value: &str) -> Result<RecordedSwipe, DiscoveryStoreError> {
-    Ok(RecordedSwipe {
-        created,
-        decision: SwipeDecision::parse(value).ok_or(DiscoveryStoreError::InvalidStoredData)?,
-    })
-}
-
 fn map_candidate(
     row: &sqlx::postgres::PgRow,
 ) -> Result<DiscoveryCandidateRow, DiscoveryStoreError> {
@@ -518,6 +522,7 @@ SELECT EXISTS (
     AND presence.updated_at > statement_timestamp() - $2::bigint * INTERVAL '1 second'
     AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
   WHERE account.user_id = $1 AND account.deleted_at IS NULL AND account.is_banned = false AND NOT account.discovery_paused
+    AND EXISTS (SELECT FROM public.discovery_mandatory_consent mc WHERE mc.user_id=account.user_id)
     AND EXISTS (SELECT 1 FROM user_photo AS photo
       JOIN content_moderation_case AS moderation ON moderation.photo_id = photo.id AND moderation.status = 'approved'
       WHERE photo.user_id = account.user_id AND photo.status = 'ready')
@@ -549,6 +554,7 @@ WITH viewer AS MATERIALIZED (
   JOIN user_preferences AS preferences ON preferences.user_id = account.user_id
   JOIN user_presence AS presence ON presence.user_id = account.user_id
   WHERE account.user_id = $1 AND account.deleted_at IS NULL AND account.is_banned = false AND NOT account.discovery_paused
+    AND EXISTS (SELECT FROM public.discovery_mandatory_consent mc WHERE mc.user_id=account.user_id)
     AND presence.updated_at <= statement_timestamp()
     AND presence.updated_at > statement_timestamp() - $6::bigint * INTERVAL '1 second'
     AND presence.latitude BETWEEN -90 AND 90 AND presence.longitude BETWEEN -180 AND 180
@@ -640,6 +646,7 @@ const FEED_PAGE_SQL: &str = r#"
       AND ($5::uuid IS NULL OR target.user_id = $5)
     JOIN user_account AS account ON account.user_id = target.user_id
       AND account.deleted_at IS NULL AND NOT account.is_banned AND NOT account.discovery_paused
+    AND EXISTS (SELECT FROM public.discovery_mandatory_consent mc WHERE mc.user_id=account.user_id)
       AND account.is_review_account = viewer.is_review_account
     JOIN user_preferences AS preferences ON preferences.user_id = target.user_id
     WHERE viewer.age BETWEEN preferences.min_age AND preferences.max_age
@@ -722,6 +729,7 @@ JOIN user_profile AS target ON target.user_id = target_presence.user_id
     AND ($5::uuid IS NULL OR target.user_id = $5)
   JOIN user_account AS target_account ON target_account.user_id = target.user_id
     AND target_account.deleted_at IS NULL AND target_account.is_banned = false AND NOT target_account.discovery_paused
+    AND EXISTS (SELECT FROM public.discovery_mandatory_consent mc WHERE mc.user_id=target_account.user_id)
     AND target_account.is_review_account = viewer.is_review_account
   JOIN user_preferences AS target_preferences ON target_preferences.user_id = target.user_id
   WHERE viewer.age BETWEEN target_preferences.min_age AND target_preferences.max_age

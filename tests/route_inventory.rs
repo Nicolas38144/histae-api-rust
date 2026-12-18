@@ -30,8 +30,22 @@ fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     );
     assert_eq!(
         documented.len(),
-        160,
+        164,
         "review the expected route count when the contract changes"
+    );
+    Ok(())
+}
+
+#[test]
+fn admin_matrix_covers_all_routes_including_the_match_alias() -> TestResult {
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/api");
+    let admin = documented_routes(&docs.join("http-contract.md"))?
+        .into_iter()
+        .filter(|r| r.path.starts_with("/api/admin/") || r.path == "/api/matches/:userId")
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        documented_routes(&docs.join("admin-permissions.md"))?,
+        admin
     );
     Ok(())
 }
@@ -87,7 +101,9 @@ fn collect_postman_routes(
         let path = relative_url
             .split_once('?')
             .map_or(relative_url, |(path, _)| path);
-        if path.starts_with("/api/admin/")
+        if (path.starts_with("/api/admin/")
+            || normalized_parameters(path) == "/api/matches/:parameter"
+                && request["method"] == "GET")
             && !path.contains("/auth/login/")
             && !path.contains("/auth/bootstrap/")
         {

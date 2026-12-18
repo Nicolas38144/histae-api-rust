@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Histae API Rust",
-    "description": "Collection based on docs/api/http-contract.md (156 routes). Import it into Postman, set baseUrl to http://SERVER_IP:API_PORT for access from your local network, then fill in the variables. Mobile flow: OTP send, OTP verify, consents, profile. OTP verify and refresh responses populate accessToken and refreshToken. Admin sessions use adminCookie (the full “name=value” value) and adminOrigin; signing in requires a real WebAuthn proof. Webhooks require valid signatures. Requests marked ⚠️ have real effects: do not run the entire collection with Collection Runner. Do not export the collection after testing if it contains tokens. Full contract: docs/api/http-contract.md.",
+    "description": "Collection based on docs/api/http-contract.md (164 routes). Import it into Postman, set baseUrl to http://SERVER_IP:API_PORT for access from your local network, then fill in the variables. Mobile flow: OTP send, OTP verify, consents, profile. OTP verify and refresh responses populate accessToken and refreshToken. Admin sessions use adminCookie (the full “name=value” value) and adminOrigin; signing in requires a real WebAuthn proof. Webhooks require valid signatures. Requests marked ⚠️ have real effects: do not run the entire collection with Collection Runner. Do not export the collection after testing if it contains tokens. Full contract: docs/api/http-contract.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -3064,6 +3064,32 @@
               "response": []
             },
             {
+              "name": "POST /api/admin/auth/session/activity",
+              "request": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/auth/session/activity",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Human activity only. Extends idle expiry up to the absolute deadline."
+              },
+              "response": []
+            },
+            {
               "name": "GET /api/admin/auth/events",
               "request": {
                 "method": "GET",
@@ -4178,6 +4204,50 @@
               "response": []
             },
             {
+              "name": "GET /api/admin/legal/documents/publications",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/publications?limit=20",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Publications. Superadmin only. Pass next_cursor as cursor for the next page."
+              },
+              "response": []
+            },
+            {
+              "name": "GET /api/admin/legal/documents/review-references",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/review-references?limit=20",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Review reference changes. Superadmin only. Pass next_cursor as cursor for the next page."
+              },
+              "response": []
+            },
+            {
               "name": "⚠️ PATCH /api/admin/legal/documents",
               "request": {
                 "method": "PATCH",
@@ -4246,6 +4316,45 @@
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"expected_review_reference\": \"{{currentLegalReviewReference}}\",\n  \"review_reference\": \"{{legalReviewReference}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "response": []
+            },
+            {
+              "name": "⚠️ PATCH /api/admin/legal/documents/explicit-mode",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/documents/explicit-mode",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Enable strict mode. Recent superadmin authentication required. Read current version and mode first. Disabling requires confirm_disable set to true.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"consent_type\": \"terms_of_service_acceptance\",\n  \"expected_version\": \"{{terms_of_service_acceptanceVersion}}\",\n  \"expected_require_explicit\": false,\n  \"require_explicit\": true,\n  \"reason\": \"Verified client compatibility\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"

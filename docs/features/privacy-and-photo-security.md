@@ -50,6 +50,12 @@ file en retard peut prolonger la présence physique en base tandis que la zone r
 Après purge, l’état devient `missing`. Le retrait du consentement supprime la zone dans sa
 transaction et le compte supprimé est exclu dès sa désactivation, puis anonymisé par le worker.
 
+### Éligibilité des deux participants
+
+Le feed et les swipes exigent les CGU et la notice de confidentialité en vigueur, en plus des accords sensibles et de localisation, pour les deux comptes. Le filtre précède la limite de page. La transaction de swipe vérifie de nouveau le candidat après attente des verrous et enregistre la décision, le match éventuel, ses deux états et ses notifications dans la même transaction. La diffusion temps réel suit la validation.
+
+Une nouvelle édition ne supprime ni conversation ni donnée de profil. Le sexe présenté au partenaire est masqué tant que le consentement sensible est absent, retiré ou obsolète. Un retrait explicite efface le sexe et les préférences, ou la zone pour la localisation. Une réacceptation ne reconstitue pas les champs effacés.
+
 ### Contrat Flutter
 
 La version actuelle de Flutter lit `presence_expires_at` pour armer son minuteur, vider les cartes

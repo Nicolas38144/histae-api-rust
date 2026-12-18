@@ -10,8 +10,8 @@ use crate::{
         router::HttpState,
     },
     identity::{
+        admin::http::require_superadmin,
         admin::http::{AdminAuthHttpState, AdminIdentity, RecentAdminIdentity},
-        admin_role::AdminRole,
     },
 };
 use axum::{
@@ -68,9 +68,7 @@ async fn import(
     Extension(state): Extension<StoreAdminState>,
     ValidatedJson(body): ValidatedJson<StoreFinanceImport>,
 ) -> Result<StatusCode, ApiError> {
-    if actor.role != AdminRole::Superadmin {
-        return Err(forbidden());
-    }
+    require_superadmin(&actor)?;
     import_report(&state.repository, actor.user_id, body)
         .await
         .map(|()| StatusCode::NO_CONTENT)

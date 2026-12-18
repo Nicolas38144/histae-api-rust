@@ -111,6 +111,8 @@ pub fn health_routes() -> Router<HttpState> {
 }
 
 pub fn build_router(routes: Router<HttpState>, state: HttpState) -> Router {
+    #[cfg(feature = "webauthn-probe")]
+    let routes = routes.layer(middleware::from_fn(crate::identity::admin::guard::scope));
     let cors_origins = Arc::clone(&state.cors_origins);
     let common_layers = ServiceBuilder::new()
         .layer(middleware::from_fn_with_state(

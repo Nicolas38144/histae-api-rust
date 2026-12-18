@@ -101,6 +101,8 @@ impl CatalogStore for PgCatalogRepository {
                 .await
                 .map_err(map_sqlx_error)?;
             save_translations(&mut connection, false, trait_value.id, &translations).await?;
+            #[cfg(feature = "webauthn-probe")]
+            crate::identity::admin::guard::before_commit(&mut connection).await?;
             connection.commit().await.map_err(map_sqlx_error)
         })
     }
@@ -124,6 +126,8 @@ impl CatalogStore for PgCatalogRepository {
             if updated {
                 save_translations(&mut connection, false, id, &translations).await?;
             }
+            #[cfg(feature = "webauthn-probe")]
+            crate::identity::admin::guard::before_commit(&mut connection).await?;
             connection.commit().await.map_err(map_sqlx_error)?;
             Ok(updated)
         })
@@ -131,13 +135,18 @@ impl CatalogStore for PgCatalogRepository {
 
     fn delete_trait(&self, id: Uuid) -> CatalogStoreFuture<'_, bool> {
         Box::pin(async move {
-            let mut connection = self.database.acquire().await?;
-            sqlx::query("DELETE FROM trait WHERE id = $1")
+            let mut lease = self.database.acquire().await?;
+            let mut connection = lease.begin().await.map_err(map_sqlx_error)?;
+            let removed = sqlx::query("DELETE FROM trait WHERE id = $1")
                 .bind(id)
                 .execute(&mut *connection)
                 .await
                 .map(|result| result.rows_affected() == 1)
-                .map_err(map_sqlx_error)
+                .map_err(map_sqlx_error)?;
+            #[cfg(feature = "webauthn-probe")]
+            crate::identity::admin::guard::before_commit(&mut connection).await?;
+            connection.commit().await.map_err(map_sqlx_error)?;
+            Ok(removed)
         })
     }
 
@@ -337,6 +346,8 @@ impl CatalogStore for PgCatalogRepository {
             .map_err(map_sqlx_error)?;
             let result = admin_question_row(row)?;
             save_translations(&mut connection, true, id, &translations).await?;
+            #[cfg(feature = "webauthn-probe")]
+            crate::identity::admin::guard::before_commit(&mut connection).await?;
             connection.commit().await.map_err(map_sqlx_error)?;
             Ok(result)
         })
@@ -387,6 +398,8 @@ impl CatalogStore for PgCatalogRepository {
             } else {
                 None
             };
+            #[cfg(feature = "webauthn-probe")]
+            crate::identity::admin::guard::before_commit(&mut connection).await?;
             connection.commit().await.map_err(map_sqlx_error)?;
             Ok(result)
         })
@@ -394,13 +407,18 @@ impl CatalogStore for PgCatalogRepository {
 
     fn delete_question(&self, id: Uuid) -> CatalogStoreFuture<'_, bool> {
         Box::pin(async move {
-            let mut connection = self.database.acquire().await?;
-            sqlx::query("DELETE FROM profile_question WHERE id = $1")
+            let mut lease = self.database.acquire().await?;
+            let mut connection = lease.begin().await.map_err(map_sqlx_error)?;
+            let removed = sqlx::query("DELETE FROM profile_question WHERE id = $1")
                 .bind(id)
                 .execute(&mut *connection)
                 .await
                 .map(|result| result.rows_affected() == 1)
-                .map_err(map_sqlx_error)
+                .map_err(map_sqlx_error)?;
+            #[cfg(feature = "webauthn-probe")]
+            crate::identity::admin::guard::before_commit(&mut connection).await?;
+            connection.commit().await.map_err(map_sqlx_error)?;
+            Ok(removed)
         })
     }
 }

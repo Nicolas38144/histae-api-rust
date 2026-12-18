@@ -246,7 +246,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
             document_language: histae_api_rust::localization::Language::Fr,
                 consent_type: ConsentType::SensitiveDataConsent,
                 granted: false,
-                document_version: "sensitive-v1".to_owned(),
+                document_version: None,
             }],
             "127.0.0.1".to_owned(),
             "S12 integration".to_owned(),
@@ -306,7 +306,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
             document_language: histae_api_rust::localization::Language::Fr,
                         consent_type: ConsentType::LocationConsent,
                         granted: false,
-                        document_version: "location-v1".to_owned(),
+                        document_version: None,
                     }],
                     String::new(),
                     String::new(),
@@ -348,7 +348,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
             document_language: histae_api_rust::localization::Language::Fr,
                         consent_type: ConsentType::LocationConsent,
                         granted: false,
-                        document_version: "location-v1".to_owned(),
+                        document_version: None,
                     }],
                     String::new(),
                     String::new(),
@@ -362,6 +362,22 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
         .fetch_one(&mut *connection)
         .await?;
         assert_eq!(after, before);
+        // Renewing either consent must not reconstruct data deleted on withdrawal.
+        let renew = |consent_type, version: &str| VersionedConsentChange {
+            consent_type, granted: true, document_version: Some(version.to_owned()),
+            document_confirmed: true, document_language: histae_api_rust::localization::Language::Fr,
+        };
+        assert!(repository.record_consents(
+            histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(user_id)),
+            vec![renew(ConsentType::SensitiveDataConsent, "sensitive-v1"),
+                 renew(ConsentType::LocationConsent, "location-v1")],
+            String::new(), String::new(),
+        ).await?);
+        assert!(sqlx::query_scalar::<_, bool>(
+            "SELECT sex IS NULL AND NOT EXISTS(SELECT FROM user_preferences WHERE user_id=$1)
+             AND NOT EXISTS(SELECT FROM user_presence WHERE user_id=$1)
+             FROM user_profile WHERE user_id=$1"
+        ).bind(user_id).fetch_one(&mut *connection).await?);
         Ok(())
     }
     .await;

@@ -18,6 +18,7 @@ modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
 | 6 | `006_legal_versions.sql` ajoute la date, le marqueur `managed`, les fonctions de publication et le registre des éditions utilisées. Aucun accord existant ne change. |
 | 7 | `007_legal_catalog.sql` importe les éditions initiales, supprime `managed` et exige une référence de validation pour chaque nouvelle publication. |
 | 8 | `008_legal_review_reference.sql` ajoute la correction et son historique privé. Aucun changement de version ou de preuve. |
+| 9 | `009_authorization.sql` ajoute la garde administrative, le lien des enrôlements avec leur session, le filtre juridique, le mode strict par défaut pour les nouvelles lignes et le journal des changements de mode. |
 
 Ne plus éditer ces migrations une fois déployées. Ajouter les futures versions
 au manifeste, avec leur contrôle final et un test de reprise. Les scripts 000
@@ -48,6 +49,16 @@ Les index concurrents sont indépendants du rollback SQL. Une réparation
 peut subsister si le contrôle final refuse la base. Un index invalide connu
 est reconstruit au prochain lancement. Un écart hors de cette liste doit
 faire l’objet d’une analyse sur copie. Ne pas forcer de ligne dans le registre.
+
+## Passage de 008 à 009
+
+Pour une base en 008, aucune capture de catalogue ni nouvelle variable n’est nécessaire. Conserver la clé de hachage téléphonique. Vérifier les modes et les preuves avant et après la migration. Déployer l’API avant le dashboard et mettre à jour le [contrat des sessions](../api/admin-permissions.md). Les enrôlements supplémentaires déjà commencés sans identifiant de session doivent être relancés.
+
+Pour répéter le passage sur une archive synthétique avec un mélange de modes strict et compatible, fournir au script l’image contenant le migrateur 008 après les deux images cibles. Les trois valeurs sont des identifiants locaux d’images.
+
+```bash
+sudo bash scripts/verify-migration-copy.sh --fixture-v8 "$PG" "$API" "$API_008"
+```
 
 ## Répétition locale sur une sauvegarde existante
 
@@ -122,8 +133,8 @@ une sauvegarde réelle.
 2. Sauvegarder la base avec propriétaires et droits, les objets privés et les clés associées. Chiffrer hors hôte et consigner les sommes de contrôle. Voir [sauvegarde et restauration](database.md#sauvegarde-et-restauration).
 3. Vérifier les sommes et le catalogue par `pg_restore --list`, puis tester une restauration complète avec le script ci-dessus. La liste seule ne prouve pas la restaurabilité.
 4. Restaurer en staging avec les rôles d’origine et les mêmes extensions. Bloquer les sorties vers les fournisseurs, désactiver les tâches et utiliser des comptes de recette.
-5. Capturer les éditions comme indiqué dans le guide 007. Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate` avec la capture pour le premier passage en 007, puis une seconde fois en staging. Mesurer attente des verrous et durée.
-6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1, 3, 4, 5, 6, 7 et 8, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
+5. Uniquement pour une base antérieure à 007, capturer les éditions comme indiqué dans le guide 007. Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate` avec la capture pour le premier passage en 007, puis une seconde fois en staging. Mesurer attente des verrous et durée.
+6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1, 3, 4, 5, 6, 7, 8 et 9, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
 7. Comparer les comptages, les preuves témoins et les droits des rôles. Contrôler également les objets référencés. Ne jamais lancer les tests destructifs de schéma sur cette copie ni sur la base de production.
 8. Vérifier la reprise des quatre éditions et des modes stricts. Comparer les versions et traductions réellement proposées par chaque instance. Ne pas supposer que les lignes préexistantes, potentiellement créées par un premier accord en 003, ont été approuvées.
 9. Démarrer l’API cible sans trafic public, puis son worker compatible. Garder les tâches et sorties réelles coupées en staging. Une ancienne version pourrait mal interpréter les invalidations.
@@ -146,7 +157,7 @@ FROM public.legal_publication ORDER BY consent_type;
 
 ## Correction d’une référence de validation
 
-Depuis 007, le passage à 008 utilise le migrateur normal, sans import ni
+Depuis 007, le passage à 009 utilise le migrateur normal, sans import ni
 changement de configuration. Déployer l’API avant le dashboard.
 La correction se fait depuis **Documents légaux → Modifier la référence**.
 Les publications conservent leur référence d’origine. Pour vérifier le journal
@@ -162,16 +173,11 @@ ORDER BY changed_at DESC, id DESC;
 ## Publications et mode strict
 
 Voir [la migration et la publication depuis le dashboard](legal-catalog.md).
-Le propriétaire garde le contrôle de `require_explicit` par type. Après
-[recette des clients](../api/mobile-transition.md), sous `histae_migrate`,
-vérifier la version attendue et exiger une ligne en retour. Pour revenir au
-mode compatible, utiliser `false`. Ne jamais modifier les preuves existantes.
+En 009, utiliser [le changement de mode audité](../api/admin-permissions.md) après [recette des clients](../api/mobile-transition.md). Un changement direct en SQL contournerait le journal. Le défaut strict concerne uniquement les nouvelles lignes. La migration et les republications conservent les modes existants. Une modification de mode laisse intactes les éditions et les preuves.
+
+Pour contrôler l’historique sous le rôle propriétaire, consulter les publications effectives.
 
 ```sql
-\prompt 'Version courante de la localisation > ' location_version
-UPDATE public.legal_publication SET require_explicit=true
-WHERE consent_type='location_consent' AND document_version=:'location_version'
-RETURNING consent_type,document_version,require_explicit;
 SELECT consent_type,previous_version,document_version,document_date,review_reference,published_by,published_at
 FROM public.legal_publication_history WHERE published_at IS NOT NULL ORDER BY published_at DESC;
 ```

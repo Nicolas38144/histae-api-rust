@@ -1,6 +1,5 @@
 //! Operator grants are independent of billing provider projections.
 
-use sqlx::Row as _;
 use uuid::Uuid;
 
 use super::{PgAdministrationStore, record_audit};
@@ -26,36 +25,14 @@ impl PgAdministrationStore {
                     for id in std::collections::BTreeSet::from([actor_id, target_id]) {
                         lock_wallet(connection, id).await?;
                     }
-                    let actor: Option<Uuid> = sqlx::query_scalar(
-                        "SELECT user_id FROM user_account WHERE user_id=$1
-                         AND role='superadmin' AND NOT is_banned AND deleted_at IS NULL FOR SHARE",
-                    )
-                    .bind(actor_id)
-                    .fetch_optional(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                    if actor.is_none() {
+                    let accounts = super::lock_accounts(connection, actor_id, target_id).await?;
+                    if !accounts.authorized(actor_id, AdminRole::Superadmin) {
                         return Ok(PremiumGrantResult::Forbidden);
                     }
-                    let target = sqlx::query(
-                        "SELECT is_banned,is_review_account FROM user_account
-                         WHERE user_id=$1 AND deleted_at IS NULL FOR UPDATE",
-                    )
-                    .bind(target_id)
-                    .fetch_optional(&mut *connection)
-                    .await
-                    .map_err(map_sqlx_error)?;
-                    let Some(target) = target else {
+                    let Some(target) = accounts.find(target_id) else {
                         return Ok(PremiumGrantResult::NotFound);
                     };
-                    if target
-                        .try_get::<bool, _>("is_review_account")
-                        .map_err(map_sqlx_error)?
-                        || (enabled
-                            && target
-                                .try_get::<bool, _>("is_banned")
-                                .map_err(map_sqlx_error)?)
-                    {
+                    if target.is_review || (enabled && target.is_banned) {
                         return Ok(PremiumGrantResult::Forbidden);
                     }
                     let changed = if enabled {

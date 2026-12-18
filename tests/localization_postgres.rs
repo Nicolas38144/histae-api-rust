@@ -250,7 +250,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
         document_confirmed: false,
         consent_type: ConsentType::LocationConsent,
         granted: true,
-        document_version: "location-v1".into(),
+        document_version: Some("location-v1".into()),
         document_language: language,
     };
     profiles
@@ -312,7 +312,7 @@ async fn language_preferences_consent_evidence_and_otp_replays_remain_independen
     assert_eq!(count, 2);
     let mut additional = confirmed.clone();
     additional.consent_type = ConsentType::SensitiveDataConsent;
-    confirmed.document_version = "stale".into();
+    confirmed.document_version = Some("stale".into());
     let mut withdrawal = additional.clone();
     withdrawal.granted = false;
     withdrawal.document_confirmed = false;

@@ -263,9 +263,11 @@ def main():
             )
             environment.setdefault("CARGO_BUILD_JOBS", "2")
             selected = args.test or (TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS))
-            owner_sql("""INSERT INTO legal_publication(consent_type,document_version) VALUES
-                ('terms_of_service_acceptance','terms-v1'), ('privacy_notice_acknowledgement','privacy-v1'),
-                ('sensitive_data_consent','sensitive-v1'), ('location_consent','location-v1')""")
+            # Exercise compatibility with pre-009 clients in the shared fixture.
+            # Strict-by-default is tested in the separate publication database.
+            owner_sql("""INSERT INTO legal_publication(consent_type,document_version,require_explicit) VALUES
+                ('terms_of_service_acceptance','terms-v1',false), ('privacy_notice_acknowledgement','privacy-v1',false),
+                ('sensitive_data_consent','sensitive-v1',false), ('location_consent','location-v1',false)""")
             for administrator_fixture in (False, True):
                 targets = [target for target in selected if target not in POSTGRES_FILTERS and (target in ADMIN_TESTS) == administrator_fixture]
                 if not targets:

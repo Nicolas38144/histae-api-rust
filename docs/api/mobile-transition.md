@@ -76,7 +76,7 @@ Ne jamais réessayer automatiquement en supprimant la preuve.
 |---|---|---|---|
 | Accord avec édition et traduction | 503 | 200 si les deux correspondent | Même contrôle |
 | Accord historique sans preuve | 503 | Accepté si la version serveur est publiée | 409 |
-| Retrait facultatif sans preuve | 503 | Autorisé | Autorisé |
+| Retrait facultatif sans preuve | 204 sans corps | Autorisé | Autorisé |
 
 Sur une base vierge, attendre les quatre publications. Le code 503
 `legal_documents_unavailable` ne doit jamais provoquer un accord implicite.
@@ -84,6 +84,10 @@ Ces résultats supposent une identité valide et un lot cohérent. Un retrait
 mêlé à un accord refusé est annulé avec le lot. Pour exercer le retrait
 indépendamment, envoyer uniquement celui-ci. Une décision historique identique
 ne dégrade pas la preuve explicite en place.
+
+**Adaptation Flutter pour 009.** Sur `PUT /api/users/me/consents`, traiter 204 avant tout décodage JSON. Le retrait seul est enregistré et les effacements sont effectués. Invalider les champs locaux concernés, puis relire `GET /api/users/me/consents` au retour du catalogue. Ne pas rejouer le lot pour obtenir un 200. Un 200 conserve la réponse complète. Le retrait utilise l’édition de la preuve active, sans créer de preuve si elle manque. La réacceptation ne recrée aucune donnée effacée.
+
+Les premières publications sont strictes depuis 009. Pour chaque nouvel accord, fournir `document_version` et `document_language` du texte présenté. Les modes et accords existants restent valides à édition inchangée. Un profil en retard sur au moins un document obligatoire sort de la découverte. Dans un match conservé, accepter un sexe nul si le consentement sensible manque ou devient obsolète.
 
 Avant d’activer `require_explicit`, publier les quatre éditions, valider la
 présentation et le renouvellement des choix sur iOS et Android, garantir

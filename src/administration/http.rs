@@ -364,6 +364,7 @@ async fn update_role(
     ValidatedPath(path): ValidatedPath<IdPath>,
     ValidatedJson(body): ValidatedJson<UpdateRoleBody>,
 ) -> Result<Json<MessageResponse>, ApiError> {
+    crate::identity::admin::http::require_superadmin(&identity)?;
     state
         .service
         .update_role(
@@ -408,6 +409,7 @@ async fn update_complimentary_premium(
     ValidatedPath(path): ValidatedPath<IdPath>,
     ValidatedJson(body): ValidatedJson<UpdateComplimentaryPremiumBody>,
 ) -> Result<Json<MessageResponse>, ApiError> {
+    crate::identity::admin::http::require_superadmin(&identity)?;
     state
         .service
         .update_complimentary_premium(

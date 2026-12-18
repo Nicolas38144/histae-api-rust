@@ -295,7 +295,7 @@ pub struct VersionedConsentChange {
     pub document_confirmed: bool,
     pub consent_type: ConsentType,
     pub granted: bool,
-    pub document_version: String,
+    pub document_version: Option<String>,
     pub document_language: Language,
 }
 

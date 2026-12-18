@@ -17,6 +17,7 @@ pub type DiscoveryStoreFuture<'a, T> =
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiscoveryStoreError {
+    Match(crate::matches::store::MatchStoreError),
     Database(DatabaseError),
     AccountActivity(AccountActivityError),
     InvalidStoredData,
@@ -30,6 +31,7 @@ impl fmt::Display for DiscoveryStoreError {
             Self::Database(error) => error.safe_code(),
             Self::AccountActivity(error) => error.safe_code(),
             Self::InvalidStoredData => "invalid_discovery_data",
+            Self::Match(_) => "match_error",
             Self::NotReady => "discovery_not_ready",
             Self::CandidateNotFound => "discovery_candidate_not_found",
         };
@@ -90,6 +92,8 @@ pub trait DiscoveryRepository: Send + Sync {
 }
 
 pub trait SwipeStore: Send + Sync {
+    /// Recheck eligibility and commit the decision, match, states and durable
+    /// notifications as a single unit. Return the committed result on retry.
     fn record(
         &self,
         actor: crate::identity::mobile::MobileActor,

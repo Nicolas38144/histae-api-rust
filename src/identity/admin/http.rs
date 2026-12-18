@@ -58,6 +58,7 @@ pub fn routes(state: AdminAuthHttpState) -> Router<HttpState> {
         .route("/api/admin/auth/bootstrap/options", post(bootstrap_options))
         .route("/api/admin/auth/bootstrap/verify", post(bootstrap_verify))
         .route("/api/admin/auth/session", get(session))
+        .route("/api/admin/auth/session/activity", post(session))
         .route("/api/admin/auth/monitoring", get(monitoring))
         .route("/api/admin/auth/logout", post(logout))
         .route("/api/admin/auth/credentials", get(credentials))
@@ -311,7 +312,7 @@ async fn credential_options(
 ) -> Result<(StatusCode, Json<WebauthnOptions>), ApiError> {
     let options = state
         .service
-        .additional_registration_options(identity.user_id)
+        .additional_registration_options(&identity)
         .await
         .map_err(admin_auth_error)?;
     Ok((StatusCode::CREATED, Json(options)))
@@ -346,12 +347,7 @@ async fn credential_verify(
 ) -> Result<(StatusCode, Json<MessageResponse>), ApiError> {
     state
         .service
-        .add_credential(
-            identity.user_id,
-            body.challenge_id.0,
-            body.credential,
-            &body.name,
-        )
+        .add_credential(&identity, body.challenge_id.0, body.credential, &body.name)
         .await
         .map_err(admin_auth_error)?;
     Ok((
@@ -531,19 +527,16 @@ pub struct AdminIdentity(pub AuthenticatedAdmin);
 #[derive(Clone, Debug)]
 pub struct RecentAdminIdentity(pub AuthenticatedAdmin);
 
-#[derive(Debug)]
-pub struct AdminGuardRejection {
-    error: ApiError,
-    expired_cookie: Option<String>,
-}
-
-impl IntoResponse for AdminGuardRejection {
-    fn into_response(self) -> Response {
-        let mut response = self.error.into_response();
-        if let Some(cookie) = self.expired_cookie {
-            let _ = insert_cookie(response.headers_mut(), cookie);
-        }
-        response
+/// Central superadmin policy for privileged extractors and handlers.
+pub(crate) fn require_superadmin(actor: &AuthenticatedAdmin) -> Result<(), ApiError> {
+    if actor.role == super::domain::AdminRole::Superadmin {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "admin_action_forbidden",
+            "Superadministrator access is required.",
+        ))
     }
 }
 
@@ -551,32 +544,39 @@ impl<S> FromRequestParts<S> for AdminIdentity
 where
     S: Send + Sync,
 {
-    type Rejection = AdminGuardRejection;
+    type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let Extension(auth) = Extension::<AdminAuthHttpState>::from_request_parts(parts, state)
             .await
-            .map_err(|_| guard_error(ApiError::internal(), None))?;
+            .map_err(|_| ApiError::internal())?;
         verify_mutation_origin(parts, &auth.config)?;
         let token = read_session_cookie(&parts.headers, auth.config.cookie_name);
         let session = match token {
             Some(token) => auth
                 .service
-                .authenticate_session(&token)
+                .authenticate_session(
+                    &token,
+                    parts.method == Method::POST
+                        && parts.uri.path() == "/api/admin/auth/session/activity",
+                )
                 .await
-                .map_err(|error| guard_error(admin_auth_error(error), None))?,
+                .map_err(admin_auth_error)?,
             None => None,
         };
-        session.map(Self).ok_or_else(|| {
-            guard_error(
-                ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "admin_session_invalid",
-                    "The administrator session is invalid or expired.",
-                ),
-                Some(expired_session_cookie(&auth.config)),
+        let identity = session.ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "admin_session_invalid",
+                "The administrator session is invalid or expired.",
             )
-        })
+        })?;
+        // Only a successful explicit logout clears a cookie. A stale 401 must
+        // never erase the cookie issued by a newer login.
+        if parts.uri.path() != "/api/admin/auth/logout" {
+            super::guard::Permit::new(&identity, None).install()?;
+        }
+        Ok(Self(identity))
     }
 }
 
@@ -584,34 +584,29 @@ impl<S> FromRequestParts<S> for RecentAdminIdentity
 where
     S: Send + Sync,
 {
-    type Rejection = AdminGuardRejection;
+    type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let AdminIdentity(identity) = AdminIdentity::from_request_parts(parts, state).await?;
         let Extension(auth) = Extension::<AdminAuthHttpState>::from_request_parts(parts, state)
             .await
-            .map_err(|_| guard_error(ApiError::internal(), None))?;
+            .map_err(|_| ApiError::internal())?;
         let age = Utc::now().signed_duration_since(identity.authenticated_at);
         let maximum = chrono::Duration::from_std(auth.config.recent_authentication_ttl)
-            .map_err(|_| guard_error(ApiError::internal(), None))?;
-        if age > maximum {
-            return Err(guard_error(
-                ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "admin_reauthentication_required",
-                    "A recent WebAuthn authentication is required.",
-                ),
-                None,
+            .map_err(|_| ApiError::internal())?;
+        if age < chrono::Duration::zero() || age > maximum {
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "admin_reauthentication_required",
+                "A recent WebAuthn authentication is required.",
             ));
         }
+        super::guard::Permit::new(&identity, Some(auth.recent_authentication_ms())).install()?;
         Ok(Self(identity))
     }
 }
 
-fn verify_mutation_origin(
-    parts: &Parts,
-    config: &AdminAuthConfig,
-) -> Result<(), AdminGuardRejection> {
+fn verify_mutation_origin(parts: &Parts, config: &AdminAuthConfig) -> Result<(), ApiError> {
     if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return Ok(());
     }
@@ -623,13 +618,10 @@ fn verify_mutation_origin(
     if valid {
         Ok(())
     } else {
-        Err(guard_error(
-            ApiError::new(
-                StatusCode::FORBIDDEN,
-                "invalid_admin_request_origin",
-                "The administrator request origin is not allowed.",
-            ),
-            None,
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "invalid_admin_request_origin",
+            "The administrator request origin is not allowed.",
         ))
     }
 }
@@ -761,13 +753,6 @@ fn identity_view(identity: &AuthenticatedAdmin) -> AdminSessionView {
         role: identity.role,
         authenticated_at: super::domain::wire_timestamp(identity.authenticated_at),
         expires_at: super::domain::wire_timestamp(identity.expires_at),
-    }
-}
-
-fn guard_error(error: ApiError, expired_cookie: Option<String>) -> AdminGuardRejection {
-    AdminGuardRejection {
-        error,
-        expired_cookie,
     }
 }
 

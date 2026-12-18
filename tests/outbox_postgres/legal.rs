@@ -38,6 +38,9 @@ use tower::ServiceExt;
 use url::Url;
 use uuid::Uuid;
 
+#[path = "../support/discovery_fixture.rs"]
+mod discovery_fixture;
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ORIGIN: &str = "http://localhost:5173";
@@ -88,21 +91,26 @@ fn router(db: &Database, legal: LegalConfig) -> Router {
     )
     .expect("state");
     build_router(
-        publication::routes(db.clone(), legal, Default::default(), auth),
+        publication::routes(db.clone(), legal, Default::default(), auth.clone())
+            .merge(histae_api_rust::identity::admin::http::routes(auth)),
         state,
     )
 }
 
 async fn read_catalog(app: &Router, status: StatusCode) -> Result<Value> {
+    get(app, "/api/admin/legal/documents", status).await
+}
+async fn get(app: &Router, path: &str, status: StatusCode) -> Result<Value> {
     let response = app
         .clone()
         .oneshot(
-            Request::get("/api/admin/legal/documents")
+            Request::get(path)
                 .header("Cookie", format!("histae_admin_session={TOKEN}"))
                 .body(Body::empty())?,
         )
         .await?;
     assert_eq!(response.status(), status);
+    assert!(!response.headers().contains_key("set-cookie"));
     Ok(serde_json::from_slice(
         &to_bytes(response.into_body(), 8192).await?,
     )?)
@@ -236,6 +244,36 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     .bind(TOKEN)
     .fetch_one(&mut *c)
     .await?;
+    let lifetime = || {
+        sqlx::query_scalar::<_,Value>("SELECT jsonb_build_array(last_seen_at,idle_expires_at,authenticated_at,absolute_expires_at) FROM admin_session WHERE id=$1").bind(sid)
+    };
+    let before = lifetime().fetch_one(&mut *c).await?;
+    get(&app, "/api/admin/auth/session", StatusCode::OK).await?;
+    assert_eq!(lifetime().fetch_one(&mut *c).await?, before);
+    let renewed = app
+        .clone()
+        .oneshot(
+            Request::post("/api/admin/auth/session/activity")
+                .header("Cookie", format!("histae_admin_session={TOKEN}"))
+                .header("Origin", ORIGIN)
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(renewed.status(), StatusCode::OK);
+    let renewed = lifetime().fetch_one(&mut *c).await?;
+    assert_ne!(before[0], renewed[0]);
+    assert_eq!(before[2], renewed[2]);
+    assert_eq!(before[3], renewed[3]);
+    const MODE: &str = "/api/admin/legal/documents/explicit-mode";
+    const HISTORY: [&str; 2] = [
+        "/api/admin/legal/documents/publications",
+        "/api/admin/legal/documents/review-references",
+    ];
+    let mut mode = json!({"consent_type":"sensitive_data_consent","expected_version":"initial","expected_require_explicit":true,"require_explicit":false,"confirm_disable":true,"reason":"Temporary compatibility window"});
+    for path in HISTORY {
+        get(&app, path, StatusCode::FORBIDDEN).await?;
+    }
+    assert_eq!(patch_path(&app, MODE, ORIGIN, &mode).await?.0, 403);
     let mut first = publication(TERMS, "terms-v1", "terms-v2");
     first["document_date"] = json!("2026-12-17");
     let initial = correction("terms-v1", None, "DPO-initial");
@@ -314,6 +352,29 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     let mobile = MobileSessionRepository::new(other.clone());
     let web = WebAccountRepository::new(other.clone());
     let profiles = PgProfileRepository::new(other.clone());
+    // Catalogue lacks sensitive_data_consent. Withdraw an outdated grant
+    // without borrowing the current edition or the language of the request.
+    sqlx::query("INSERT INTO user_consent(user_id,consent_type,granted,document_version,document_language,document_confirmed) VALUES($1,'sensitive_data_consent',true,'old','es',true)").bind(user).execute(&mut *c).await?;
+    let withdraw = || {
+        profiles.record_consents(
+            AccountActor::Mobile(MobileActor {
+                user_id: user,
+                session_id: user,
+                access_expires_at_seconds: u64::MAX,
+            }),
+            vec![VersionedConsentChange {
+                consent_type: ConsentType::SensitiveDataConsent,
+                granted: false,
+                document_version: None,
+                document_language: Language::Fr,
+                document_confirmed: false,
+            }],
+            String::new(),
+            String::new(),
+        )
+    };
+    assert!(withdraw().await? && withdraw().await?);
+    assert_eq!(sqlx::query_as::<_,(i64,i64)>("SELECT count(*),count(*) FILTER(WHERE granted=document_confirmed AND document_language='es' AND document_version='old' AND withdrawn_at IS NOT NULL) FROM user_consent WHERE user_id=$1 AND consent_type='sensitive_data_consent'").bind(user).fetch_one(&mut *c).await?,(2,2));
     let metrics = PgAdminMetricsRepository::new(other.clone());
     let baseline = metrics
         .metrics(RevenuePeriod::AllTime)
@@ -376,7 +437,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             }),
             vec![VersionedConsentChange {
                 consent_type: ConsentType::TermsOfServiceAcceptance,
-                document_version: edition.into(),
+                document_version: Some(edition.into()),
                 granted: true,
                 document_confirmed: true,
                 document_language: Language::It,
@@ -479,15 +540,132 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             .iter()
             .any(|doc| doc["consent_type"] == kind
                 && doc["required_document_version"] == "initial"
-                && doc["review_reference"] == "review-7")
+                && doc["review_reference"] == "review-7"
+                && doc["require_explicit"] == true)
     );
     assert!(sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM legal_publication_history
        WHERE consent_type=$1 AND previous_version IS NULL AND published_by=$2 AND review_reference='review-7')")
        .bind(kind).bind(actor).fetch_one(&mut *c).await?);
+    for path in HISTORY {
+        let first = get(&app, &format!("{path}?limit=1"), StatusCode::OK).await?;
+        let cursor = first["next_cursor"]
+            .as_str()
+            .ok_or("missing history cursor")?;
+        let next = get(
+            &replica,
+            &format!("{path}?limit=1&cursor={cursor}"),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(first["items"].as_array().unwrap().len(), 1);
+        assert!(next["items"][0].is_object());
+        assert_ne!(first["items"][0], next["items"][0]);
+        get(&app, &format!("{path}?limit=0"), StatusCode::BAD_REQUEST).await?;
+    }
+    let snapshot = || {
+        sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_agg(to_jsonb(c) ORDER BY event_sequence) FROM user_consent c",
+        )
+    };
+    let before = snapshot().fetch_one(&mut *c).await?;
+    mode["confirm_disable"] = json!(false);
+    assert_eq!(patch_path(&app, MODE, ORIGIN, &mode).await?.0, 400);
+    mode["confirm_disable"] = json!(true);
+    let (a, b) = tokio::join!(
+        patch_path(&app, MODE, ORIGIN, &mode),
+        patch_path(&replica, MODE, ORIGIN, &mode)
+    );
+    let mut statuses = [a?.0, b?.0];
+    statuses.sort();
+    assert_eq!(statuses, [204, 409]);
+    assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM legal_mode_history WHERE previous_mode AND NOT require_explicit AND changed_by=$1").bind(actor).fetch_one(&mut *c).await?,1);
+    assert_eq!(
+        patch(&app, ORIGIN, &publication(kind, "initial", "second"))
+            .await?
+            .0,
+        204
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT fct_confirm_publication('sensitive_data_consent','second',false)"
+        )
+        .fetch_one(&mut *c)
+        .await?
+    );
+    mode = json!({"consent_type":kind,"expected_version":"second","expected_require_explicit":false,"require_explicit":true,"reason":"Migration complete"});
+    assert_eq!(patch_path(&app, MODE, ORIGIN, &mode).await?.0, 204);
+    assert!(
+        !sqlx::query_scalar::<_, bool>(
+            "SELECT fct_confirm_publication('sensitive_data_consent','second',false)"
+        )
+        .fetch_one(&mut *c)
+        .await?
+    );
+    assert_eq!(snapshot().fetch_one(&mut *c).await?, before);
+
+    concurrent_publication(db, config, actor, sid, credential).await?;
+    // Revoke while an HTTP rename and a verified additional passkey are in flight.
+    use histae_api_rust::identity::admin::{
+        domain::{AdminRole, NewCredential},
+        service::AuthenticatedAdmin,
+        store::AdminAuthStore,
+    };
+    use sqlx::Connection;
+    let mut revoking = c.begin().await?;
     sqlx::query("UPDATE admin_session SET revoked_at=now() WHERE id=$1")
         .bind(sid)
-        .execute(&mut *c)
+        .execute(&mut *revoking)
         .await?;
+    let path = format!("/api/admin/auth/credentials/{credential}");
+    let payload = json!({"name":"Should roll back"});
+    let rename = patch_path(&app, &path, ORIGIN, &payload);
+    tokio::pin!(rename);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), &mut rename)
+            .await
+            .is_err()
+    );
+    let repo = AdminAuthRepository::new(other.clone());
+    let register = repo.add_credential(
+        AuthenticatedAdmin {
+            user_id: actor,
+            credential_id: credential,
+            session_id: sid,
+            role: AdminRole::Superadmin,
+            authenticated_at: chrono::Utc::now(),
+            expires_at: chrono::Utc::now() + chrono::TimeDelta::minutes(5),
+        },
+        600000,
+        NewCredential {
+            credential_id: "blocked".into(),
+            public_key: vec![1],
+            counter: 0,
+            device_type: "singleDevice".into(),
+            backed_up: false,
+            transports: vec![],
+            aaguid: None,
+            name: "Rejected".into(),
+        },
+    );
+    tokio::pin!(register);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut register)
+            .await
+            .is_err()
+    );
+    revoking.commit().await?;
+    assert_eq!(rename.await?.0, 401);
+    assert!(!register.await?);
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM admin_webauthn_credential WHERE user_id=$1")
+            .bind(actor)
+            .fetch_all(&mut *c)
+            .await?;
+    assert_eq!(names, ["Fixture"]);
+    get(&app, "/api/admin/auth/session", StatusCode::UNAUTHORIZED).await?;
+    for path in HISTORY {
+        get(&app, path, StatusCode::UNAUTHORIZED).await?;
+    }
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 401);
     assert_eq!(correct(&app, ORIGIN, &initial).await?.0, 401);
     other.close().await;
@@ -502,4 +680,91 @@ fn legal() -> LegalConfig {
         location_consent_url: Url::parse("https://histae.test/legal/location")
             .expect("location URL"),
     }
+}
+
+async fn concurrent_publication(
+    db: &Database,
+    config: &PostgresConfig,
+    admin: Uuid,
+    sid: Uuid,
+    key: Uuid,
+) -> Result<()> {
+    use histae_api_rust::{
+        discovery::{
+            domain::SwipeDecision,
+            pg::PgSwipeStore,
+            store::{DiscoveryStoreError, SwipeStore},
+        },
+        infra::postgres_locks::AccountActivityPool,
+    };
+    use sqlx::Connection;
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    discovery_fixture::ready_user(db, a, 1, 48.85).await?;
+    discovery_fixture::ready_user(db, b, 2, 48.85).await?;
+    let actor = |id| MobileActor {
+        user_id: id,
+        session_id: id,
+        access_expires_at_seconds: u64::MAX,
+    };
+    let activity = AccountActivityPool::connect(config).await?;
+    let swipes = PgSwipeStore::new(db.clone(), activity.clone());
+    swipes.record(actor(a), b, SwipeDecision::Like).await?;
+    let mut c = db.acquire().await?;
+    // Only users with a registered device get a notification.push job.
+    sqlx::query(
+        "INSERT INTO device_token(user_id, session_id, token, platform)
+                 VALUES($1, $1, 'fixture-match-push', 'android')",
+    )
+    .bind(a)
+    .execute(&mut *c)
+    .await?;
+    // This suite owns a disposable database. Reject the notification insert
+    // after the match and its states have been written.
+    sqlx::raw_sql(
+        "CREATE FUNCTION reject_test_event() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'fixture outbox unavailable'; END $$;
+         CREATE TRIGGER reject_test_event BEFORE INSERT ON outbox_event
+           FOR EACH ROW EXECUTE FUNCTION reject_test_event();",
+    )
+    .execute(&mut *c)
+    .await?;
+    let rejected = swipes.record(actor(b), a, SwipeDecision::Like).await;
+    sqlx::raw_sql(
+        "DROP TRIGGER reject_test_event ON outbox_event; DROP FUNCTION reject_test_event();",
+    )
+    .execute(&mut *c)
+    .await?;
+    assert!(
+        matches!(rejected, Err(DiscoveryStoreError::Match(_))),
+        "unexpected swipe outcome: {rejected:?}"
+    );
+    assert!(
+        sqlx::query_scalar::<_, bool>(
+            "SELECT NOT EXISTS(SELECT FROM match_init WHERE $1 IN(user1_id,user2_id))
+         AND NOT EXISTS(SELECT FROM match_state WHERE user_id=$1)
+         AND NOT EXISTS(SELECT FROM notification WHERE user_id IN ($1,$2) AND type='new_match')
+         AND NOT EXISTS(SELECT FROM swipe_decision WHERE actor_id=$1)
+         AND EXISTS(SELECT FROM swipe_decision WHERE actor_id=$2 AND target_id=$1)"
+        )
+        .bind(b)
+        .bind(a)
+        .fetch_one(&mut *c)
+        .await?
+    );
+    let mut tx = c.begin().await?;
+    assert_eq!(sqlx::query_scalar::<_,String>("SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v3','terms-v4',NULL,'DPO-4')")
+        .bind(admin).bind(sid).bind(key).fetch_one(&mut *tx).await?,"published");
+    let pending = swipes.record(actor(b), a, SwipeDecision::Like);
+    tokio::pin!(pending);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(150), &mut pending)
+            .await
+            .is_err()
+    );
+    tx.commit().await?;
+    assert_eq!(pending.await, Err(DiscoveryStoreError::NotReady));
+    assert!(sqlx::query_scalar::<_,bool>("SELECT NOT EXISTS(SELECT FROM match_init WHERE $1 IN(user1_id,user2_id)) AND NOT EXISTS(SELECT FROM swipe_decision WHERE actor_id=$1)").bind(b).fetch_one(&mut *c).await?);
+    activity.close().await;
+    Ok(())
 }

@@ -8,10 +8,7 @@ use crate::{
         extract::{ApiDto, ValidatedJson},
         router::HttpState,
     },
-    identity::{
-        admin::http::{AdminAuthHttpState, AdminIdentity, RecentAdminIdentity},
-        admin_role::AdminRole,
-    },
+    identity::admin::http::{AdminAuthHttpState, AdminIdentity, RecentAdminIdentity},
 };
 
 pub fn routes(service: SmsSafetyService, auth: AdminAuthHttpState) -> Router<HttpState> {
@@ -48,9 +45,7 @@ async fn set_suspended(
     Extension(service): Extension<SmsSafetyService>,
     ValidatedJson(body): ValidatedJson<SuspensionBody>,
 ) -> Result<StatusCode, ApiError> {
-    if actor.role != AdminRole::Superadmin {
-        return Err(forbidden());
-    }
+    crate::identity::admin::http::require_superadmin(&actor)?;
     service
         .set_suspended(actor.user_id, body.suspended, body.version)
         .await
@@ -77,6 +72,7 @@ fn forbidden() -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::identity::admin_role::AdminRole;
     use crate::{
         config::SecretString,
         identity::{

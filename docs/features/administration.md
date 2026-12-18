@@ -78,6 +78,8 @@ Si le jeton expire, relancer le binaire pour cet UUID.
 
 ## Sessions et récupération
 
+Voir la [matrice des permissions et le contrat du dashboard](../api/admin-permissions.md). Seul un appel explicite à `POST /api/admin/auth/session/activity` renouvelle l’inactivité. Un bannissement révoque les sessions mobiles, web et administratives, ainsi que les enrôlements en cours. Les passkeys enregistrées restent disponibles après débannissement pour une nouvelle authentification.
+
 Les durées par défaut sont trente minutes d’inactivité et huit heures absolues. Une passkey supplémentaire
 se crée depuis une session récemment authentifiée. Conserver un second moyen d’accès réduit le risque de
 blocage lors de la perte du premier.

@@ -4,7 +4,7 @@
 | --- | --- |
 | Lancer une instance locale | [Développement](development/development.md), [configuration](development/configuration.md) |
 | Intégrer HTTP | [Contrat](api/http-contract.md), [langues](api/internationalization.md), [Postman](../postman/README.md) |
-| Fiabilité et déploiement | [Audit des 20 points](development/backend-audit.md), [adoption SQL](database/adoption.md), [transition Flutter](api/mobile-transition.md) |
+| Fiabilité et déploiement | [Consolidation 009](development/consolidation-009.md), [audit des 20 points](development/backend-audit.md), [adoption SQL](database/adoption.md), [transition Flutter](api/mobile-transition.md) |
 | Comprendre le code | [Architecture](development/architecture.md), [tests](../tests/README.md) |
 | Exploiter PostgreSQL | [Schéma et restauration](database/database.md), [tables](database/database-usage.md), [rôles](database/postgres-roles.md), [performance SQL](database/sql-performance.md) |
 | Déployer et exploiter | [Docker](deployment/container-deployment.md), [secrets](deployment/production-secrets.md), [maintenance](operations/operations.md), [supervision](operations/observability.md) |
@@ -12,7 +12,7 @@
 
 ## Domaines et fournisseurs
 
-- [Administration et WebAuthn](features/administration.md), [rotation des sessions mobiles](features/refresh-recovery.md)
+- [Administration et WebAuthn](features/administration.md), [permissions et intégration du dashboard](api/admin-permissions.md), [rotation des sessions mobiles](features/refresh-recovery.md)
 - [Protection SMS Sweego](features/sms-safety.md), [numéros publics](features/phone-blocklist.md), [accès de revue Google Play](features/google-play-review.md)
 - [Photos et localisation](features/privacy-and-photo-security.md), [notifications](features/push-notifications.md)
 - [Continuations et AdMob](features/continuation-and-rewards.md), [achats App Store et Google Play](features/store-billing.md)

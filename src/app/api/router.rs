@@ -194,7 +194,7 @@ impl ApiResources {
             Arc::new(PgMatchRepository::new(self.database.clone())),
             Arc::new(PgMatchMessageRepository::new(self.database.clone())),
             Arc::clone(&photo_urls),
-            match_events,
+            match_events.clone(),
             Arc::clone(&clock),
         );
         let discovery = DiscoveryService::new(
@@ -206,7 +206,7 @@ impl ApiResources {
                 PgSwipeStore::new(self.database.clone(), self.activity.clone())
                     .with_location_policy(config.location),
             ),
-            Arc::new(matches.clone()),
+            match_events,
             FeedCursorCodec::new(&config.jwt.secret, Arc::clone(&clock))
                 .map_err(|_| "discovery_invalid_cursor_configuration")?,
         );

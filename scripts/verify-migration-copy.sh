@@ -4,12 +4,12 @@ set +x
 set -euo pipefail
 umask 077
 die() { printf 'Arrêt — %s\n' "$*" >&2; exit 1; }
-[[ $# == 3 && $1 != --fixture-v[456] || $# == 4 && $1 == --fixture-v[456] ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v4, --fixture-v5 ou --fixture-v6 ajouter ID_IMAGE_API_SOURCE'
+[[ $# == 3 && $1 != --fixture-v[4568] || $# == 4 && $1 == --fixture-v[4568] ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v4, --fixture-v5, --fixture-v6 ou --fixture-v8 ajouter ID_IMAGE_API_SOURCE'
 archive=$1
 pg=$2
 api=$3
 fixture=false
-if [[ $archive == --fixture || $archive == --fixture-v[456] ]]; then
+if [[ $archive == --fixture || $archive == --fixture-v[4568] ]]; then
   fixture=true
 else
   [[ -f $archive && -r $archive ]] || die 'Fichier de sauvegarde absent ou illisible'
@@ -102,7 +102,20 @@ INSERT INTO phone_blocklist_control(singleton, key_fingerprint)
 VALUES (true, encode(hmac('histae:phone-blocklist:key-check:v1'::bytea,
                          decode('$rehearsal_key', 'hex'), 'sha256'), 'hex'));
 SQL
-  if [[ $1 == --fixture-v[456] ]]; then
+  if [[ $1 == --fixture-v8 ]]; then
+    catalog='{"review_reference":"review-test","documents":[
+      {"consent_type":"terms_of_service_acceptance","required_document_version":"fixture-v1","document_date":null},
+      {"consent_type":"privacy_notice_acknowledgement","required_document_version":"fixture-v1","document_date":null},
+      {"consent_type":"sensitive_data_consent","required_document_version":"fixture-v1","document_date":null},
+      {"consent_type":"location_consent","required_document_version":"fixture-v1","document_date":"2026-10-26"}]}'
+    migrate "$4" histae_fixture
+    unset catalog
+    local_docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U histae_migrate -d histae_fixture <<'SQL'
+UPDATE legal_publication SET require_explicit=consent_type IN ('location_consent','terms_of_service_acceptance');
+INSERT INTO user_consent(user_id,consent_type,granted,document_version,document_language,document_confirmed)
+  SELECT user_id,'sensitive_data_consent',true,'fixture-v1','it',true FROM user_account;
+SQL
+  elif [[ $1 == --fixture-v[456] ]]; then
     migrate "$4" histae_fixture
     local_docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U histae_migrate -d histae_fixture <<'SQL'
 INSERT INTO legal_publication VALUES ('location_consent','fixture-v1');
@@ -135,16 +148,16 @@ fi
 previous=0
 if [[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NOT NULL") == t ]]; then
   previous=$(sql -c 'SELECT max(version) FROM public.histae_migration')
-  if [[ $1 == --fixture-v[456] ]]; then
+  if [[ $1 == --fixture-v[4568] ]]; then
     [[ $previous == "${1##*v}" ]] || die 'Version de la fixture source incorrecte'
   fi
-  [[ $previous == 4 || $previous == 5 || $previous == 6 || $previous == 7 || $previous == 8 ]] || die 'Version de départ non couverte par cette répétition'
+  [[ $previous == 4 || $previous == 5 || $previous == 6 || $previous == 7 || $previous == 8 || $previous == 9 ]] || die 'Version de départ non couverte par cette répétition'
 fi
 [[ $(sql -c "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.user_account'::regclass") == histae_migrate ]] || die 'Propriétaire de user_account inattendu'
 snapshot() {
   sql <<'SQL'
 SELECT format('SELECT %L, count(*) FROM %I.%I;', tablename, schemaname, tablename)
-FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','realtime_loss')
+FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','legal_mode_history','realtime_loss')
 ORDER BY tablename
 \gexec
 SQL
@@ -163,6 +176,12 @@ corrections() {
   sql -c "COPY (SELECT sha256(convert_to(to_jsonb(h)::text,'UTF8'))
     FROM public.legal_review_reference_history h ORDER BY id) TO STDOUT" | sha256sum
 }
+modes() {
+  sql -c "COPY (SELECT sha256(convert_to(to_jsonb(h)::text,'UTF8'))
+    FROM public.legal_mode_history h ORDER BY id) TO STDOUT" | sha256sum
+}
+before_modes=$(sha256sum </dev/null)
+if ((previous >= 9)); then before_modes=$(modes); fi
 before_corrections=$(sha256sum </dev/null)
 if ((previous >= 8)); then before_corrections=$(corrections); fi
 before_proofs=$(proofs)
@@ -189,7 +208,7 @@ loss_rows=0
 if ((previous >= 5)); then loss_rows=$(sql -c 'SELECT count(*) FROM public.realtime_loss'); fi
 snapshot >"$work/avant"
 echo "Nombre de tables contrôlées $(wc -l <"$work/avant")"
-if [[ $1 == --fixture-v[456] ]]; then
+if [[ $1 == --fixture-v[4568] ]]; then
   grep -Fxq 'user_consent|2' "$work/avant" || die 'Preuves témoins absentes'
 elif [[ $1 == --fixture ]]; then
   grep -Fxq 'user_consent|1' "$work/avant" || die 'Accord témoin absent'
@@ -208,10 +227,11 @@ fi
 ledger() { sql -c 'SELECT version, checksum, applied_at FROM public.histae_migration ORDER BY version'; }
 verify() {
   [[ $(proofs) == "$before_proofs" ]] || die 'Preuves de consentement modifiées'
+  [[ $(modes) == "$before_modes" ]] || die 'Historique des changements de mode modifié'
   [[ $(corrections) == "$before_corrections" ]] || die 'Historique des corrections juridiques modifié'
   snapshot >"$work/apres"
   cmp -s "$work/avant" "$work/apres" || die 'Le nombre de lignes ou les tables historiques ont changé'
-  [[ $(sql -c "SELECT array_agg(version ORDER BY version)=ARRAY[1,3,4,5,6,7,8] AND bool_and(length(checksum)=64) FROM public.histae_migration") == t ]] || die 'Registre incorrect'
+  [[ $(sql -c "SELECT array_agg(version ORDER BY version)=ARRAY[1,3,4,5,6,7,8,9] AND bool_and(length(checksum)=64) FROM public.histae_migration") == t ]] || die 'Registre incorrect'
   [[ $(sql -c "SELECT count(*) FROM pg_trigger WHERE tgfoid='public.fct_invalidate_conversations()'::regprocedure AND tgenabled='O'") == 5 ]] || die 'Triggers absents ou désactivés'
   [[ $(sql -c "SELECT count(*) FILTER (WHERE tgfoid='public.fct_invalidate_subscription()'::regprocedure)=3
           AND count(*) FILTER (WHERE tgfoid='public.fct_mark_realtime_loss()'::regprocedure)=1
@@ -267,4 +287,4 @@ verify
 ledger >"$work/registre2"
 cmp -s "$work/registre1" "$work/registre2" || die 'Historique modifié au deuxième passage'
 sql -c 'SELECT version, length(checksum), applied_at FROM public.histae_migration ORDER BY version'
-echo '[5/5] SUCCÈS — versions 1, 3, 4, 5, 6, 7 et 8, triggers, comptages et registre stables. Nettoyage de la copie.'
+echo '[5/5] SUCCÈS — versions 1, 3, 4, 5, 6, 7, 8 et 9, triggers, comptages et registre stables. Nettoyage de la copie.'

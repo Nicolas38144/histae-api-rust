@@ -156,7 +156,16 @@ impl Database {
             .map_err(|error| E::from(map_transaction_error(error, TransactionPhase::Begin)))?;
         // Business rejections are not dependency outages. Observe the actual
         // transaction commands rather than the application's Result.
-        match operation(&mut transaction).await {
+        let outcome = operation(&mut transaction).await;
+        #[cfg(feature = "webauthn-probe")]
+        let outcome = match outcome {
+            Ok(value) => crate::identity::admin::guard::before_commit(&mut transaction)
+                .await
+                .map(|()| value)
+                .map_err(E::from),
+            Err(error) => Err(error),
+        };
+        match outcome {
             Ok(value) => {
                 self.metrics
                     .observe(

@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -19,9 +19,7 @@ use histae_api_rust::discovery::domain::{
     SwipeDecision, SwipeRecord,
 };
 use histae_api_rust::discovery::http::{DiscoveryHttpState, routes};
-use histae_api_rust::discovery::service::{
-    DiscoveryError, DiscoveryService, MatchCreator, MatchCreatorFuture,
-};
+use histae_api_rust::discovery::service::{DiscoveryError, DiscoveryService};
 use histae_api_rust::discovery::store::{
     DiscoveryRepository, DiscoveryStoreError, DiscoveryStoreFuture, SwipeStore,
 };
@@ -38,7 +36,7 @@ use histae_api_rust::identity::mobile::store::{MobileSessionStore, SessionStoreF
 use histae_api_rust::identity::mobile::tokens::{NewRefreshToken, TokenService};
 use histae_api_rust::infra::postgres::DatabaseError;
 use histae_api_rust::matches::domain::{MatchStatus, PublicMatch};
-use histae_api_rust::matches::service::MatchError;
+use histae_api_rust::matches::service::NoopMatchEventPublisher;
 use histae_api_rust::profiles::domain::Sex;
 use histae_api_rust::shared::clock::SystemClock;
 use serde_json::{Value, json};
@@ -212,6 +210,8 @@ impl DiscoveryRepository for FakeRepository {
 
 #[derive(Clone, Default)]
 struct FakeSwipes {
+    repository: Option<FakeRepository>,
+    fail_once: Arc<AtomicBool>,
     rows: Arc<Mutex<HashMap<(Uuid, Uuid), SwipeDecision>>>,
 }
 
@@ -224,20 +224,54 @@ impl SwipeStore for FakeSwipes {
     ) -> DiscoveryStoreFuture<'_, RecordedSwipe> {
         let actor_id = actor.user_id;
         Box::pin(async move {
+            if let Some(repository) = &self.repository {
+                if !repository.is_ready(actor_id).await? {
+                    return Err(DiscoveryStoreError::NotReady);
+                }
+                if repository
+                    .candidate_batch(actor_id, 1, None, Some(target_id))
+                    .await?
+                    .is_empty()
+                {
+                    return Err(DiscoveryStoreError::CandidateNotFound);
+                }
+            }
             let mut rows = self
                 .rows
                 .lock()
                 .map_err(|_| DiscoveryStoreError::InvalidStoredData)?;
-            if let Some(existing) = rows.get(&(actor_id, target_id)) {
-                return Ok(RecordedSwipe {
-                    created: false,
-                    decision: *existing,
-                });
-            }
-            rows.insert((actor_id, target_id), decision);
+            let existing = rows.get(&(actor_id, target_id)).copied();
+            let matched = if decision == SwipeDecision::Like
+                && existing != Some(SwipeDecision::Pass)
+                && rows.get(&(target_id, actor_id)) == Some(&SwipeDecision::Like)
+            {
+                if self.fail_once.swap(false, Ordering::SeqCst) {
+                    return Err(DiscoveryStoreError::Database(DatabaseError::QueryFailed));
+                }
+                let now = Utc::now();
+                Some((
+                    PublicMatch {
+                        id: Uuid::new_v4(),
+                        user1_id: actor_id.min(target_id),
+                        user2_id: actor_id.max(target_id),
+                        status: MatchStatus::Active,
+                        archived: false,
+                        inactivity_expires_at: None,
+                        expires_at: now.to_rfc3339(),
+                        purge_after: None,
+                        created_at: now.to_rfc3339(),
+                        last_message_at: None,
+                    },
+                    existing.is_none(),
+                ))
+            } else {
+                None
+            };
+            rows.entry((actor_id, target_id)).or_insert(decision);
             Ok(RecordedSwipe {
-                created: true,
-                decision,
+                created: existing.is_none(),
+                decision: existing.unwrap_or(decision),
+                matched,
             })
         })
     }
@@ -277,66 +311,6 @@ impl SwipeStore for FakeSwipes {
                 .into_iter()
                 .filter(|target| rows.contains_key(&(actor_id, *target)))
                 .collect())
-        })
-    }
-}
-
-#[derive(Clone, Copy)]
-struct FakeMatches;
-
-impl MatchCreator for FakeMatches {
-    fn create_from_mutual_like(
-        &self,
-        first_user_id: Uuid,
-        second_user_id: Uuid,
-    ) -> MatchCreatorFuture<'_> {
-        Box::pin(async move {
-            let now = Utc::now();
-            Ok(PublicMatch {
-                id: Uuid::new_v4(),
-                user1_id: first_user_id.min(second_user_id),
-                user2_id: first_user_id.max(second_user_id),
-                status: MatchStatus::Active,
-                archived: false,
-                inactivity_expires_at: None,
-                expires_at: now.to_rfc3339(),
-                purge_after: None,
-                created_at: now.to_rfc3339(),
-                last_message_at: None,
-            })
-        })
-    }
-}
-
-#[derive(Clone, Default)]
-struct FlakyMatches {
-    calls: Arc<AtomicUsize>,
-}
-
-impl MatchCreator for FlakyMatches {
-    fn create_from_mutual_like(
-        &self,
-        first_user_id: Uuid,
-        second_user_id: Uuid,
-    ) -> MatchCreatorFuture<'_> {
-        let attempt = self.calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move {
-            if attempt == 0 {
-                return Err(MatchError::Database(DatabaseError::QueryFailed));
-            }
-            let now = Utc::now();
-            Ok(PublicMatch {
-                id: Uuid::new_v4(),
-                user1_id: first_user_id.min(second_user_id),
-                user2_id: first_user_id.max(second_user_id),
-                status: MatchStatus::Active,
-                archived: false,
-                inactivity_expires_at: None,
-                expires_at: now.to_rfc3339(),
-                purge_after: None,
-                created_at: now.to_rfc3339(),
-                last_message_at: None,
-            })
         })
     }
 }
@@ -399,14 +373,18 @@ fn app_with_feed_ads(
         window: Duration::from_secs(60),
     };
     let auth_state = MobileAuthState::new(auth, limiter.clone(), policy.clone());
+    let repository = FakeRepository {
+        paused,
+        ready,
+        candidates,
+    };
     let service = DiscoveryService::new(
-        Arc::new(FakeRepository {
-            paused,
-            ready,
-            candidates,
+        Arc::new(repository.clone()),
+        Arc::new(FakeSwipes {
+            repository: Some(repository),
+            ..swipes
         }),
-        Arc::new(swipes),
-        Arc::new(FakeMatches),
+        Arc::new(NoopMatchEventPublisher),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
     );
     let mut discovery_state =
@@ -745,7 +723,7 @@ async fn adaptive_feed_refills_after_concurrent_swipes_without_skipping_pages() 
             candidates: rows.clone(),
         }),
         Arc::new(swipes),
-        Arc::new(FakeMatches),
+        Arc::new(NoopMatchEventPublisher),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
     );
     let mut cursor = None;
@@ -780,7 +758,7 @@ async fn unready_feed_keeps_precedence_over_an_invalid_cursor() {
             candidates: vec![],
         }),
         Arc::new(FakeSwipes::default()),
-        Arc::new(FakeMatches),
+        Arc::new(NoopMatchEventPublisher),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
     );
     assert_eq!(
@@ -848,7 +826,7 @@ async fn combined_feed_preserves_readiness_and_candidate_failure_categories() {
         let service = DiscoveryService::new(
             Arc::new(FailedCombinedRepository { readiness_failed }),
             Arc::new(FakeSwipes::default()),
-            Arc::new(FakeMatches),
+            Arc::new(NoopMatchEventPublisher),
             FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
         );
         assert_eq!(service.feed(user_id(), 20, None).await, Err(expected));
@@ -864,7 +842,7 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
         .lock()
         .unwrap_or_else(|_| unreachable!())
         .insert((target, user_id()), SwipeDecision::Like);
-    let matches = FlakyMatches::default();
+    swipes.fail_once.store(true, Ordering::SeqCst);
     let service = DiscoveryService::new(
         Arc::new(FakeRepository {
             paused: Arc::new(AtomicBool::new(false)),
@@ -872,7 +850,7 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
             candidates: vec![candidate(target, 1.0)],
         }),
         Arc::new(swipes.clone()),
-        Arc::new(matches.clone()),
+        Arc::new(NoopMatchEventPublisher),
         FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
     );
 
@@ -887,19 +865,13 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
             SwipeDecision::Like,
         )
         .await;
-    assert!(matches!(
-        first,
-        Err(DiscoveryError::Match(MatchError::Database(
-            DatabaseError::QueryFailed
-        )))
-    ));
-    assert_eq!(
-        swipes
+    assert!(matches!(first, Err(DiscoveryError::Unavailable)));
+    assert!(
+        !swipes
             .rows
             .lock()
-            .unwrap_or_else(|_| unreachable!())
-            .get(&(user_id(), target)),
-        Some(&SwipeDecision::Like)
+            .unwrap()
+            .contains_key(&(user_id(), target))
     );
 
     let replay = service
@@ -916,7 +888,6 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
         .unwrap_or_else(|_| unreachable!());
     assert!(replay.matched);
     assert!(replay.r#match.is_some());
-    assert_eq!(matches.calls.load(Ordering::SeqCst), 2);
 }
 
 fn authenticated(uri: &str, method: &str, token: &str, body: Option<Value>) -> Request<Body> {
