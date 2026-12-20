@@ -2,7 +2,7 @@
 
 [Index](../README.md) · [Schéma et migrations](database.md)
 
-Les **68 tables du socle** de `db/001_schema_postgres.sql` et les six tables de migration, publication, historique et suivi des pertes sont regroupées ci-dessous
+Les **68 tables du socle** de `db/001_schema_postgres.sql` et les tables ajoutées par les migrations sont regroupées ci-dessous
 avec leur rôle et un point d’accès SQL dans le code.
 
 | Table | Utilisation | Point d’entrée SQL représentatif |
@@ -11,6 +11,10 @@ avec leur rôle et un point d’accès SQL dans le code.
 | `legal_publication` | Édition, date, référence de validation et compatibilité par type. | [Migration 007](../../db/007_legal_catalog.sql) |
 | `legal_publication_history` | Identifiants réservés et historique des publications administratives. | [Migration 007](../../db/007_legal_catalog.sql) |
 | `legal_review_reference_history` | Corrections des références par édition, avec auteur et date. | [Migration 008](../../db/008_legal_review_reference.sql) |
+| `legal_translation` | URL et empreinte par langue des éditions de consentement. | [Registre](../../db/011_legal_archive.sql) |
+| `legal_document` | Six documents, lien au catalogue et version des politiques informatives. | [Migration 012](../../db/012_legal_content.sql) |
+| `legal_edition` | Textes immuables des quatre langues. La vue `legal_current` sélectionne la version courante. | [Lecture](../../src/profiles/pg/content.rs) |
+| `legal_draft` | Brouillon privé avec révision et statut de validation. | [Éditeur](../../db/012_legal_content.sql) |
 | `legal_mode_history` | Mode précédent, nouveau mode, motif et auteur par édition. | [Migration 009](../../db/009_authorization.sql) |
 | `realtime_loss` | Dernier marqueur de perte par destinataire pour fermer les flux obsolètes. | [Contrôle SSE](../../src/identity/mobile/pg.rs) |
 | `user_account` | Identité, rôles, bannissement, pause et cycle de vie du compte. | [identity/mobile/account.rs](../../src/identity/mobile/account.rs) |

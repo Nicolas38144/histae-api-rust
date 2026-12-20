@@ -31,6 +31,8 @@ Chaque ligne indique le rôle minimum. Le superadmin conserve les droits admin. 
 | POST | `/api/admin/data-subject-requests/:id/assisted-export` | Admin | Oui |
 | GET | `/api/admin/data-subject-requests/:id/messages` | Admin | Oui |
 | POST | `/api/admin/data-subject-requests/:id/messages` | Admin | Oui |
+| GET | `/api/admin/legal/content` | Superadmin | Non |
+| PATCH | `/api/admin/legal/content` | Superadmin | Oui |
 | GET | `/api/admin/legal/documents` | Superadmin | Non |
 | PATCH | `/api/admin/legal/documents` | Superadmin | Oui |
 | PATCH | `/api/admin/legal/documents/explicit-mode` | Superadmin | Oui |

@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **166 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **169 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -131,6 +131,7 @@ Il n’existe pas de mécanisme de retry universel.
 | POST | `/api/auth/otp/verify` | `{ phone_number, otp, challenge_id: UUIDv4 }` → `200 { access_token, refresh_token }`. |
 | POST | `/api/auth/refresh` | `{ refresh_token, recovery_id? }` + `Idempotency-Key` facultatif → `200 { access_token, refresh_token }`. |
 | GET | `/api/plans` | `200 { plans: [...], offers: [...] }` ; trois offres commerciales et leurs plans de droits, avec quotas et fonctionnalités. |
+| GET | `/api/public/legal` | Paramètres `slug`, `language` et `version` (facultative). Renvoie le Markdown publié, la langue, le slug, la version de contenu et son SHA-256. Une édition absente donne 404. La version de contenu ne remplace jamais la version à accepter. |
 | GET | `/api/legal/documents` | `200 { documents: [{ consent_type, required_document_version, document_url, document_language, document_date }] }` ; quatre documents courants, publics et localisés selon `Accept-Language`, sans compte ni preuve de consentement. Avant la publication des quatre éditions, le catalogue et les routes de consentement renvoient `503 legal_documents_unavailable`. `Cache-Control: no-store`. |
 
 Une édition archivée renvoie aussi `document_sha256` (SHA-256 du Markdown canonique UTF-8 normalisé en LF) et son propre chemin stable. Une édition historique sans archive authentifiée conserve son URL de configuration et aucun hash n’est inventé. Le dashboard reçoit les candidats `editions` avec leurs quatre traductions, URL et empreintes. La publication d’un nouvel identifiant absent du registre renvoie `400 legal_edition_unknown`.
@@ -739,6 +740,24 @@ Un nom de passkey normalisé contient 1–100 caractères, au plus 200 octets. I
 
 Erreurs : `invalid_or_expired_admin_bootstrap`, `invalid_or_expired_webauthn_challenge`, `webauthn_registration_failed`, `webauthn_authentication_failed`, `admin_session_invalid`, `admin_reauthentication_required`, `invalid_admin_request_origin`, `last_admin_credential`, `current_admin_credential`, `current_admin_session`, `admin_session_not_found`, `admin_credential_not_found`, `admin_auth_rate_limit_exceeded`.
 
+### Édition et lecture des textes juridiques
+
+Le site et le mobile lisent `GET /api/public/legal?slug=terms-of-use&language=fr`.
+Ajouter `version=ed-…` pour figer l'édition. Le serveur renvoie uniquement
+`slug`, `language`, `version`, `markdown` et le `sha256` hexadécimal des octets UTF-8.
+Une édition absente renvoie 404. La liste de consentement reste disponible via
+`GET /api/legal/documents` et conserve les versions historiques.
+
+Le superadmin ouvre `GET /api/admin/legal/content?slug=terms-of-use`. Chaque
+`PATCH /api/admin/legal/content` exige une authentification récente et transmet
+le même `slug`, `expected_version` (valeur de `active_version`) et `draft_revision`
+(valeur de `draft.revision`, ou `null` en son absence). Les quatre actions sont
+`save` et `review` avec `translations` (fr, en, es et it, 65 536 octets par langue),
+`discard` pour abandonner le brouillon et `publish` avec `review_reference` et
+`document_date` facultative. Une publication utilise exclusivement le brouillon
+validé en base et crée les quatre traductions de façon atomique. Relire après
+204 ou en cas de conflit 409. [Migration 012](../database/legal-content-012.md).
+
 ### Publication des documents légaux
 
 `PATCH /api/admin/legal/documents` reprend le cookie administrateur, l’origine
@@ -749,12 +768,13 @@ Exemple fictif, à ne pas envoyer sur une pile réelle.
 {
   "consent_type": "terms_of_service_acceptance",
   "expected_version": "v1",
-  "document_version": "v2",
+  "document_version": "ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876",
   "document_date": "2026-12-17",
   "review_reference": "DPO-2026-42"
 }
 ```
 
+Cette opération sélectionne une édition archivée existante encore inutilisée.
 Les cinq champs sont requis. `consent_type` accepte les mêmes quatre valeurs que
 les consentements. Les identifiants doivent être distincts et respecter
 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Passer `expected_version: null` uniquement
@@ -810,6 +830,8 @@ et les consentements restent intacts.
 | --- | --- | --- |
 | GET | `/api/admin/users` | `status, role, search, limit, cursor` (offset déprécié) → `200 { users, next_cursor }`. |
 | GET | `/api/admin/user-names` | `ids` : 1 à 100 UUID séparés par des virgules → `200 { users: [{ user_id, firstname }] }`. Comptes actifs uniquement. |
+| GET | `/api/admin/legal/content` | Superadmin. Paramètre `slug`. Textes, édition active, brouillon et historique des textes. |
+| PATCH | `/api/admin/legal/content` | Superadmin récent. `slug`, `expected_version`, `draft_revision` et `action`. Fournir les quatre `translations` pour `save` ou `review`, la référence `review_reference` et la date facultative `document_date` pour `publish`. `discard` supprime le brouillon. 204 ou 409 si la révision a changé ou si le texte a déjà été publié. |
 | GET | `/api/admin/legal/documents` | Superadmin. Même structure que le catalogue public, avec `review_reference` (chaîne ou null) et `require_explicit` (booléen). Avant publication, version, date et référence sont nulles. |
 | PATCH | `/api/admin/legal/documents` | Superadmin, WebAuthn récent. Corps décrit dans [Publication des documents légaux](#publication-des-documents-légaux). Succès 204. |
 | GET | `/api/admin/legal/documents/publications` | Superadmin, historique paginé des publications. [Pagination](admin-permissions.md). |
@@ -957,7 +979,7 @@ La génération associe cet inventaire HTTP aux modèles de `docs/api/openapi-mo
 `python scripts/openapi-contract.py` vérifie le résultat et les fixtures partagées. L'inventaire
 Rust, la documentation, OpenAPI et les collections Postman doivent correspondre.
 
-Les 166 opérations portent `x-schema-status: typed` et décrivent les modèles et statuts structurés.
+Les 169 opérations portent `x-schema-status: typed` et décrivent les modèles et statuts structurés.
 L’export de données personnelles possède une enveloppe stable et contient certains enregistrements
 SQL extensibles. Conserver le contrat textuel détaillé et ses tests HTTP lors de chaque évolution.
 Les charges utiles des huit événements SSE figurent dans `x-sse-events`. La section Temps réel

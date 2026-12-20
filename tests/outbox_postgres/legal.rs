@@ -171,7 +171,7 @@ async fn get(app: &Router, path: &str, status: StatusCode) -> Result<Value> {
     assert_eq!(response.status(), status);
     assert!(!response.headers().contains_key("set-cookie"));
     Ok(serde_json::from_slice(
-        &to_bytes(response.into_body(), 65536).await?,
+        &to_bytes(response.into_body(), 1_048_576).await?,
     )?)
 }
 
@@ -358,6 +358,12 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     first["document_date"] = json!("2026-12-17");
     let initial = correction("terms-v1", None, "DPO-initial");
     assert_eq!(correct(&app, ORIGIN, &initial).await?.0, 403);
+    get(
+        &app,
+        "/api/admin/legal/content?slug=terms-of-use",
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
     read_catalog(&app, StatusCode::FORBIDDEN).await?;
     assert_eq!(patch(&app, ORIGIN, &first).await?.0, 403);
     sqlx::query("UPDATE user_account SET role='superadmin' WHERE user_id=$1")
@@ -785,6 +791,33 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     assert_eq!(proof["document_confirmed"], true);
     assert_eq!(proof["document_sha256"], shown["document_sha256"]);
     concurrent_publication(db, config, actor, sid, credential).await?;
+    let policy = get(
+        &app,
+        "/api/public/legal?slug=acceptable-use-policy&language=fr",
+        StatusCode::OK,
+    )
+    .await?;
+    exercise_editor(&app, "acceptable-use-policy", policy["version"].clone()).await?;
+    // This fixture creates synthetic translations outside the initial archive.
+    // Use the real imported text for the next consent publication.
+    sqlx::query("UPDATE legal_publication SET document_version='terms-v1' WHERE consent_type=$1")
+        .bind(TERMS)
+        .execute(&mut *c)
+        .await?;
+    let proofs = sqlx::query_scalar::<_, Value>(
+        "SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.consent_type) FROM user_consent c",
+    )
+    .fetch_one(&mut *c)
+    .await?;
+    exercise_editor(&app, "terms-of-use", json!("terms-v1")).await?;
+    assert_eq!(
+        sqlx::query_scalar::<_, Value>(
+            "SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.consent_type) FROM user_consent c"
+        )
+        .fetch_one(&mut *c)
+        .await?,
+        proofs
+    );
     // Revoke while an HTTP rename and a verified additional passkey are in flight.
     use histae_api_rust::identity::admin::{
         domain::{AdminRole, NewCredential},
@@ -861,6 +894,47 @@ fn legal() -> LegalConfig {
         location_consent_url: Url::parse("https://histae.test/legal/location")
             .expect("location URL"),
     }
+}
+
+async fn exercise_editor(app: &Router, slug: &str, expected: Value) -> Result<()> {
+    let path = "/api/admin/legal/content";
+    let query = format!("{path}?slug={slug}");
+    let public = format!("/api/public/legal?slug={slug}&language=fr");
+    let original = get(app, &public, StatusCode::OK).await?;
+    let texts = json!({"fr":"# Texte\n","en":"# Text\n","es":"# Texto\n","it":"# Testo\n"});
+    let mut save = json!({"slug":slug,"expected_version":expected,"draft_revision":null,"action":"save","translations":texts});
+    assert_eq!(patch_path(app, path, ORIGIN, &save).await?.0, 204);
+    assert_eq!(patch_path(app, path, ORIGIN, &save).await?.0, 409);
+    assert_eq!(get(app, &public, StatusCode::OK).await?, original);
+    let doc = get(app, &query, StatusCode::OK).await?;
+    assert_eq!(doc["draft"]["translations"], texts);
+    let mut publish = json!({"slug":slug,"expected_version":expected,"draft_revision":doc["draft"]["revision"],"action":"publish","review_reference":"review-test"});
+    assert_eq!(patch_path(app, path, ORIGIN, &publish).await?.0, 400);
+    save["action"] = json!("review");
+    save["draft_revision"] = doc["draft"]["revision"].clone();
+    assert_eq!(patch_path(app, path, ORIGIN, &save).await?.0, 204);
+    assert_eq!(patch_path(app, path, ORIGIN, &publish).await?.0, 409);
+    let doc = get(app, &query, StatusCode::OK).await?;
+    publish["draft_revision"] = doc["draft"]["revision"].clone();
+    assert_eq!(patch_path(app, path, ORIGIN, &publish).await?.0, 204);
+    assert_eq!(patch_path(app, path, ORIGIN, &publish).await?.0, 409);
+    let current = get(app, &public, StatusCode::OK).await?;
+    assert_eq!(current["markdown"], texts["fr"]);
+    assert_eq!(current["sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        get(
+            app,
+            &format!("{public}&version={}", original["version"].as_str().unwrap()),
+            StatusCode::OK
+        )
+        .await?,
+        original
+    );
+    let published = get(app, &query, StatusCode::OK).await?;
+    assert!(published["draft"].is_null());
+    assert_eq!(published["active_version"], current["version"]);
+    assert_eq!(published["history"].as_array().unwrap().len(), 2);
+    Ok(())
 }
 
 async fn concurrent_publication(

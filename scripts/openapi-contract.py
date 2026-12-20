@@ -1,6 +1,7 @@
 """Generate the private OpenAPI inventory and verify typed client contracts."""
 import argparse
 import datetime
+import hashlib
 import json
 import uuid
 from urllib.parse import urlparse
@@ -220,7 +221,20 @@ def main():
         check_previous(load(args.against), contract)
     if args.workspace:
         workspace = args.workspace
-        archive = [e for e in load(workspace / "histae-site/docs/legal/editions/manifest.json") if e["consent_type"]]
+        manifest = load(workspace / "histae-site/docs/legal/editions/manifest.json")
+        seed = load(ROOT / "db/012_legal_seed.json")
+        assert len(seed) == len(manifest) == 6
+        for document, entry in zip(seed, manifest, strict=True):
+            for field in ("version", "slug", "consent_type"):
+                assert document[field] == entry[field], f"{field}: legal seed metadata drift"
+            hashes = {item["language"]: item["sha256"] for item in entry["translations"]}
+            texts = document["translations"]
+            assert set(texts) == set(hashes) == {"fr", "en", "es", "it"}
+            for language, markdown in texts.items():
+                assert hashlib.sha256(markdown.encode()).hexdigest() == hashes[language], (
+                    f"{entry['slug']}/{language}: legal seed text drift"
+                )
+        archive = [e for e in manifest if e["consent_type"]]
         assert archive == load(ROOT / "db/editions.json"), "Site/API archive drift"
         for client in ("histae-app","histae-dashboard"):
             assert load(workspace / client / "tests-contract.json") == load(ROOT / "tests/contract/shared-profiles.json"), f"{client}: contract fixtures drift"

@@ -319,6 +319,122 @@
         "x-schema-status": "typed"
       }
     },
+    "/api/public/legal": {
+      "get": {
+        "description": "Paramètres slug, language et version (facultative). Renvoie le Markdown publié, la langue, le slug, la version de contenu et son SHA-256. Une édition absente donne 404. La version de contenu ne remplace jamais la version à accepter.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicLegalContent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Honor the server delay when present."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Honor the server delay when present."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-schema-status": "typed",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "terms-of-use",
+                "acceptable-use-policy",
+                "law-enforcement-policy",
+                "privacy-policy",
+                "sensitive-data-consent",
+                "location-consent"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "language",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fr",
+                "en",
+                "es",
+                "it"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^ed-[0-9a-f]{40}$"
+            }
+          }
+        ]
+      }
+    },
     "/api/legal/documents": {
       "get": {
         "description": "200 { documents: [{ consent_type, required_document_version, document_url, document_language, document_date }] } ; quatre documents courants, publics et localisés selon Accept-Language, sans compte ni preuve de consentement. Avant la publication des quatre éditions, le catalogue et les routes de consentement renvoient 503 legal_documents_unavailable. Cache-Control: no-store.",
@@ -12697,6 +12813,227 @@
         ]
       }
     },
+    "/api/admin/legal/content": {
+      "get": {
+        "description": "Superadmin. Paramètre slug. Textes, édition active, brouillon et historique des textes.",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalEditor"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Honor the server delay when present."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Honor the server delay when present."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-schema-status": "typed",
+        "x-admin-role": "Superadmin",
+        "x-recent-authentication": "Non",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "terms-of-use",
+                "acceptable-use-policy",
+                "law-enforcement-policy",
+                "privacy-policy",
+                "sensitive-data-consent",
+                "location-consent"
+              ]
+            }
+          }
+        ]
+      },
+      "patch": {
+        "description": "Superadmin récent. slug, expected_version, draft_revision et action. Fournir les quatre translations pour save ou review, la référence review_reference et la date facultative document_date pour publish. discard supprime le brouillon. 204 ou 409 si la révision a changé ou si le texte a déjà été publié.",
+        "security": [
+          {
+            "adminCookie": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Honor the server delay when present."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Honor the server delay when present."
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-schema-status": "typed",
+        "x-admin-role": "Superadmin",
+        "x-recent-authentication": "Oui",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LegalEdit"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/legal/documents": {
       "get": {
         "description": "Superadmin. Même structure que le catalogue public, avec review_reference (chaîne ou null) et require_explicit (booléen). Avant publication, version, date et référence sont nulles.",
@@ -24916,6 +25253,277 @@
           "read_through_message_id": {
             "type": "string",
             "format": "uuid"
+          }
+        }
+      },
+      "LegalTexts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "fr",
+          "en",
+          "es",
+          "it"
+        ],
+        "properties": {
+          "fr": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "UTF-8, max 65536 octets, LF"
+          },
+          "en": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "UTF-8, max 65536 octets, LF"
+          },
+          "es": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "UTF-8, max 65536 octets, LF"
+          },
+          "it": {
+            "type": "string",
+            "maxLength": 65536,
+            "description": "UTF-8, max 65536 octets, LF"
+          }
+        }
+      },
+      "PublicLegalContent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "version",
+          "language",
+          "markdown",
+          "sha256"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "enum": [
+              "terms-of-use",
+              "acceptable-use-policy",
+              "law-enforcement-policy",
+              "privacy-policy",
+              "sensitive-data-consent",
+              "location-consent"
+            ]
+          },
+          "version": {
+            "type": "string",
+            "pattern": "^ed-[0-9a-f]{40}$"
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "fr",
+              "en",
+              "es",
+              "it"
+            ]
+          },
+          "markdown": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      },
+      "LegalEditor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "active_version",
+          "content_version",
+          "consent_type",
+          "translations",
+          "draft",
+          "history"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "enum": [
+              "terms-of-use",
+              "acceptable-use-policy",
+              "law-enforcement-policy",
+              "privacy-policy",
+              "sensitive-data-consent",
+              "location-consent"
+            ]
+          },
+          "active_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content_version": {
+            "type": "string",
+            "pattern": "^ed-[0-9a-f]{40}$"
+          },
+          "consent_type": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "translations": {
+            "$ref": "#/components/schemas/LegalTexts"
+          },
+          "draft": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "required": [
+              "slug",
+              "revision",
+              "base_version",
+              "translations",
+              "in_review",
+              "edited_by",
+              "edited_at"
+            ],
+            "properties": {
+              "slug": {
+                "type": "string",
+                "enum": [
+                  "terms-of-use",
+                  "acceptable-use-policy",
+                  "law-enforcement-policy",
+                  "privacy-policy",
+                  "sensitive-data-consent",
+                  "location-consent"
+                ]
+              },
+              "revision": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "base_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "translations": {
+                "$ref": "#/components/schemas/LegalTexts"
+              },
+              "in_review": {
+                "type": "boolean"
+              },
+              "edited_by": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "edited_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "version",
+                "document_date",
+                "published_by",
+                "published_at"
+              ],
+              "properties": {
+                "version": {
+                  "type": "string",
+                  "pattern": "^ed-[0-9a-f]{40}$"
+                },
+                "document_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "published_by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "published_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "LegalEdit": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug",
+          "expected_version",
+          "draft_revision",
+          "action"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "enum": [
+              "terms-of-use",
+              "acceptable-use-policy",
+              "law-enforcement-policy",
+              "privacy-policy",
+              "sensitive-data-consent",
+              "location-consent"
+            ]
+          },
+          "expected_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft_revision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "save",
+              "review",
+              "publish",
+              "discard"
+            ]
+          },
+          "translations": {
+            "$ref": "#/components/schemas/LegalTexts"
+          },
+          "document_date": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date"
+          },
+          "review_reference": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
           }
         }
       }

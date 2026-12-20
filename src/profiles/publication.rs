@@ -1,4 +1,6 @@
 //! Administrative publication is separate from collecting a user's decision.
+pub(super) mod content;
+
 use axum::{
     Router,
     extract::Extension,
@@ -43,6 +45,11 @@ pub fn routes(
         recent_ms: auth.recent_authentication_ms(),
     };
     Router::new()
+        .route("/api/public/legal", get(content::public_content))
+        .route(
+            "/api/admin/legal/content",
+            get(content::editor).patch(content::edit),
+        )
         .route(
             "/api/admin/legal/documents",
             get(admin_documents).patch(publish),

@@ -19,6 +19,9 @@ modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
 | 7 | `007_legal_catalog.sql` importe les éditions initiales, supprime `managed` et exige une référence de validation pour chaque nouvelle publication. |
 | 8 | `008_legal_review_reference.sql` ajoute la correction et son historique privé. Aucun changement de version ou de preuve. |
 | 9 | `009_authorization.sql` ajoute la garde administrative, le lien des enrôlements avec leur session, le filtre juridique, le mode strict par défaut pour les nouvelles lignes et le journal des changements de mode. |
+| 10 | Verrouillage des champs d’identité historiques et révision du profil. |
+| 11 | Registre des traductions archivées pour les quatre documents de consentement. |
+| 12 | [Migration des textes juridiques](legal-content-012.md), éditions immuables et brouillons. |
 
 Ne plus éditer ces migrations une fois déployées. Ajouter les futures versions
 au manifeste, avec leur contrôle final et un test de reprise. Les scripts 000

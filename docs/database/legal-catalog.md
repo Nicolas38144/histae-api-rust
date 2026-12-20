@@ -1,7 +1,7 @@
 # Catalogue juridique PostgreSQL et migration 007
 
-**Si la migration 007 est déjà appliquée**, passer à 011 avec le déploiement
-de l’API puis du dashboard après validation du site et de la copie de base. Aucun nouvel export n’est nécessaire.
+**Si la migration 011 est déjà appliquée**, suivre le [guide 012](legal-content-012.md).
+La reprise ci-dessous concerne uniquement les versions 005 et 006.
 Pour une référence erronée ou manquante sur un texte inchangé, utiliser
 [Modifier la référence](adoption.md#correction-dune-référence-de-validation).
 Réserver la publication aux nouvelles éditions.
@@ -261,8 +261,9 @@ historique. Une collision avec une version déjà réservée conduit à l'arrêt
 
 Une publication ultérieure requiert quatre traductions archivées de la version cible
 et conserve les protections SQL existantes (WebAuthn récent, verrou, version attendue et audit).
-L'API lit maintenant les traductions dans ce registre. Ajouter les éditions futures par
-une migration append-only, après validation des fichiers sources du site et de leur manifeste.
+Depuis [012](legal-content-012.md), le superadmin prépare et valide les quatre
+traductions dans le dashboard. La publication insère les empreintes des documents
+de consentement dans ce registre dans la même transaction que les textes.
 Les références de revue restent distinctes. Les anciens identifiants dépourvus de contenu
 authentifié restent lisibles avec les paramètres historiques et ne reçoivent pas de hash.
 

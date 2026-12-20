@@ -1,3 +1,6 @@
+#[cfg(feature = "webauthn-probe")]
+mod content;
+
 use crate::identity::mobile::MobileActor;
 use chrono::NaiveDate;
 use serde_json::Value;

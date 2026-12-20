@@ -8204,6 +8204,277 @@
           "format": "uuid"
         }
       }
+    },
+    "LegalTexts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fr",
+        "en",
+        "es",
+        "it"
+      ],
+      "properties": {
+        "fr": {
+          "type": "string",
+          "maxLength": 65536,
+          "description": "UTF-8, max 65536 octets, LF"
+        },
+        "en": {
+          "type": "string",
+          "maxLength": 65536,
+          "description": "UTF-8, max 65536 octets, LF"
+        },
+        "es": {
+          "type": "string",
+          "maxLength": 65536,
+          "description": "UTF-8, max 65536 octets, LF"
+        },
+        "it": {
+          "type": "string",
+          "maxLength": 65536,
+          "description": "UTF-8, max 65536 octets, LF"
+        }
+      }
+    },
+    "PublicLegalContent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "version",
+        "language",
+        "markdown",
+        "sha256"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "enum": [
+            "terms-of-use",
+            "acceptable-use-policy",
+            "law-enforcement-policy",
+            "privacy-policy",
+            "sensitive-data-consent",
+            "location-consent"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^ed-[0-9a-f]{40}$"
+        },
+        "language": {
+          "type": "string",
+          "enum": [
+            "fr",
+            "en",
+            "es",
+            "it"
+          ]
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "LegalEditor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "active_version",
+        "content_version",
+        "consent_type",
+        "translations",
+        "draft",
+        "history"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "enum": [
+            "terms-of-use",
+            "acceptable-use-policy",
+            "law-enforcement-policy",
+            "privacy-policy",
+            "sensitive-data-consent",
+            "location-consent"
+          ]
+        },
+        "active_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "content_version": {
+          "type": "string",
+          "pattern": "^ed-[0-9a-f]{40}$"
+        },
+        "consent_type": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "translations": {
+          "$ref": "#/components/schemas/LegalTexts"
+        },
+        "draft": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "slug",
+            "revision",
+            "base_version",
+            "translations",
+            "in_review",
+            "edited_by",
+            "edited_at"
+          ],
+          "properties": {
+            "slug": {
+              "type": "string",
+              "enum": [
+                "terms-of-use",
+                "acceptable-use-policy",
+                "law-enforcement-policy",
+                "privacy-policy",
+                "sensitive-data-consent",
+                "location-consent"
+              ]
+            },
+            "revision": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "base_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "translations": {
+              "$ref": "#/components/schemas/LegalTexts"
+            },
+            "in_review": {
+              "type": "boolean"
+            },
+            "edited_by": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "edited_at": {
+              "type": "string",
+              "format": "date-time"
+            }
+          }
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "version",
+              "document_date",
+              "published_by",
+              "published_at"
+            ],
+            "properties": {
+              "version": {
+                "type": "string",
+                "pattern": "^ed-[0-9a-f]{40}$"
+              },
+              "document_date": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "published_by": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "published_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "LegalEdit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "expected_version",
+        "draft_revision",
+        "action"
+      ],
+      "properties": {
+        "slug": {
+          "type": "string",
+          "enum": [
+            "terms-of-use",
+            "acceptable-use-policy",
+            "law-enforcement-policy",
+            "privacy-policy",
+            "sensitive-data-consent",
+            "location-consent"
+          ]
+        },
+        "expected_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "draft_revision": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "uuid"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "save",
+            "review",
+            "publish",
+            "discard"
+          ]
+        },
+        "translations": {
+          "$ref": "#/components/schemas/LegalTexts"
+        },
+        "document_date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "review_reference": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
     }
   },
   "operations": {
@@ -10398,6 +10669,97 @@
         "429": "Error",
         "503": "Error"
       }
+    },
+    "GET /api/public/legal": {
+      "responses": {
+        "200": "PublicLegalContent",
+        "400": "Error",
+        "404": "Error",
+        "429": "Error",
+        "503": "Error"
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "terms-of-use",
+              "acceptable-use-policy",
+              "law-enforcement-policy",
+              "privacy-policy",
+              "sensitive-data-consent",
+              "location-consent"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "language",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "fr",
+              "en",
+              "es",
+              "it"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "version",
+          "required": false,
+          "schema": {
+            "type": "string",
+            "pattern": "^ed-[0-9a-f]{40}$"
+          }
+        }
+      ]
+    },
+    "GET /api/admin/legal/content": {
+      "responses": {
+        "200": "LegalEditor",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "409": "Error",
+        "429": "Error",
+        "503": "Error"
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "terms-of-use",
+              "acceptable-use-policy",
+              "law-enforcement-policy",
+              "privacy-policy",
+              "sensitive-data-consent",
+              "location-consent"
+            ]
+          }
+        }
+      ]
+    },
+    "PATCH /api/admin/legal/content": {
+      "responses": {
+        "204": null,
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "409": "Error",
+        "429": "Error",
+        "503": "Error"
+      },
+      "body": "LegalEdit"
     }
   }
 }

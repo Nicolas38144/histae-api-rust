@@ -87,6 +87,13 @@ async fn apply_locked(
             11,
             include_str!("../../db/011_legal_archive.sql").to_owned(),
         ),
+        (
+            12,
+            include_str!("../../db/012_legal_content.sql").replace(
+                "__LEGAL_SEED__",
+                include_str!("../../db/012_legal_seed.json"),
+            ),
+        ),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -291,6 +298,11 @@ pub(super) async fn verify_current_schema(
           AND tgrelid='public.user_profile'::regclass AND tgfoid=to_regprocedure('public.fct_keep_sex_lock()'))
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.user_profile'::regclass
           AND attname='identity_revision' AND attnotnull AND NOT attisdropped)
+       AND to_regclass('public.legal_current') IS NOT NULL
+       AND to_regclass('public.legal_draft') IS NOT NULL
+       AND to_regclass('public.legal_edition') IS NOT NULL
+       AND NOT has_table_privilege('histae_app','public.legal_draft','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
+       AND NOT has_table_privilege('histae_app','public.legal_edition','INSERT,UPDATE,DELETE,TRUNCATE')
        AND to_regclass('public.legal_translation') IS NOT NULL
        AND EXISTS(SELECT FROM pg_trigger WHERE tgenabled='O'
           AND tgrelid=to_regclass('public.legal_translation') AND tgfoid=to_regprocedure('public.fct_protect_translation()'))

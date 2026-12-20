@@ -92,16 +92,17 @@ Les durées utilisent une unité, par exemple `5s`, `1m` ou `8h`.
 En production, les quatre URL de base sont obligatoires en HTTPS.
 
 ```dotenv
-TERMS_OF_SERVICE_URL=https://www.histae.com/fr/legal/conditions-utilisation/
-PRIVACY_POLICY_URL=https://www.histae.com/fr/legal/politique-confidentialite/
-SENSITIVE_DATA_CONSENT_URL=https://www.histae.com/fr/legal/consentement-donnees-sensibles/
-LOCATION_CONSENT_URL=https://www.histae.com/fr/legal/consentement-localisation/
+TERMS_OF_SERVICE_URL=https://www.histae.com/fr/legal/terms-of-use/
+PRIVACY_POLICY_URL=https://www.histae.com/fr/legal/privacy-policy/
+SENSITIVE_DATA_CONSENT_URL=https://www.histae.com/fr/legal/sensitive-data-consent/
+LOCATION_CONSENT_URL=https://www.histae.com/fr/legal/location-consent/
 ```
 
 Les URL traduites restent facultatives, voir [Internationalisation](../api/internationalization.md#documents-et-consentements).
 Depuis 007, PostgreSQL est la seule source des versions, dates et références
-de validation. Les anciennes variables sont ignorées. Sur une installation
-existante, [capturer le catalogue](../database/legal-catalog.md) avant de les retirer.
+de validation. Depuis [012](../database/legal-content-012.md), les textes sont
+également en base. Les adresses de base servent encore aux versions historiques
+sans empreinte. Les éditions archivées possèdent une URL immuable par langue.
 
 ### TLS et variables Compose
 

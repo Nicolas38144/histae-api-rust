@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Histae API Rust",
-    "description": "Collection issue de docs/api/http-contract.md (166 routes). Importer dans Postman, régler baseUrl sur http://IP_DU_SERVEUR:PORT_API pour un accès réseau local, puis renseigner les variables. Parcours mobile : OTP send, OTP verify, consentements, profil. Les réponses OTP verify et refresh alimentent accessToken et refreshToken. Les sessions admin utilisent adminCookie (valeur complète « nom=valeur ») et adminOrigin ; une preuve WebAuthn réelle est nécessaire pour se connecter. Les webhooks exigent de vraies signatures. Les requêtes marquées ⚠️ ont des effets réels : ne pas lancer toute la collection avec Collection Runner. Ne pas exporter la collection après tests si elle contient des tokens. Contrat détaillé : docs/api/http-contract.md.",
+    "description": "Collection issue de docs/api/http-contract.md (169 routes). Importer dans Postman, régler baseUrl sur http://IP_DU_SERVEUR:PORT_API pour un accès réseau local, puis renseigner les variables. Parcours mobile : OTP send, OTP verify, consentements, profil. Les réponses OTP verify et refresh alimentent accessToken et refreshToken. Les sessions admin utilisent adminCookie (valeur complète « nom=valeur ») et adminOrigin ; une preuve WebAuthn réelle est nécessaire pour se connecter. Les webhooks exigent de vraies signatures. Les requêtes marquées ⚠️ ont des effets réels : ne pas lancer toute la collection avec Collection Runner. Ne pas exporter la collection après tests si elle contient des tokens. Contrat détaillé : docs/api/http-contract.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -4268,6 +4268,27 @@
               "response": []
             },
             {
+              "name": "GET /api/admin/legal/content",
+              "request": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/content?slug=terms-of-use",
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "response": []
+            },
+            {
               "name": "GET /api/admin/legal/documents",
               "request": {
                 "method": "GET",
@@ -4330,6 +4351,45 @@
                   "type": "noauth"
                 },
                 "description": "Corrections de référence. Superadmin uniquement. Ajouter cursor avec la valeur next_cursor pour la suite."
+              },
+              "response": []
+            },
+            {
+              "name": "⚠️ PATCH /api/admin/legal/content",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Cookie",
+                    "value": "{{adminCookie}}"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{adminOrigin}}"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{baseUrl}}/api/admin/legal/content",
+                "auth": {
+                  "type": "noauth"
+                },
+                "description": "Copier active_version et draft.revision depuis la lecture avant de modifier le brouillon.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"slug\": \"terms-of-use\",\n  \"action\": \"save\",\n  \"expected_version\": null,\n  \"draft_revision\": null,\n  \"translations\": {\n    \"fr\": \"# FR\",\n    \"en\": \"# EN\",\n    \"es\": \"# ES\",\n    \"it\": \"# IT\"\n  }\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
               },
               "response": []
             },
@@ -5275,6 +5335,23 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "GET /api/public/legal",
+      "request": {
+        "auth": {
+          "type": "noauth"
+        },
+        "method": "GET",
+        "header": [
+          {
+            "key": "Accept-Language",
+            "value": "fr"
+          }
+        ],
+        "url": "{{baseUrl}}/api/public/legal?slug=terms-of-use&language=fr"
+      },
+      "response": []
     },
     {
       "name": "Documents juridiques publics",
