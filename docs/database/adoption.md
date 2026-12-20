@@ -71,7 +71,7 @@ Avant 007, placer à côté de l’archive le [fichier compagnon](legal-catalog.
 du catalogue de l’ancienne API. Pour `avant-migration.dump`, utiliser
 `avant-migration.dump.legal.json`. Le catalogue doit correspondre à la sauvegarde.
 Choisir une archive de confiance `pg_dump -Fc` complète, avec propriétaires et
-droits, sans registre ou au niveau 4, 5, 6, 7 ou 8. Conserver cette archive hors du dépôt et du
+droits, sans registre ou avec une version comprise entre 004 et 012. Conserver cette archive hors du dépôt et du
 contexte de build. Ne pas copier le fichier `.env` de production.
 Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
 `PHONE_HASH_KEY` d’origine via le coffre de sauvegarde sur une machine
@@ -132,12 +132,12 @@ Le script précédent détruit sa copie jetable. Pour tester les services,
 restaurer une autre copie isolée. Un succès sur les fixtures ne valide pas
 une sauvegarde réelle.
 
-1. Relever les images par empreinte, le registre, les extensions PostgreSQL 18/PostGIS, les rôles et les quatre éditions validées. Prévoir espace, délai et responsables de reprise. Suivre [le guide 007](legal-catalog.md) avant de changer le `.env`.
+1. Relever les images par empreinte, le registre, les extensions PostgreSQL 18/PostGIS, les rôles et les quatre éditions validées. Prévoir espace, délai et responsables de reprise. Identifier la [procédure correspondant à la version source](legal-catalog.md).
 2. Sauvegarder la base avec propriétaires et droits, les objets privés et les clés associées. Chiffrer hors hôte et consigner les sommes de contrôle. Voir [sauvegarde et restauration](database.md#sauvegarde-et-restauration).
 3. Vérifier les sommes et le catalogue par `pg_restore --list`, puis tester une restauration complète avec le script ci-dessus. La liste seule ne prouve pas la restaurabilité.
 4. Restaurer en staging avec les rôles d’origine et les mêmes extensions. Bloquer les sorties vers les fournisseurs, désactiver les tâches et utiliser des comptes de recette.
-5. Uniquement pour une base antérieure à 007, capturer les éditions comme indiqué dans le guide 007. Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate` avec la capture pour le premier passage en 007, puis une seconde fois en staging. Mesurer attente des verrous et durée.
-6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1, 3, 4, 5, 6, 7, 8 et 9, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
+5. Uniquement pour une base antérieure à 007, capturer les éditions avec le [catalogue historique](legal-catalog.md#sauvegardes-antérieures-à-007). Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate` avec la capture pour le premier passage en 007, puis une seconde fois en staging. Mesurer attente des verrous et durée.
+6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1 et 3 à 12, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
 7. Comparer les comptages, les preuves témoins et les droits des rôles. Contrôler également les objets référencés. Ne jamais lancer les tests destructifs de schéma sur cette copie ni sur la base de production.
 8. Vérifier la reprise des quatre éditions et des modes stricts. Comparer les versions et traductions réellement proposées par chaque instance. Ne pas supposer que les lignes préexistantes, potentiellement créées par un premier accord en 003, ont été approuvées.
 9. Démarrer l’API cible sans trafic public, puis son worker compatible. Garder les tâches et sorties réelles coupées en staging. Une ancienne version pourrait mal interpréter les invalidations.
@@ -160,8 +160,7 @@ FROM public.legal_publication ORDER BY consent_type;
 
 ## Correction d’une référence de validation
 
-Depuis 007, le passage à 009 utilise le migrateur normal, sans import ni
-changement de configuration. Déployer l’API avant le dashboard.
+Déployer l’API avant le dashboard.
 La correction se fait depuis **Documents légaux → Modifier la référence**.
 Les publications conservent leur référence d’origine. Pour vérifier le journal
 en tant que propriétaire de la base, utiliser la requête suivante.
@@ -176,7 +175,7 @@ ORDER BY changed_at DESC, id DESC;
 ## Publications et mode strict
 
 Voir [la migration et la publication depuis le dashboard](legal-catalog.md).
-En 009, utiliser [le changement de mode audité](../api/admin-permissions.md) après [recette des clients](../api/mobile-transition.md). Un changement direct en SQL contournerait le journal. Le défaut strict concerne uniquement les nouvelles lignes. La migration et les republications conservent les modes existants. Une modification de mode laisse intactes les éditions et les preuves.
+Depuis 009, utiliser [le changement de mode audité](../api/admin-permissions.md) après [recette des clients](../api/mobile-transition.md). Un changement direct en SQL contournerait le journal. Le défaut strict concerne uniquement les nouvelles lignes. La migration et les republications conservent les modes existants. Une modification de mode laisse intactes les éditions et les preuves.
 
 Pour contrôler l’historique sous le rôle propriétaire, consulter les publications effectives.
 

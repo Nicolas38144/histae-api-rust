@@ -76,30 +76,42 @@ pub(super) struct Edition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
+    use sha2::{Digest, Sha256};
+    use std::collections::{BTreeMap, HashSet};
+
+    #[derive(serde::Deserialize)]
+    struct SeedDocument {
+        slug: String,
+        version: String,
+        consent_type: Option<String>,
+        translations: BTreeMap<String, String>,
+    }
 
     #[test]
-    fn archived_versions_have_all_languages_and_distinct_paths() {
-        let data: Vec<Value> =
-            serde_json::from_str(include_str!("../../db/editions.json")).expect("manifest");
-        let mut urls = std::collections::HashSet::new();
+    fn archived_consent_urls_and_digests_match_the_imported_texts() {
+        let documents: Vec<SeedDocument> =
+            serde_json::from_str(include_str!("../../db/012_legal_seed.json")).expect("legal seed");
+        let archive = include_str!("../../db/011_legal_archive.sql");
+        let mut urls = HashSet::new();
+        assert_eq!(documents.len(), 6);
         for kind in ConsentType::ALL {
-            assert!(data.iter().any(|e| e["consent_type"] == kind.as_str()));
-        }
-        for edition in data {
-            let translations: Vec<super::super::store::LegalTranslation> =
-                serde_json::from_value(edition["translations"].clone()).expect("translations");
-            for lang in Language::ALL {
-                let item = translations
-                    .iter()
-                    .find(|t| t.language == lang)
-                    .expect("translation");
-                assert!(urls.insert(item.url.clone()));
-                assert_eq!(item.sha256.len(), 64);
-                assert!(item.url.ends_with(&format!(
-                    "/{}/",
-                    edition["version"].as_str().expect("version")
-                )));
+            let name = kind.as_str();
+            let document = documents
+                .iter()
+                .find(|doc| doc.consent_type.as_deref() == Some(name))
+                .expect("missing consent document");
+            let slug = &document.slug;
+            let version = &document.version;
+            for language in Language::ALL {
+                let lang = language.as_str();
+                let digest = Sha256::digest(document.translations[lang].as_bytes());
+                let url = format!("https://www.histae.com/{lang}/legal/{slug}/{version}/");
+                let row = format!("('{name}', '{version}', '{lang}', '{url}', '{digest:x}')");
+                assert!(
+                    archive.contains(&row),
+                    "missing translation for {slug}/{lang}"
+                );
+                assert!(urls.insert(url));
             }
         }
     }

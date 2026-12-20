@@ -131,11 +131,11 @@ Conserver les volumes pour une mise à jour normale. Les déploiements livrés i
 Tester la [restauration](../database/database.md#sauvegarde-et-restauration) et le comportement de la
 livraison réelle avant de s’appuyer sur les données ou fournisseurs de production.
 
-## Passage à 007 sur une pile existante
+## Documents juridiques
 
-Suivre la [procédure dédiée](../database/legal-catalog.md) avant de recréer les services.
-Capturer les éditions depuis le conteneur encore actif et conserver la sauvegarde
-et son fichier compagnon. Le reset standard seul ne fournit pas cet instantané.
+Pour une base existante, [vérifier la version de départ](../database/legal-catalog.md)
+avant le déploiement. À partir de 012, les éditions et leurs traductions se gèrent
+dans le dashboard. Un redéploiement ne nécessite aucune republication.
 
 ## Renommer le service Compose en Valkey
 

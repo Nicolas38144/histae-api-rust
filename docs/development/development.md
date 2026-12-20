@@ -32,7 +32,7 @@ Relancer `up -d --build --wait` après une modification de code. Le smoke test c
 de santé, la validation HTTP et les contrôles d’accès sur loopback.
 Lors du passage au service `valkey`, arrêter l’ancien conteneur `histae-rust-dev-redis-1` s’il
 occupe encore le port hôte `6379`.
-Pour une ancienne pile, capturer le catalogue et [migrer](../database/legal-catalog.md)
+Pour une ancienne pile, [vérifier la version puis migrer](../database/legal-catalog.md)
 avant de recréer les services, en adaptant les fichiers Compose à DEV.
 Sur base vierge, publier les quatre documents dans le dashboard avant les premiers
 accords et avant le chargement des utilisateurs synthétiques.

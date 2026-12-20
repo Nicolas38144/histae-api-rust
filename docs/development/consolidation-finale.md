@@ -64,7 +64,7 @@ L'API possédait déjà une comparaison de version et de langue avant mutation e
 
 La reprise reconnaît les conflits et le rejet des prérequis, relit la session et le catalogue une fois, invalide les choix devenus obsolètes et revient à leur présentation. Les étapes déjà enregistrées sont conservées lorsque les données et consentements le permettent. Les préférences sensibles sont purgées si l'autorisation devient incertaine. Une écriture ambiguë du profil est rapprochée de l'identité actuellement stockée. Une nouvelle décision positive exige une confirmation explicite. Les limites de débit et l'identité propriétaire restent contrôlées.
 
-Fichiers Flutter `registration_controller.dart`, `registration_page.dart`, `registration_test.dart`, `registration_legal_repository.dart`. `tests/outbox_postgres/legal.rs` contient un cycle Axum/PostgreSQL avec publication, autorisation devenue obsolète, refus de modification et confirmation d'une nouvelle édition. Tests Flutter de conflit, changement de langue, perte de réponse et contrôle de preuve réussis. Exécuter le scénario serveur et tester l'inscription avec le vrai client.
+Fichiers Flutter `registration_controller.dart`, `registration_page.dart`, `registration_test.dart`, `legal_repository.dart`. `tests/outbox_postgres/legal.rs` contient un cycle Axum/PostgreSQL avec publication, autorisation devenue obsolète, refus de modification et confirmation d'une nouvelle édition. Tests Flutter de conflit, changement de langue, perte de réponse et contrôle de preuve réussis. Exécuter le scénario serveur et tester l'inscription avec le vrai client.
 
 
 ### LEGAL-01 — éditions authentifiables
@@ -73,9 +73,9 @@ Les textes disposaient d'une URL générique éditable. Le système de version e
 
 La migration 011 crée `legal_translation`, registre en lecture seule pour le rôle applicatif. Elle fixe le chemin par type, version et langue et protège les lignes existantes. La fonction de publication requiert quatre traductions après les contrôles de session, d'autorisation, de concurrence et d'ancienne version. Les modes `require_explicit` existants restent identiques. Les références administratives et les preuves historiques sont conservées.
 
-Le dashboard affiche les candidats, les quatre URL et leurs empreintes, et exige la confirmation explicite existante avant publication. Flutter contrôle les métadonnées des nouvelles éditions. L'utilisateur affiche le texte via le navigateur.
+Le dashboard affiche les candidats, les quatre URL et leurs empreintes, et exige la confirmation explicite existante avant publication. Flutter vérifie l’empreinte des éditions archivées et affiche le Markdown dans l’application. Les anciennes éditions sans empreinte s’ouvrent dans le navigateur.
 
-Site `docs/legal/editions/`, `scripts/legal-archive.mjs`, `app/[lang]/legal/[document]/[version]/page.tsx`, audit SEO, tests et build. API `db/011_legal_archive.sql`, `db/editions.json`, `src/profiles/{legal,publication,pg,store,domain,service}.rs`. Dashboard `src/pages/LegalDocuments.tsx`, `src/api/legal-documents.ts`, traductions et tests. Flutter `consent_state.dart` et `registration_legal_repository.dart`.
+Site `docs/legal/editions/`, `scripts/legal-archive.mjs`, `app/[lang]/legal/[document]/[version]/page.tsx`, audit SEO, tests et build. API `db/011_legal_archive.sql`, `db/012_legal_seed.json`, `src/profiles/{legal,publication,pg,store,domain,service}.rs`. Dashboard `src/pages/LegalDocuments.tsx`, `src/api/legal-documents.ts`, traductions et tests. Flutter `consent_state.dart` et `legal_repository.dart`.
 
 6 archives / 24 traductions validées, export de 80 pages localisées, tests de changement de version et d'altération réussis. Les requêtes Playwright d'export vérifient les 24 URL et les 404 de versions inconnues. Le moteur PostgreSQL en mémoire a vérifié l'immutabilité, les droits, la version inconnue et la conservation du mode.
 
@@ -230,7 +230,7 @@ docker build -t histae-store-verifier:ci services/store-verifier
 HISTAE_API_IMAGE=histae-api:ci bash scripts/verify-postgres-roles.sh
 ```
 
-Répéter la copie et la restauration avec `scripts/verify-migration-copy.sh`, une archive synthétique ou une copie de la sauvegarde autorisée, et les identifiants complets des images locales. Voir [adoption](../database/adoption.md). Vérifier un passage 009 vers 011 et l'installation vide. Les migrations précédentes sont contrôlées par leurs checksums. Les deux répétitions synthétiques du 20 décembre sont décrites en section 4.
+Répéter la copie et la restauration avec `scripts/verify-migration-copy.sh`, une archive synthétique ou une copie de la sauvegarde autorisée, et les identifiants complets des images locales. Voir [adoption](../database/adoption.md). Vérifier le passage 011 vers 012 et l’installation vide. Les migrations précédentes sont contrôlées par leurs checksums. Les deux répétitions synthétiques du 20 décembre sont décrites en section 4.
 
 Contrôle SQL complémentaire facultatif, portable, sans toucher à une base existante.
 
@@ -296,13 +296,11 @@ Sur une pile dédiée, effectuer successivement les opérations suivantes avec d
 
 ## 7. Ordre de déploiement recommandé
 
-1. Obtenir les résultats de toutes les recettes ci-dessus. Identifier les versions exactes des images et des quatre dépôts. Archiver les textes réellement applicables s'ils sont disponibles et vérifiables.
-2. Sauvegarder la base PostgreSQL, le registre des migrations, les éléments nécessaires à la restauration des clés et du stockage et les images actuellement déployées. Vérifier la restauration sur une copie isolée. Prévoir une fenêtre sans écritures pour la bascule et la restauration.
-3. Déployer le site avec son archive, après validation du build. Vérifier chaque URL de l'édition envisagée et son empreinte. Les textes applicables restent déterminés par le catalogue serveur.
-4. Appliquer le migrateur normal de l'API vers 011 sur la base de la livraison approuvée. Contrôler le registre, les droits, les comptages, les consentements et modes. Démarrer l'API et vérifier santé, endpoints et garde des anciennes données.
-5. Déployer le dashboard compatible. Vérifier les sessions, l'édition d'identité, les audits et les candidats légaux en lecture.
-6. Distribuer la nouvelle application. Vérifier ses transactions sur la pile prévue et la compatibilité des versions mobiles encore utilisées.
-7. Après accord juridique et technique, sélectionner et publier explicitement les éditions applicables depuis le dashboard. Vérifier les nouvelles preuves et le retour des fonctionnalités autorisées.
+Pour la migration des textes depuis 011, suivre le [guide 012](../database/legal-content-012.md).
+Pour les déploiements suivants, vérifier les contrats et la restauration, déployer
+l’API, le reverse proxy, le site puis le dashboard. Vérifier les sessions,
+les éditions publiques et les anciennes URL avant de distribuer l’application.
+Une mise à jour technique ne nécessite aucune nouvelle publication.
 
 Arrêter la bascule si une migration, un contrôle d'intégrité, une URL archivée ou une autorisation échoue. Ne pas utiliser une ancienne image d'API en supposant qu'elle acceptera le nouveau registre. Si une restauration est nécessaire, préserver d'abord les éventuelles nouvelles opérations et preuves, puis restaurer la base et les images compatibles selon le plan vérifié sur copie. Un retour à des URL génériques pour une édition déjà archivée peut invalider la correspondance de ses preuves.
 
