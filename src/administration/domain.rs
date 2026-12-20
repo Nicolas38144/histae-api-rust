@@ -203,7 +203,7 @@ pub enum PremiumGrantResult {
 
 #[derive(Clone, Debug)]
 pub struct ProfileIdentityCorrection {
-    pub expected_identity_revision: Option<Uuid>,
+    pub expected_identity_revision: Uuid,
     pub firstname: String,
     pub birthdate: NaiveDate,
     pub sex: Option<Sex>,

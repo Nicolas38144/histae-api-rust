@@ -189,6 +189,12 @@ Les publications importées de 006 peuvent avoir une référence nulle.
 
 ## Adoption des versions 010 et 011
 
+Pour tester depuis 009 avec un profil historique dont le sexe est absent, reprendre les identifiants locaux des images PostgreSQL et API cible du guide ci-dessus. Fournir en dernier l’image contenant le migrateur 009. La copie de test vérifie les valeurs, le verrouillage, la révision, les preuves et la stabilité au second passage.
+
+```bash
+sudo bash scripts/verify-migration-copy.sh --fixture-v9 "$PG" "$API" "$API_009"
+```
+
 Utiliser le migrateur normal sur une copie de la sauvegarde. La version 010 verrouille
 par prudence les profils historiques (y compris les champs sexe nuls) et ajoute une
 révision d’identité opaque. Les nouveaux profils dont le sexe est absent restent

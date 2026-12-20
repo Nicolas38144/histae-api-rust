@@ -936,7 +936,7 @@ mod tests {
         let (service, store, _) = service(BanResult::Updated);
         let adult = chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date");
         let correction = ProfileIdentityCorrection {
-            expected_identity_revision: None,
+            expected_identity_revision: uuid::Uuid::new_v4(),
             firstname: "Alice".to_owned(),
             birthdate: adult,
             sex: Some(crate::profiles::domain::Sex::Female),

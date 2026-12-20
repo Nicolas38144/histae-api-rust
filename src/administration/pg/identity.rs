@@ -39,7 +39,7 @@ impl super::PgAdministrationStore {
                     let Some(revision) = profile else {
                         return Ok(IdentityCorrectionResult::NotFound);
                     };
-                    if correction.expected_identity_revision.is_some_and(|expected| expected != revision) {
+                    if correction.expected_identity_revision != revision {
                         return Ok(IdentityCorrectionResult::Conflict);
                     }
                     if correction.sex.is_some() {

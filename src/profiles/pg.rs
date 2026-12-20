@@ -271,7 +271,19 @@ impl ProfileStore for PgProfileRepository {
                                 .await
                                 .map_err(map_sqlx_error)?;
                                 if result.rows_affected() != 1 {
-                                    return Ok(WriteOutcome::IdentityLocked);
+                                    // A missing profile must not be reported as a locked identity.
+                                    let exists: bool = sqlx::query_scalar(
+                                        "SELECT EXISTS(SELECT FROM user_profile WHERE user_id=$1)",
+                                    )
+                                    .bind(user_id)
+                                    .fetch_one(&mut *connection)
+                                    .await
+                                    .map_err(map_sqlx_error)?;
+                                    return Ok(if exists {
+                                        WriteOutcome::IdentityLocked
+                                    } else {
+                                        WriteOutcome::ProfileNotFound
+                                    });
                                 }
                             }
                             ProfilePatch::Biography(bio) => {

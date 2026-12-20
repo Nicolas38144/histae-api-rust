@@ -113,7 +113,7 @@ Les fixtures Rust existantes couvrent déjà PostgreSQL isolé, les transactions
 
 `tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les textes et empreintes entre site et API, les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
 
-La recette de bout en bout requise au paragraphe 11 de la mission reste partielle. L'API Rust complète, PostgreSQL/PostGIS, les dépendances (Valkey, stockage, notifications et services auxiliaires) et les clients réels ensemble doivent être démarrés sur une pile de recette synthétique. Les courses instrumentées dans les tests PostgreSQL n'ont pas été exécutées ici.
+La recette de bout en bout requise au paragraphe 11 de la mission reste partielle. L'API Rust complète, PostgreSQL/PostGIS, les dépendances (Valkey, stockage, notifications et services auxiliaires) et les clients réels ensemble doivent être démarrés sur une pile de recette synthétique. Les tests de concurrence PostgreSQL ont été exécutés séparément le 20 décembre.
 
 ### CI/CD
 
@@ -152,6 +152,23 @@ L'ancien dashboard ne transmet pas la révision d'identité et reçoit une erreu
 Le passage d'une édition légale peut rendre des consentements obsolètes. Les modes stricts existants restent en vigueur. Évaluer les versions mobiles encore utilisées avant une publication ou une modification du mode. Le passage à 011 n'effectue aucune nouvelle publication.
 
 ## 4. Résultats effectivement obtenus
+
+### Vérification complémentaire du 20 décembre 2026 sous Linux
+
+Ces résultats concernent les quatre dépôts après synchronisation et corrections locales. Les tests utilisent des données synthétiques et des services isolés.
+
+| Contrôle | Résultat |
+| --- | --- |
+| API Rust | Formatage, compilation avec et sans fonctionnalités par défaut, Clippy toutes fonctionnalités avec avertissements bloquants, 391 tests et compilation Docker en mode release réussis. |
+| Base de données | 119 tests PostgreSQL/PostGIS réussis. La vérification complémentaire de la migration géographique a préservé la ligne initiale et ses horodatages. Vérification des rôles sur installation neuve, seconde exécution et réinitialisation. Accès applicatif en lecture seule aux traductions juridiques. |
+| Restauration | Passage du schéma initial puis de la version 009 à 011 sur deux copies distinctes. Les deux essais ont conservé le profil historique, les preuves et les comptages des 69 tables contrôlées. Registre et révisions stables au second passage. |
+| Services | Configurations Compose et règles Prometheus validées. Quatre tests Valkey et un test RustFS réussis. |
+| Contrats | 166 opérations OpenAPI, dix tests du générateur et comparaison des données partagées entre les quatre dépôts réussis. |
+| Dashboard | TypeScript, ESLint, build Vite, 247 tests Vitest et trois scénarios Playwright avec API simulée réussis. Vite signale la taille du module principal. |
+| Site | TypeScript, lint, build et export réussis. Sept tests Node et onze tests Playwright réussis, dont le contrôle des 24 traductions archivées. |
+| Flutter | Les quatre catalogues contiennent chacun 1 028 clés avec des paramètres concordants. Les tests de reprise après échec de synchronisation et de conservation des choix facultatifs restent à exécuter avec Flutter. |
+
+### Vérifications initiales du 19 décembre 2026 avant les corrections locales
 
 | Contrôle | Résultat |
 | --- | --- |
@@ -213,7 +230,7 @@ docker build -t histae-store-verifier:ci services/store-verifier
 HISTAE_API_IMAGE=histae-api:ci bash scripts/verify-postgres-roles.sh
 ```
 
-Répéter la copie et la restauration avec `scripts/verify-migration-copy.sh`, une archive synthétique ou une copie de la sauvegarde autorisée, et les identifiants complets des images locales. Voir [adoption](../database/adoption.md). Vérifier un passage 009 vers 011 et l'installation vide. Les migrations précédentes sont contrôlées par leurs checksums. Aucun script shell n'a été exécuté comme test dans cette intervention.
+Répéter la copie et la restauration avec `scripts/verify-migration-copy.sh`, une archive synthétique ou une copie de la sauvegarde autorisée, et les identifiants complets des images locales. Voir [adoption](../database/adoption.md). Vérifier un passage 009 vers 011 et l'installation vide. Les migrations précédentes sont contrôlées par leurs checksums. Les deux répétitions synthétiques du 20 décembre sont décrites en section 4.
 
 Contrôle SQL complémentaire facultatif, portable, sans toucher à une base existante.
 

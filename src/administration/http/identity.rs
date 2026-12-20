@@ -55,7 +55,7 @@ pub(super) async fn correct_profile_identity(
         .correct_profile_identity(
             path.id().ok_or_else(invalid_user_id)?,
             ProfileIdentityCorrection {
-                expected_identity_revision: Some(body.expected_identity_revision),
+                expected_identity_revision: body.expected_identity_revision,
                 firstname: body.firstname,
                 birthdate: crate::profiles::identity::strict_birthdate(&body.birthdate)
                     .ok_or_else(invalid_admin_request)?,

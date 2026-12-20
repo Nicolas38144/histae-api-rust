@@ -2121,7 +2121,7 @@
     },
     "/api/users/me/profile/sex": {
       "patch": {
-        "description": "{ sex: male | female | other } → 200 { message: \"profile updated\" }. Consentement sensible actuel et première saisie uniquement, sinon 403 ou 409 profile_identity_locked.",
+        "description": "{ sex: male | female | other } → 200 { message: \"profile updated\" }. Consentement sensible actuel et première saisie uniquement. 403 si consentement manquant, 404 profile_not_found si le profil est absent, 409 profile_identity_locked si verrouillé.",
         "security": [
           {
             "bearer": []

@@ -279,7 +279,7 @@ Les CGU et la notice ne peuvent pas être retirées via cette route : on peut re
 | --- | --- | --- |
 | GET | `/api/users/me` | `200` avec le profil propriétaire et le booléen `sex_locked` ; `404 profile_not_found` s’il n’est pas complété. |
 | PATCH | `/api/users/me/profile/bio` | `{ bio: string \| null }` (champ obligatoire) → `200 { message: "profile updated" }`. |
-| PATCH | `/api/users/me/profile/sex` | `{ sex: male \| female \| other }` → `200 { message: "profile updated" }`. Consentement sensible actuel et première saisie uniquement, sinon `403` ou `409 profile_identity_locked`. |
+| PATCH | `/api/users/me/profile/sex` | `{ sex: male \| female \| other }` → `200 { message: "profile updated" }`. Consentement sensible actuel et première saisie uniquement. `403` si consentement manquant, `404 profile_not_found` si le profil est absent, `409 profile_identity_locked` si verrouillé. |
 | PATCH | `/api/users/me/profile` | `{ firstname, birthdate, sex?, bio? }` → `200 { message: "profile updated" }`. |
 | GET | `/api/users/me/preferences` | `200 { min_age, max_age, max_distance_km, looking_for }` ; `404 preferences_not_found`. |
 | PATCH | `/api/users/me/preferences` | Ces quatre champs requis → `200 { message: "preferences updated" }`. |

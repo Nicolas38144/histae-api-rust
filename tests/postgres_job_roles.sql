@@ -18,6 +18,7 @@ DECLARE
     'SELECT * FROM public.legal_publication_history',
     'SELECT * FROM public.legal_review_reference_history',
     'SELECT * FROM public.legal_mode_history',
+    'SELECT * FROM public.legal_translation',
     'SELECT * FROM public.discovery_mandatory_consent',
     'SELECT public.fct_admin_guard(NULL,NULL,NULL,NULL,NULL)',
     'SELECT * FROM public.fct_legal_history(NULL,NULL,NULL,false,NULL,2)',

@@ -4,12 +4,12 @@ set +x
 set -euo pipefail
 umask 077
 die() { printf 'Arrêt — %s\n' "$*" >&2; exit 1; }
-[[ $# == 3 && $1 != --fixture-v[4568] || $# == 4 && $1 == --fixture-v[4568] ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v4, --fixture-v5, --fixture-v6 ou --fixture-v8 ajouter ID_IMAGE_API_SOURCE'
+[[ $# == 3 && $1 != --fixture-v[45689] || $# == 4 && $1 == --fixture-v[45689] ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v4, --fixture-v5, --fixture-v6, --fixture-v8 ou --fixture-v9 ajouter ID_IMAGE_API_SOURCE'
 archive=$1
 pg=$2
 api=$3
 fixture=false
-if [[ $archive == --fixture || $archive == --fixture-v[4568] ]]; then
+if [[ $archive == --fixture || $archive == --fixture-v[45689] ]]; then
   fixture=true
 else
   [[ -f $archive && -r $archive ]] || die 'Fichier de sauvegarde absent ou illisible'
@@ -94,6 +94,10 @@ WITH fixture AS (
 )
 INSERT INTO user_consent(user_id,consent_type,granted,document_version)
 SELECT user_id,'location_consent',true,'fixture-v1' FROM fixture;
+-- A historical NULL must not become eligible for first entry after 010.
+INSERT INTO user_profile(user_id, firstname, birthdate, sex, bio)
+SELECT user_id, 'Fixture', DATE '1990-01-01', NULL, 'Existing biography'
+FROM user_account WHERE phone_number_hash='histae-restore-fixture';
 COMMIT;
 SQL
   # Même liaison que dans une archive déjà initialisée, avec une clé fictive.
@@ -102,7 +106,7 @@ INSERT INTO phone_blocklist_control(singleton, key_fingerprint)
 VALUES (true, encode(hmac('histae:phone-blocklist:key-check:v1'::bytea,
                          decode('$rehearsal_key', 'hex'), 'sha256'), 'hex'));
 SQL
-  if [[ $1 == --fixture-v8 ]]; then
+  if [[ $1 == --fixture-v[89] ]]; then
     catalog='{"review_reference":"review-test","documents":[
       {"consent_type":"terms_of_service_acceptance","required_document_version":"fixture-v1","document_date":null},
       {"consent_type":"privacy_notice_acknowledgement","required_document_version":"fixture-v1","document_date":null},
@@ -148,7 +152,7 @@ fi
 previous=0
 if [[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NOT NULL") == t ]]; then
   previous=$(sql -c 'SELECT max(version) FROM public.histae_migration')
-  if [[ $1 == --fixture-v[4568] ]]; then
+  if [[ $1 == --fixture-v[45689] ]]; then
     [[ $previous == "${1##*v}" ]] || die 'Version de la fixture source incorrecte'
   fi
   [[ $previous == 4 || $previous == 5 || $previous == 6 || $previous == 7 || $previous == 8 || $previous == 9 || $previous == 10 || $previous == 11 ]] || die 'Version de départ non couverte par cette répétition'
@@ -224,7 +228,10 @@ loss_rows=0
 if ((previous >= 5)); then loss_rows=$(sql -c 'SELECT count(*) FROM public.realtime_loss'); fi
 snapshot >"$work/avant"
 echo "Nombre de tables contrôlées $(wc -l <"$work/avant")"
-if [[ $1 == --fixture-v[4568] ]]; then
+if $fixture; then
+  grep -Fxq 'user_profile|1' "$work/avant" || die 'Profil historique témoin absent'
+fi
+if [[ $1 == --fixture-v[45689] ]]; then
   grep -Fxq 'user_consent|2' "$work/avant" || die 'Preuves témoins absentes'
 elif [[ $1 == --fixture ]]; then
   grep -Fxq 'user_consent|1' "$work/avant" || die 'Accord témoin absent'
@@ -251,7 +258,7 @@ verify() {
   [[ $(identity_locks) == "$before_locks" ]] || die 'Verrous ou révisions modifiés'
   [[ $(sql -c "SELECT count(DISTINCT consent_type)=4 AND count(*)>=16 FROM public.legal_translation") == t ]] || die 'Archive incomplète'
   if [[ -z $before_archive ]]; then before_archive=$(legal_archive); fi
-  [[ $(legal_archive) == "$before_archive" ]] || die 'Archive légale modifiée' 
+  [[ $(legal_archive) == "$before_archive" ]] || die 'Archive légale modifiée'
   [[ $(modes) == "$before_modes" ]] || die 'Historique des changements de mode modifié'
   [[ $(corrections) == "$before_corrections" ]] || die 'Historique des corrections juridiques modifié'
   snapshot >"$work/apres"

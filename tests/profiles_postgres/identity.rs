@@ -7,6 +7,15 @@ use histae_api_rust::administration::{
 use histae_api_rust::identity::admin_role::AdminRole;
 use sqlx::Acquire as _;
 
+async fn identity_revision(db: &Database, user: Uuid) -> Result<Uuid, Box<dyn std::error::Error>> {
+    Ok(
+        sqlx::query_scalar("SELECT identity_revision FROM user_profile WHERE user_id=$1")
+            .bind(user)
+            .fetch_one(db.acquire().await?.as_mut())
+            .await?,
+    )
+}
+
 #[tokio::test]
 async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_consent_bound()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -75,13 +84,8 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             unchanged.bio.as_deref(),
             Some("A biography that stays editable")
         );
-        let first_revision: Uuid =
-            sqlx::query_scalar("SELECT identity_revision FROM user_profile WHERE user_id=$1")
-                .bind(target)
-                .fetch_one(database.acquire().await?.as_mut())
-                .await?;
         let correction = ProfileIdentityCorrection {
-            expected_identity_revision: Some(first_revision),
+            expected_identity_revision: identity_revision(&database, target).await?,
             firstname: "Ada".to_owned(),
             birthdate: changed_date,
             sex: Some(Sex::Male),
@@ -162,10 +166,6 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         .await?;
         assert_eq!(audit, 1);
         drop(connection);
-        let correction = ProfileIdentityCorrection {
-            expected_identity_revision: None,
-            ..correction
-        };
         let change_consent = |granted| VersionedConsentChange {
             document_confirmed: false,
             consent_type: ConsentType::SensitiveDataConsent,
@@ -185,7 +185,10 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             admin_store
                 .correct_profile_identity(
                     target,
-                    correction,
+                    ProfileIdentityCorrection {
+                        expected_identity_revision: identity_revision(&database, target).await?,
+                        ..correction
+                    },
                     "Owner correction".to_owned(),
                     actor,
                     AdminRole::Admin
@@ -228,7 +231,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             )
             .await?;
         let clear = ProfileIdentityCorrection {
-            expected_identity_revision: None,
+            expected_identity_revision: identity_revision(&database, target).await?,
             firstname: "Ada".to_owned(),
             birthdate: changed_date,
             sex: None,
@@ -271,7 +274,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                 .correct_profile_identity(
                     actor,
                     ProfileIdentityCorrection {
-                        expected_identity_revision: None,
+                        expected_identity_revision: identity_revision(&database, actor).await?,
                         firstname: "Operator".to_owned(),
                         birthdate: original_date,
                         sex: None,
@@ -390,6 +393,7 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
         let store = PgAdministrationStore::new(database.clone());
         let profiles = PgProfileRepository::new(database.clone());
         for demote_actor in [true, false] {
+            let revision = identity_revision(&database, target).await?;
             let mut connection = database.acquire().await?;
             sqlx::query("UPDATE user_account SET role='admin' WHERE user_id=$1")
                 .bind(actor)
@@ -424,7 +428,7 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
             let correction = store.correct_profile_identity(
                 target,
                 ProfileIdentityCorrection {
-                    expected_identity_revision: None,
+                    expected_identity_revision: revision,
                     firstname: "Ada".to_owned(),
                     birthdate: chrono::NaiveDate::from_ymd_opt(1991, 1, 1).expect("date"),
                     sex: Some(Sex::Male),
@@ -445,7 +449,8 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
                 if demote_actor {
                     IdentityCorrectionResult::Forbidden
                 } else {
-                    IdentityCorrectionResult::ConsentRequired
+                    // The withdrawal also changed the target's identity.
+                    IdentityCorrectionResult::Conflict
                 }
             );
             let stored = profiles
@@ -658,6 +663,14 @@ async fn first_sex_entry_is_atomic_and_withdrawal_never_unlocks_it()
             .bind(user)
             .execute(database.acquire().await?.as_mut())
             .await?;
+        assert!(consent(true).await?);
+        assert_eq!(
+            repository
+                .patch_profile(actor, ProfilePatch::InitialSex(Sex::Female))
+                .await?,
+            WriteOutcome::ProfileNotFound
+        );
+        assert!(consent(false).await?);
         assert_eq!(
             repository
                 .upsert_profile(
