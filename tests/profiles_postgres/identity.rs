@@ -75,7 +75,13 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             unchanged.bio.as_deref(),
             Some("A biography that stays editable")
         );
+        let first_revision: Uuid =
+            sqlx::query_scalar("SELECT identity_revision FROM user_profile WHERE user_id=$1")
+                .bind(target)
+                .fetch_one(database.acquire().await?.as_mut())
+                .await?;
         let correction = ProfileIdentityCorrection {
+            expected_identity_revision: Some(first_revision),
             firstname: "Ada".to_owned(),
             birthdate: changed_date,
             sex: Some(Sex::Male),
@@ -116,6 +122,18 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                 .await?,
             IdentityCorrectionResult::Updated
         );
+        assert_eq!(
+            admin_store
+                .correct_profile_identity(
+                    target,
+                    correction.clone(),
+                    "Stale edit".into(),
+                    actor,
+                    AdminRole::Admin
+                )
+                .await?,
+            IdentityCorrectionResult::Conflict
+        );
         let corrected = repository
             .find_profile(target)
             .await?
@@ -144,6 +162,10 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
         .await?;
         assert_eq!(audit, 1);
         drop(connection);
+        let correction = ProfileIdentityCorrection {
+            expected_identity_revision: None,
+            ..correction
+        };
         let change_consent = |granted| VersionedConsentChange {
             document_confirmed: false,
             consent_type: ConsentType::SensitiveDataConsent,
@@ -206,6 +228,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             )
             .await?;
         let clear = ProfileIdentityCorrection {
+            expected_identity_revision: None,
             firstname: "Ada".to_owned(),
             birthdate: changed_date,
             sex: None,
@@ -248,6 +271,7 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
                 .correct_profile_identity(
                     actor,
                     ProfileIdentityCorrection {
+                        expected_identity_revision: None,
                         firstname: "Operator".to_owned(),
                         birthdate: original_date,
                         sex: None,
@@ -400,6 +424,7 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
             let correction = store.correct_profile_identity(
                 target,
                 ProfileIdentityCorrection {
+                    expected_identity_revision: None,
                     firstname: "Ada".to_owned(),
                     birthdate: chrono::NaiveDate::from_ymd_opt(1991, 1, 1).expect("date"),
                     sex: Some(Sex::Male),
@@ -599,4 +624,115 @@ async fn sensitive_commands_wait_for_revocation_and_never_partially_write()
     cleanup(&database, second).await?;
     database.close().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn first_sex_entry_is_atomic_and_withdrawal_never_unlocks_it()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::profiles::domain::{Biography, ProfilePatch};
+    let database = Database::connect(&local_config()?).await?;
+    let user = Uuid::new_v4();
+    fixture(&database, user).await?;
+    let result: Result<(), Box<dyn std::error::Error>> = async {
+        let repository = PgProfileRepository::new(database.clone());
+        let actor = match_actor::actor(user);
+        let change = |granted| VersionedConsentChange {
+            consent_type: ConsentType::SensitiveDataConsent,
+            granted,
+            document_confirmed: false,
+            document_version: Some("sensitive-v1".to_owned()),
+            document_language: histae_api_rust::localization::Language::Fr,
+        };
+        let consent = |granted| {
+            repository.record_consents(
+                histae_api_rust::identity::AccountActor::Mobile(actor),
+                vec![change(granted)],
+                String::new(),
+                String::new(),
+            )
+        };
+        assert!(consent(false).await?);
+        assert!(repository.find_profile(user).await?.unwrap().sex_locked);
+        // Simulate a genuinely new profile with no sensitive choice.
+        sqlx::query("DELETE FROM user_profile WHERE user_id=$1")
+            .bind(user)
+            .execute(database.acquire().await?.as_mut())
+            .await?;
+        assert_eq!(
+            repository
+                .upsert_profile(
+                    actor,
+                    ProfileInput {
+                        firstname: "Fixture".into(),
+                        birthdate: chrono::NaiveDate::from_ymd_opt(1995, 1, 1).unwrap(),
+                        sex: None,
+                        bio: None,
+                        bio_moderation: None,
+                    }
+                )
+                .await?,
+            WriteOutcome::Updated
+        );
+        assert!(!repository.find_profile(user).await?.unwrap().sex_locked);
+        assert_eq!(
+            repository
+                .patch_profile(actor, ProfilePatch::InitialSex(Sex::Female))
+                .await?,
+            WriteOutcome::RequiredConsentMissing
+        );
+        assert!(consent(true).await?);
+        let (a, b) = tokio::join!(
+            repository.patch_profile(actor, ProfilePatch::InitialSex(Sex::Female)),
+            repository.patch_profile(actor, ProfilePatch::InitialSex(Sex::Male)),
+        );
+        let outcomes = [a?, b?];
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|&&o| o == WriteOutcome::Updated)
+                .count(),
+            1
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .filter(|&&o| o == WriteOutcome::IdentityLocked)
+                .count(),
+            1
+        );
+        assert!(consent(false).await?);
+        let profile = repository.find_profile(user).await?.unwrap();
+        assert!(profile.sex_locked);
+        assert_eq!(profile.sex, None);
+        assert!(repository.find_preferences(user).await?.is_none());
+        assert_eq!(
+            repository
+                .patch_profile(
+                    actor,
+                    ProfilePatch::Biography(Biography {
+                        value: Some("Synthetic biography".into()),
+                        moderation: Some(TextModerator.analyze("Synthetic biography")),
+                    })
+                )
+                .await?,
+            WriteOutcome::Updated
+        );
+        assert!(consent(true).await?);
+        assert_eq!(
+            repository
+                .patch_profile(actor, ProfilePatch::InitialSex(Sex::Female))
+                .await?,
+            WriteOutcome::IdentityLocked
+        );
+        let profile = repository.find_profile(user).await?.unwrap();
+        assert_eq!(profile.firstname, "Fixture");
+        assert_eq!(profile.sex, None);
+        assert_eq!(profile.bio.as_deref(), Some("Synthetic biography"));
+        Ok(())
+    }
+    .await;
+    let cleaned = cleanup(&database, user).await;
+    database.close().await;
+    cleaned?;
+    result
 }

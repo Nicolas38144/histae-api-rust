@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Histae API Rust",
-    "description": "Collection based on docs/api/http-contract.md (164 routes). Import it into Postman, set baseUrl to http://SERVER_IP:API_PORT for access from your local network, then fill in the variables. Mobile flow: OTP send, OTP verify, consents, profile. OTP verify and refresh responses populate accessToken and refreshToken. Admin sessions use adminCookie (the full “name=value” value) and adminOrigin; signing in requires a real WebAuthn proof. Webhooks require valid signatures. Requests marked ⚠️ have real effects: do not run the entire collection with Collection Runner. Do not export the collection after testing if it contains tokens. Full contract: docs/api/http-contract.md.",
+    "description": "Collection based on docs/api/http-contract.md (166 routes). Import it into Postman, set baseUrl to http://SERVER_IP:API_PORT for access from your local network, then fill in the variables. Mobile flow: OTP send, OTP verify, consents, profile. OTP verify and refresh responses populate accessToken and refreshToken. Admin sessions use adminCookie (the full “name=value” value) and adminOrigin; signing in requires a real WebAuthn proof. Webhooks require valid signatures. Requests marked ⚠️ have real effects: do not run the entire collection with Collection Runner. Do not export the collection after testing if it contains tokens. Full contract: docs/api/http-contract.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -682,6 +682,92 @@
                   }
                 },
                 "description": "Initially sets first name, birthdate (18+), optional sex and biography. Existing profiles may update biography only; send the current identity values, otherwise 409 profile_identity_locked. Omitting bio clears it. Identity corrections use the administrator profile-identity endpoint. The biography accepts up to 1,000 Unicode characters and 2,000 UTF-8 bytes."
+              },
+              "response": []
+            },
+            {
+              "name": "PATCH /api/users/me/profile/bio",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept-Language",
+                    "value": "{{language}}",
+                    "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
+                  }
+                ],
+                "url": "{{baseUrl}}/api/users/me/profile/bio",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bio\": \"Curieuse\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Biography only; explicit null clears."
+              },
+              "response": []
+            },
+            {
+              "name": "PATCH /api/users/me/profile/sex",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept-Language",
+                    "value": "{{language}}",
+                    "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
+                  }
+                ],
+                "url": "{{baseUrl}}/api/users/me/profile/sex",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"sex\": \"female\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "First sex entry only; requires current sensitive consent."
               },
               "response": []
             },
@@ -3313,7 +3399,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"firstname\": \"Alice\",\n  \"birthdate\": \"1990-01-01\",\n  \"sex\": \"female\",\n  \"reason\": \"Correction requested by the account owner\"\n}",
+                  "raw": "{\n  \"firstname\": \"Alice\",\n  \"birthdate\": \"1990-01-01\",\n  \"sex\": \"female\",\n  \"reason\": \"Correction requested by the account owner\",\n  \"expected_identity_revision\": \"{{identityRevision}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -5808,6 +5894,12 @@
       "key": "guestSupportCode",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "identityRevision",
+      "value": "",
+      "type": "string",
+      "description": "identity_revision returned by the user detail endpoint."
     }
   ]
 }

@@ -36,6 +36,19 @@ jobs:
           pnpm --dir tools/photo-codec install --frozen-lockfile
           npm --prefix services/store-verifier ci --ignore-scripts
           npm --prefix services/store-verifier test
+      - name: Baseline HTTP contract
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          path: .contract-base
+          persist-credentials: false
+          sparse-checkout: docs/api/openapi.json
+          sparse-checkout-cone-mode: false
+      - name: Check generated OpenAPI and fixtures
+        run: |
+          python3 scripts/openapi-contract.py --against .contract-base/docs/api/openapi.json
+          python3 -m unittest discover -s tests -p test_openapi_contract.py
       - name: Rust and local HTTP contracts
         run: |
           cargo fmt --all -- --check

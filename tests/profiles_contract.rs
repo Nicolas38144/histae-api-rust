@@ -24,7 +24,8 @@ use histae_api_rust::identity::mobile::tokens::{NewRefreshToken, TokenService};
 use histae_api_rust::infra::postgres::DatabaseError;
 use histae_api_rust::profiles::domain::{
     ConsentRecord, ConsentType, ModerationReason, ModerationStatus, Preferences, PreferencesInput,
-    PresenceInput, ProfileInput, ProfileRecord, Sex, VersionedConsentChange, WriteOutcome,
+    PresenceInput, ProfileInput, ProfilePatch, ProfileRecord, Sex, VersionedConsentChange,
+    WriteOutcome,
 };
 use histae_api_rust::profiles::http::{ProfileHttpState, routes};
 use histae_api_rust::profiles::service::{
@@ -180,8 +181,22 @@ impl ProfileState {
             return vec![];
         }
         use chrono::NaiveDate;
+        let translations = self
+            .published_terms
+            .as_ref()
+            .filter(|v| v.starts_with("ed-"))
+            .map(|v| {
+                let fixture: Value =
+                    serde_json::from_str(include_str!("contract/shared-profiles.json"))
+                        .expect("fixture");
+                let edition = &fixture["admin_catalog"]["documents"][0]["editions"][0];
+                assert_eq!(edition["version"], v.as_str());
+                serde_json::from_value(edition["translations"].clone()).expect("translations")
+            })
+            .unwrap_or_default();
         vec![
             PublishedEdition {
+                translations,
                 kind: ConsentType::TermsOfServiceAcceptance,
                 version: self
                     .published_terms
@@ -194,16 +209,19 @@ impl ProfileState {
                 },
             },
             PublishedEdition {
+                translations: vec![],
                 kind: ConsentType::PrivacyNoticeAcknowledgement,
                 version: "privacy-v1".into(),
                 date: NaiveDate::from_ymd_opt(2026, 9, 30),
             },
             PublishedEdition {
+                translations: vec![],
                 kind: ConsentType::SensitiveDataConsent,
                 version: "sensitive-v1".into(),
                 date: None,
             },
             PublishedEdition {
+                translations: vec![],
                 kind: ConsentType::LocationConsent,
                 version: "location-v1".into(),
                 date: NaiveDate::from_ymd_opt(2024, 2, 29),
@@ -224,6 +242,17 @@ impl ProfileStore for FakeProfileStore {
         Box::pin(async move {
             let state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
             Self::result(&state, state.profile.clone())
+        })
+    }
+
+    fn patch_profile(
+        &self,
+        _actor: MobileActor,
+        _patch: ProfilePatch,
+    ) -> ProfileStoreFuture<'_, WriteOutcome> {
+        Box::pin(async move {
+            let state = self.state.lock().map_err(|_| DatabaseError::QueryFailed)?;
+            Self::result(&state, state.write_outcome)
         })
     }
 
@@ -437,6 +466,35 @@ async fn json_body(response: axum::response::Response) -> Value {
         .await
         .expect("response body");
     serde_json::from_slice(&bytes).expect("JSON response")
+}
+
+#[tokio::test]
+async fn archived_catalog_serves_the_shared_immutable_translation() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("contract/shared-profiles.json")).unwrap();
+    let expected = &fixture["admin_catalog"]["documents"][0];
+    let version = expected["required_document_version"].as_str().unwrap();
+    let store = FakeProfileStore::new();
+    store.state.lock().expect("state").published_terms = Some(version.into());
+    let (api, _) = app(store, false);
+    let response = api
+        .oneshot(
+            Request::builder()
+                .uri("/api/legal/documents")
+                .header(header::ACCEPT_LANGUAGE, "it")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let documents = json_body(response).await;
+    let terms = &documents["documents"][0];
+    let translation = &expected["editions"][0]["translations"][3];
+    assert_eq!(terms["required_document_version"], version);
+    assert_eq!(terms["document_language"], "it");
+    assert_eq!(terms["document_url"], translation["url"]);
+    assert_eq!(terms["document_sha256"], translation["sha256"]);
 }
 
 #[tokio::test]
@@ -783,6 +841,7 @@ async fn authentication_and_onboarding_precede_profile_body_validation() {
 async fn profile_projection_preserves_identity_when_updating_biography() {
     let store = FakeProfileStore::new();
     store.state.lock().expect("state").profile = Some(ProfileRecord {
+        sex_locked: true,
         user_id: user_id(),
         firstname: "Alice".to_owned(),
         birthdate: NaiveDate::from_ymd_opt(1995, 4, 12).expect("date"),
@@ -844,6 +903,40 @@ async fn profile_projection_preserves_identity_when_updating_biography() {
     assert_eq!(saved.firstname, "Alice");
     assert_eq!(saved.sex, Some(Sex::Female));
     assert_eq!(saved.bio, None);
+}
+
+#[tokio::test]
+async fn narrow_profile_writes_reject_missing_and_extra_fields() {
+    let (app, tokens) = app(FakeProfileStore::new(), true);
+    for (field, body, expected) in [
+        ("bio", r#"{"bio":null}"#, StatusCode::OK),
+        ("bio", r#"{"bio":"hello"}"#, StatusCode::OK),
+        ("bio", r#"{}"#, StatusCode::BAD_REQUEST),
+        (
+            "bio",
+            r#"{"bio":"hello","sex":"female"}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        ("sex", r#"{"sex":"female"}"#, StatusCode::OK),
+        ("sex", r#"{"sex":null}"#, StatusCode::BAD_REQUEST),
+        (
+            "sex",
+            r#"{"sex":"female","bio":"hello"}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(
+                "PATCH",
+                &format!("/api/users/me/profile/{field}"),
+                Some(&tokens.access_token),
+                body,
+            ))
+            .await
+            .expect("response");
+        assert_eq!(response.status(), expected);
+    }
 }
 
 #[tokio::test]
@@ -1184,6 +1277,7 @@ async fn language_negotiation_keeps_user_content_ids_and_session_guards_intact()
     let question = Uuid::new_v4();
     let store = FakeProfileStore::new();
     store.state.lock().expect("state").profile = Some(ProfileRecord {
+        sex_locked: true,
         user_id: user_id(),
         firstname: "Alice".into(),
         birthdate: NaiveDate::from_ymd_opt(1995, 4, 12).expect("date"),

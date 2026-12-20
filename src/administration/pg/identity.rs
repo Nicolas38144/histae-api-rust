@@ -30,14 +30,17 @@ impl super::PgAdministrationStore {
                         return Ok(IdentityCorrectionResult::Forbidden);
                     }
                     let profile: Option<Uuid> = sqlx::query_scalar(
-                        "SELECT user_id FROM user_profile WHERE user_id=$1 FOR UPDATE",
+                        "SELECT identity_revision FROM user_profile WHERE user_id=$1 FOR UPDATE",
                     )
                     .bind(target_id)
                     .fetch_optional(&mut *connection)
                     .await
                     .map_err(map_sqlx_error)?;
-                    if profile.is_none() {
+                    let Some(revision) = profile else {
                         return Ok(IdentityCorrectionResult::NotFound);
+                    };
+                    if correction.expected_identity_revision.is_some_and(|expected| expected != revision) {
+                        return Ok(IdentityCorrectionResult::Conflict);
                     }
                     if correction.sex.is_some() {
                         crate::identity::pg_guards::lock_publications(connection).await?;

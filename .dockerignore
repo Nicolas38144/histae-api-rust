@@ -15,3 +15,5 @@ docs
 **/.pytest_cache
 
 services/store-verifier/node_modules
+
+.contract-base

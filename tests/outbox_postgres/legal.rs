@@ -8,8 +8,8 @@ use axum::{
 use histae_api_rust::{
     administration::metrics::{AdminMetricsStore, PgAdminMetricsRepository, RevenuePeriod},
     config::{
-        AdminAuthConfig, Environment, LegalConfig, LimitPolicy, PostgresConfig, SecretString,
-        TrustProxy,
+        AdminAuthConfig, Environment, JwtConfig, LegalConfig, LimitPolicy, PostgresConfig,
+        SecretString, TrustProxy,
     },
     discovery::{pg::PgDiscoveryRepository, store::DiscoveryRepository},
     http::{
@@ -20,20 +20,25 @@ use histae_api_rust::{
     identity::{
         AccountActor,
         admin::{http::AdminAuthHttpState, pg::AdminAuthRepository, service::AdminAuthService},
-        mobile::{MobileActor, pg::MobileSessionRepository},
+        mobile::{
+            MobileActor, http::MobileAuthState, pg::MobileSessionRepository,
+            service::MobileAuthService, tokens::TokenService,
+        },
         web::WebAccountRepository,
     },
     infra::postgres::{Database, DatabaseError},
     localization::Language,
     profiles::{
         domain::{ConsentType, VersionedConsentChange},
+        http::{ProfileHttpState, routes as profile_routes},
         pg::PgProfileRepository,
         publication,
+        service::{ProfilePhotoUrlFuture, ProfilePhotoUrlProvider, ProfileService},
         store::ProfileStore,
     },
 };
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tower::ServiceExt;
 use url::Url;
 use uuid::Uuid;
@@ -52,6 +57,45 @@ impl DependencyProbe for Probe {
     fn check(&self) -> ProbeFuture<'_> {
         Box::pin(async { Ok(()) })
     }
+}
+
+struct NoPhotoUrls;
+impl ProfilePhotoUrlProvider for NoPhotoUrls {
+    fn url_for_key(&self, _object_key: Option<String>) -> ProfilePhotoUrlFuture<'_> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+fn mobile_tokens() -> TokenService {
+    let secret = SecretString::new("synthetic-profile-test-signing-key".to_owned());
+    TokenService::new(JwtConfig {
+        secret: secret.clone(),
+        active_kid: "fixture".into(),
+        verification_keys: BTreeMap::from([("fixture".into(), secret)]),
+        access_ttl: Duration::from_secs(900),
+        refresh_ttl: Duration::from_secs(3600),
+    })
+}
+
+async fn mobile_request(
+    app: &Router,
+    token: &str,
+    method: &str,
+    path: &str,
+    payload: Option<Value>,
+) -> Result<axum::response::Response> {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Accept-Language", "it");
+    let body = if let Some(payload) = payload {
+        request = request.header("Content-Type", "application/json");
+        Body::from(payload.to_string())
+    } else {
+        Body::empty()
+    };
+    Ok(app.clone().oneshot(request.body(body)?).await?)
 }
 
 fn router(db: &Database, legal: LegalConfig) -> Router {
@@ -80,6 +124,20 @@ fn router(db: &Database, legal: LegalConfig) -> Router {
     )
     .expect("webauthn");
     let auth = AdminAuthHttpState::new(service, limiter.clone(), policy.clone(), config);
+    let mobile_auth = MobileAuthState::new(
+        MobileAuthService::new(
+            mobile_tokens(),
+            Arc::new(MobileSessionRepository::new(db.clone())),
+        ),
+        limiter.clone(),
+        policy.clone(),
+    );
+    let profiles = ProfileService::new(
+        Arc::new(PgProfileRepository::new(db.clone())),
+        legal.clone(),
+        Arc::new(histae_api_rust::shared::clock::SystemClock),
+        Arc::new(NoPhotoUrls),
+    );
     let readiness = Readiness::new(Arc::new(Probe), Arc::new(Probe), Arc::new(Probe));
     let state = HttpState::new(
         readiness,
@@ -92,7 +150,8 @@ fn router(db: &Database, legal: LegalConfig) -> Router {
     .expect("state");
     build_router(
         publication::routes(db.clone(), legal, Default::default(), auth.clone())
-            .merge(histae_api_rust::identity::admin::http::routes(auth)),
+            .merge(histae_api_rust::identity::admin::http::routes(auth))
+            .merge(profile_routes(ProfileHttpState::new(profiles), mobile_auth)),
         state,
     )
 }
@@ -112,7 +171,7 @@ async fn get(app: &Router, path: &str, status: StatusCode) -> Result<Value> {
     assert_eq!(response.status(), status);
     assert!(!response.headers().contains_key("set-cookie"));
     Ok(serde_json::from_slice(
-        &to_bytes(response.into_body(), 8192).await?,
+        &to_bytes(response.into_body(), 65536).await?,
     )?)
 }
 
@@ -147,7 +206,7 @@ async fn patch_path(
         )
         .await?;
     let status = response.status();
-    let bytes = to_bytes(response.into_body(), 8192).await?;
+    let bytes = to_bytes(response.into_body(), 65536).await?;
     if status == StatusCode::NO_CONTENT {
         assert!(bytes.is_empty());
         return Ok((204, String::new()));
@@ -180,8 +239,16 @@ async fn assert_reference_correction(
         (SELECT jsonb_agg(to_jsonb(h) ORDER BY consent_type, document_version) FROM legal_publication_history h),
         (SELECT jsonb_agg(to_jsonb(p)-'review_reference' ORDER BY consent_type) FROM legal_publication p))";
     let before: Value = sqlx::query_scalar(snapshot).fetch_one(&mut *c).await?;
-    let a = correction("terms-v2", Some("DPO-test"), "DPO-A");
-    let b = correction("terms-v2", Some("DPO-test"), "DPO-B");
+    let a = correction(
+        "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5",
+        Some("DPO-test"),
+        "DPO-A",
+    );
+    let b = correction(
+        "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5",
+        Some("DPO-test"),
+        "DPO-B",
+    );
     let (a, b) = tokio::try_join!(correct(app, ORIGIN, &a), correct(replica, ORIGIN, &b))?;
     let (loser, winner) = if a.0 == 204 {
         (b, "DPO-A")
@@ -198,7 +265,7 @@ async fn assert_reference_correction(
     );
     let history: Vec<(String, String, Uuid)> = sqlx::query_as(
         "SELECT previous_reference,review_reference,changed_by FROM legal_review_reference_history
-         WHERE consent_type=$1 AND document_version='terms-v2' AND changed_at IS NOT NULL",
+         WHERE consent_type=$1 AND document_version='ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5' AND changed_at IS NOT NULL",
     )
     .bind(TERMS)
     .fetch_all(&mut *c)
@@ -221,6 +288,15 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     let app = router(db, legal.clone());
     let replica = router(&other, legal);
     let mut c = db.acquire().await?;
+    sqlx::raw_sql(include_str!("archived-legal.sql"))
+        .execute(&mut *c)
+        .await?;
+    assert!(
+        sqlx::query("UPDATE public.legal_translation SET document_sha256=repeat('a',64)")
+            .execute(&mut *c)
+            .await
+            .is_err()
+    );
     let actor: Uuid = sqlx::query_scalar(
         "INSERT INTO user_account(role,phone_number_hash,phone_number_encrypted)
         VALUES ('admin','synthetic-publisher',''::bytea) RETURNING user_id",
@@ -269,12 +345,16 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         "/api/admin/legal/documents/publications",
         "/api/admin/legal/documents/review-references",
     ];
-    let mut mode = json!({"consent_type":"sensitive_data_consent","expected_version":"initial","expected_require_explicit":true,"require_explicit":false,"confirm_disable":true,"reason":"Temporary compatibility window"});
+    let mut mode = json!({"consent_type":"sensitive_data_consent","expected_version":"ed-a5798778b9ee1d82d0a877cccc394256c7fef9f0","expected_require_explicit":true,"require_explicit":false,"confirm_disable":true,"reason":"Temporary compatibility window"});
     for path in HISTORY {
         get(&app, path, StatusCode::FORBIDDEN).await?;
     }
     assert_eq!(patch_path(&app, MODE, ORIGIN, &mode).await?.0, 403);
-    let mut first = publication(TERMS, "terms-v1", "terms-v2");
+    let mut first = publication(
+        TERMS,
+        "terms-v1",
+        "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5",
+    );
     first["document_date"] = json!("2026-12-17");
     let initial = correction("terms-v1", None, "DPO-initial");
     assert_eq!(correct(&app, ORIGIN, &initial).await?.0, 403);
@@ -309,7 +389,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         correct(&app, ORIGIN, &initial).await?,
         (401, "admin_reauthentication_required".into())
     );
-    let sql = "SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v1','terms-v2',NULL,'DPO-1')";
+    let sql = "SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v1','ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5',NULL,'DPO-1')";
     let direct = || {
         sqlx::query_scalar::<_, String>(sql)
             .bind(actor)
@@ -331,6 +411,15 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         .execute(&mut *c)
         .await?;
 
+    assert_eq!(
+        patch(
+            &app,
+            ORIGIN,
+            &publication(TERMS, "terms-v1", "unknown-edition")
+        )
+        .await?,
+        (400, "legal_edition_unknown".into())
+    );
     let user: Uuid = sqlx::query_scalar(
         "INSERT INTO user_account(phone_number_hash,phone_number_encrypted)
         VALUES ('synthetic-acceptor',''::bytea) RETURNING user_id",
@@ -373,7 +462,20 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             String::new(),
         )
     };
-    assert!(withdraw().await? && withdraw().await?);
+    let token = mobile_tokens()
+        .access_token(user, user)
+        .map_err(|_| "fixture token")?;
+    let response = mobile_request(
+        &app,
+        &token,
+        "PUT",
+        "/api/users/me/consents",
+        Some(json!({"consents":[{"consent_type":"sensitive_data_consent","granted":false}]})),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(to_bytes(response.into_body(), 1024).await?.is_empty());
+    assert!(withdraw().await?);
     assert_eq!(sqlx::query_as::<_,(i64,i64)>("SELECT count(*),count(*) FILTER(WHERE granted=document_confirmed AND document_language='es' AND document_version='old' AND withdrawn_at IS NOT NULL) FROM user_consent WHERE user_id=$1 AND consent_type='sensitive_data_consent'").bind(user).fetch_one(&mut *c).await?,(2,2));
     let metrics = PgAdminMetricsRepository::new(other.clone());
     let baseline = metrics
@@ -399,12 +501,28 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         patch(
             &replica,
             ORIGIN,
-            &publication(TERMS, "terms-v2", "terms-v1")
+            &publication(
+                TERMS,
+                "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5",
+                "terms-v1"
+            )
         )
         .await?,
         (409, "legal_document_version_reused".into())
     );
     assert!(!active().await?.unwrap().onboarding_complete);
+    assert_eq!(
+        mobile_request(
+            &app,
+            &token,
+            "PATCH",
+            "/api/users/me/profile/bio",
+            Some(json!({"bio":"Synthetic"}))
+        )
+        .await?
+        .status(),
+        StatusCode::FORBIDDEN
+    );
     assert!(!web.identity("fixture").await?.unwrap().onboarding_complete);
     assert!(mobile.stream_revision(user, user).await?.is_none());
     assert_eq!(
@@ -422,12 +540,9 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             .iter()
             .any(|r| r.document_version == "terms-v1" && r.granted && r.document_confirmed)
     );
-    assert!(
-        snapshot
-            .editions
-            .iter()
-            .any(|e| e.version == "terms-v2" && e.date.unwrap().to_string() == "2026-12-17")
-    );
+    assert!(snapshot.editions.iter().any(|e| e.version
+        == "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5"
+        && e.date.unwrap().to_string() == "2026-12-17"));
     let accept = |edition: &str| {
         profiles.record_consents(
             AccountActor::Mobile(MobileActor {
@@ -450,7 +565,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         accept("terms-v1").await,
         Err(DatabaseError::LegalDocumentConflict)
     );
-    assert!(accept("terms-v2").await?);
+    assert!(accept("ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5").await?);
     assert_reference_correction(&app, &replica, &mut c, actor).await?;
     assert!(mobile.stream_revision(user, user).await?.is_some());
     assert!(active().await?.unwrap().onboarding_complete);
@@ -469,8 +584,16 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     // The preceding migration fixture has published v2 in strict mode.
     let discovery = PgDiscoveryRepository::new(other.clone());
     assert!(discovery.status(user).await?.has_location_consent);
-    let a = publication(LOCATION, "v2", "v3");
-    let b = publication(LOCATION, "v2", "v4");
+    let a = publication(
+        LOCATION,
+        "v2",
+        "ed-1b7b88b1478e803ba3f68cff491697b1ce268b68",
+    );
+    let b = publication(
+        LOCATION,
+        "v2",
+        "ed-50d1e1a553acf6a29a29b3600217df3c75eadeb0",
+    );
     let (a, b) = tokio::try_join!(patch(&app, ORIGIN, &a), patch(&replica, ORIGIN, &b))?;
     assert!(matches!((a.0, b.0), (204, 409) | (409, 204)));
     assert_eq!(
@@ -503,21 +626,31 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         history,
         [
             (LOCATION.into(), "v2".into(), current),
-            (TERMS.into(), "terms-v1".into(), "terms-v2".into()),
+            (
+                TERMS.into(),
+                "terms-v1".into(),
+                "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5".into()
+            ),
         ]
     );
     assert_eq!(
-        patch(&app, ORIGIN, &publication(TERMS, "terms-v2", "terms-v3"))
-            .await?
-            .0,
+        patch(
+            &app,
+            ORIGIN,
+            &publication(
+                TERMS,
+                "ed-9c68d13a7b15c49091b946f64af4ffc74dce4db5",
+                "ed-461bf4a8317f3da040fcc2ac2f0e491e16523165"
+            )
+        )
+        .await?
+        .0,
         204
     );
     assert!(
-        profiles
-            .publications()
-            .await?
-            .iter()
-            .any(|e| e.version == "terms-v3" && e.date.is_none())
+        profiles.publications().await?.iter().any(|e| e.version
+            == "ed-461bf4a8317f3da040fcc2ac2f0e491e16523165"
+            && e.date.is_none())
     );
     let catalog = read_catalog(&replica, StatusCode::OK).await?;
     let docs = catalog["documents"].as_array().unwrap();
@@ -529,7 +662,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
         Some(&Value::Null)
     );
     let payload = json!({"consent_type":kind,"expected_version":null,
-      "document_version":"initial","document_date":null,"review_reference":"review-7"});
+      "document_version":"ed-a5798778b9ee1d82d0a877cccc394256c7fef9f0","document_date":null,"review_reference":"review-7"});
     assert_eq!(patch(&app, ORIGIN, &payload).await?.0, 204);
     assert_eq!(patch(&replica, ORIGIN, &payload).await?.0, 409);
     let after = read_catalog(&replica, StatusCode::OK).await?;
@@ -539,7 +672,8 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             .unwrap()
             .iter()
             .any(|doc| doc["consent_type"] == kind
-                && doc["required_document_version"] == "initial"
+                && doc["required_document_version"]
+                    == "ed-a5798778b9ee1d82d0a877cccc394256c7fef9f0"
                 && doc["review_reference"] == "review-7"
                 && doc["require_explicit"] == true)
     );
@@ -580,29 +714,76 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     assert_eq!(statuses, [204, 409]);
     assert_eq!(sqlx::query_scalar::<_,i64>("SELECT count(*) FROM legal_mode_history WHERE previous_mode AND NOT require_explicit AND changed_by=$1").bind(actor).fetch_one(&mut *c).await?,1);
     assert_eq!(
-        patch(&app, ORIGIN, &publication(kind, "initial", "second"))
-            .await?
-            .0,
+        patch(
+            &app,
+            ORIGIN,
+            &publication(
+                kind,
+                "ed-a5798778b9ee1d82d0a877cccc394256c7fef9f0",
+                "ed-487eaeb82852d0fb2059c9601fe9df7774f7d070"
+            )
+        )
+        .await?
+        .0,
         204
     );
     assert!(
         sqlx::query_scalar::<_, bool>(
-            "SELECT fct_confirm_publication('sensitive_data_consent','second',false)"
+            "SELECT fct_confirm_publication('sensitive_data_consent','ed-487eaeb82852d0fb2059c9601fe9df7774f7d070',false)"
         )
         .fetch_one(&mut *c)
         .await?
     );
-    mode = json!({"consent_type":kind,"expected_version":"second","expected_require_explicit":false,"require_explicit":true,"reason":"Migration complete"});
+    mode = json!({"consent_type":kind,"expected_version":"ed-487eaeb82852d0fb2059c9601fe9df7774f7d070","expected_require_explicit":false,"require_explicit":true,"reason":"Migration complete"});
     assert_eq!(patch_path(&app, MODE, ORIGIN, &mode).await?.0, 204);
     assert!(
         !sqlx::query_scalar::<_, bool>(
-            "SELECT fct_confirm_publication('sensitive_data_consent','second',false)"
+            "SELECT fct_confirm_publication('sensitive_data_consent','ed-487eaeb82852d0fb2059c9601fe9df7774f7d070',false)"
         )
         .fetch_one(&mut *c)
         .await?
     );
     assert_eq!(snapshot().fetch_one(&mut *c).await?, before);
 
+    // The full catalogue is now available. Confirm the current archived terms
+    // through the same HTTP handlers used by Flutter, including proof readback.
+    let response = mobile_request(&app, &token, "GET", "/api/legal/documents", None).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let catalogue: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    let shown = catalogue["documents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|doc| doc["consent_type"] == TERMS)
+        .unwrap();
+    assert_eq!(shown["document_language"], "it");
+    assert_eq!(shown["document_sha256"].as_str().unwrap().len(), 64);
+    let response = mobile_request(
+        &app,
+        &token,
+        "PUT",
+        "/api/users/me/consents",
+        Some(json!({"consents":[{"consent_type": TERMS,"granted":true,
+            "document_version": shown["required_document_version"],
+            "document_language": shown["document_language"]}]})),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let result: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
+    assert_eq!(result["onboarding_complete"], true);
+    let proof = result["consents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|doc| doc["consent_type"] == TERMS)
+        .unwrap();
+    assert_eq!(
+        proof["document_version"],
+        shown["required_document_version"]
+    );
+    assert_eq!(proof["accepted_document_language"], "it");
+    assert_eq!(proof["document_confirmed"], true);
+    assert_eq!(proof["document_sha256"], shown["document_sha256"]);
     concurrent_publication(db, config, actor, sid, credential).await?;
     // Revoke while an HTTP rename and a verified additional passkey are in flight.
     use histae_api_rust::identity::admin::{
@@ -753,7 +934,7 @@ async fn concurrent_publication(
         .await?
     );
     let mut tx = c.begin().await?;
-    assert_eq!(sqlx::query_scalar::<_,String>("SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','terms-v3','terms-v4',NULL,'DPO-4')")
+    assert_eq!(sqlx::query_scalar::<_,String>("SELECT fct_publish_legal_document($1,$2,$3,600000,'terms_of_service_acceptance','ed-461bf4a8317f3da040fcc2ac2f0e491e16523165','ed-b89d1e3b545e587183157cd753756c2fa337230a',NULL,'DPO-4')")
         .bind(admin).bind(sid).bind(key).fetch_one(&mut *tx).await?,"published");
     let pending = swipes.record(actor(b), a, SwipeDecision::Like);
     tokio::pin!(pending);

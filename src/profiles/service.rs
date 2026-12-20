@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use super::domain::{
     ConsentChange, ConsentState, LookingFor, PreferencesInput, PresenceInput, ProfileInput,
-    PublicConsent, PublicModeration, PublicModerationState, PublicPreferences, PublicProfile, Sex,
-    VersionedConsentChange, WriteOutcome,
+    ProfilePatch, PublicConsent, PublicModeration, PublicModerationState, PublicPreferences,
+    PublicProfile, Sex, VersionedConsentChange, WriteOutcome,
 };
 use super::identity::{is_adult, normalize_firstname, strict_birthdate};
 use super::legal::LegalDocumentCatalog;
@@ -100,6 +100,7 @@ impl ProfileService {
             user_id: row.user_id,
             firstname: row.firstname,
             birthdate: row.birthdate,
+            sex_locked: row.sex_locked,
             sex: row.sex,
             bio: row.bio,
             photo,
@@ -121,6 +122,40 @@ impl ProfileService {
         })
     }
 
+    fn biography(&self, bio: Option<String>) -> Result<super::domain::Biography, ProfileError> {
+        let bio = bio.map(|value| javascript_trim(&value).to_owned());
+        if bio.as_ref().is_some_and(|value| {
+            value.len() > BIOGRAPHY_MAX_BYTES || value.chars().count() > FREE_TEXT_MAX_CHARS
+        }) {
+            return Err(ProfileError::InvalidProfile);
+        }
+        let bio_moderation = bio
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .map(|value| self.moderator.analyze(value));
+        Ok(super::domain::Biography {
+            value: bio,
+            moderation: bio_moderation,
+        })
+    }
+
+    pub async fn update_bio(
+        &self,
+        actor: MobileActor,
+        bio: Option<String>,
+    ) -> Result<(), ProfileError> {
+        let patch = ProfilePatch::Biography(self.biography(bio)?);
+        self.apply_write(self.store.patch_profile(actor, patch).await?)
+    }
+
+    pub async fn set_initial_sex(&self, actor: MobileActor, sex: Sex) -> Result<(), ProfileError> {
+        self.apply_write(
+            self.store
+                .patch_profile(actor, ProfilePatch::InitialSex(sex))
+                .await?,
+        )
+    }
+
     pub async fn update_profile(
         &self,
         actor: MobileActor,
@@ -134,16 +169,10 @@ impl ProfileService {
         if !is_adult(birthdate, self.clock.today_utc()) {
             return Err(ProfileError::InvalidProfile);
         }
-        let bio = bio.map(|value| javascript_trim(&value).to_owned());
-        if bio.as_ref().is_some_and(|value| {
-            value.len() > BIOGRAPHY_MAX_BYTES || value.chars().count() > FREE_TEXT_MAX_CHARS
-        }) {
-            return Err(ProfileError::InvalidProfile);
-        }
-        let bio_moderation = bio
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .map(|value| self.moderator.analyze(value));
+        let super::domain::Biography {
+            value: bio,
+            moderation: bio_moderation,
+        } = self.biography(bio)?;
         self.apply_write(
             self.store
                 .upsert_profile(
@@ -271,6 +300,7 @@ impl ProfileService {
                     document_version: current.map(|consent| consent.document_version.clone()),
                     required_document_version: document.required_document_version,
                     document_url: document.document_url,
+                    document_sha256: document.document_sha256,
                     document_date: document.document_date,
                     document_language: document.document_language,
                     accepted_document_language: current.map(|consent| consent.document_language),
@@ -376,6 +406,7 @@ impl ProfileService {
 
     fn apply_write(&self, outcome: WriteOutcome) -> Result<(), ProfileError> {
         match outcome {
+            WriteOutcome::ProfileNotFound => Err(ProfileError::ProfileNotFound),
             WriteOutcome::Updated => Ok(()),
             WriteOutcome::IdentityLocked => Err(ProfileError::IdentityLocked),
             WriteOutcome::AccountNotFound => Err(ProfileError::AccountNotFound),

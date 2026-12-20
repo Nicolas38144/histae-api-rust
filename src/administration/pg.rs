@@ -223,6 +223,9 @@ impl AdministrationStore for PgAdministrationStore {
                                 })
                             })
                             .transpose()?;
+                        let identity_revision = account
+                            .try_get("identity_revision")
+                            .map_err(map_sqlx_error)?;
                         let user = map_admin_user(account)?;
                         record_audit(
                             connection,
@@ -247,6 +250,7 @@ impl AdministrationStore for PgAdministrationStore {
                                     _ => DatabaseError::QueryFailed,
                                 })?;
                         Ok(Some(AdminUserDetailRow {
+                            identity_revision,
                             user,
                             complimentary_premium,
                             is_review_account,
@@ -587,7 +591,7 @@ const DETAIL_USER_SQL: &str = r#"
 SELECT account.user_id AS id, account.role, account.is_banned, account.banned_at,
   account.is_review_account,
   EXISTS (SELECT 1 FROM complimentary_premium_grant WHERE user_id=account.user_id) AS complimentary_premium,
-  account.banned_reason, account.created_at, profile.firstname, profile.birthdate,
+  account.banned_reason, account.created_at, profile.identity_revision, profile.firstname, profile.birthdate,
   profile.sex, photo.object_key AS photo, COALESCE(subscription.plan, 'free') AS plan,
   preferences.user_id AS preferences_user_id, preferences.min_age, preferences.max_age,
   preferences.max_distance_km, preferences.looking_for,

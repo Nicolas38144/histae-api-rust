@@ -681,6 +681,11 @@ fn administration_error(error: AdministrationError) -> ApiError {
             "admin_action_forbidden",
             "The administrator cannot change this account.",
         ),
+        AdministrationError::IdentityConflict => ApiError::new(
+            StatusCode::CONFLICT,
+            "profile_identity_conflict",
+            "Reload the profile before correcting its identity.",
+        ),
         AdministrationError::SensitiveConsentRequired => ApiError::new(
             StatusCode::FORBIDDEN,
             "required_consent_missing",

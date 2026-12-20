@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **164 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **166 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -133,13 +133,15 @@ Il n’existe pas de mécanisme de retry universel.
 | GET | `/api/plans` | `200 { plans: [...], offers: [...] }` ; trois offres commerciales et leurs plans de droits, avec quotas et fonctionnalités. |
 | GET | `/api/legal/documents` | `200 { documents: [{ consent_type, required_document_version, document_url, document_language, document_date }] }` ; quatre documents courants, publics et localisés selon `Accept-Language`, sans compte ni preuve de consentement. Avant la publication des quatre éditions, le catalogue et les routes de consentement renvoient `503 legal_documents_unavailable`. `Cache-Control: no-store`. |
 
+Une édition archivée renvoie aussi `document_sha256` (SHA-256 du Markdown canonique UTF-8 normalisé en LF) et son propre chemin stable. Une édition historique sans archive authentifiée conserve son URL de configuration et aucun hash n’est inventé. Le dashboard reçoit les candidats `editions` avec leurs quatre traductions, URL et empreintes. La publication d’un nouvel identifiant absent du registre renvoie `400 legal_edition_unknown`.
+
 `document_date` est la date publique de la version courante requise (`required_document_version`),
 au format `YYYY-MM-DD` ou `null` si elle n’est pas configurée. La même métadonnée est exposée dans
 les consentements authentifiés, y compris lorsqu’une version plus ancienne a été acceptée.
 Elle est indépendante de `updated_at`, qui date l’accord/retrait de l’utilisateur ; le catalogue
 public n’expose aucune preuve de consentement ni date utilisateur.
 
-**Inscription avant téléphone.** Le mobile prépare le profil et les préférences en mémoire, puis présente les documents de cette route. Aucun profil ni consentement n’est enregistré avant la vérification OTP. Après authentification, il compare versions, URL et langues aux documents propriétaires avant de sauvegarder les choix explicites, puis le profil et les préférences autorisées. Un changement de document impose une nouvelle présentation et un nouveau choix. La route publique ne crée aucun compte et ne modifie aucun consentement.
+**Inscription avant téléphone.** Le mobile présente d’abord les documents de cette route. CGU et notice sont requises. Sexe et préférences sont collectés seulement après un choix positif pour les données sensibles. La localisation reste un choix distinct. Le brouillon reste en mémoire. Aucun profil ni consentement n’est enregistré avant la vérification OTP. Après authentification, il compare versions, URL et langues aux documents propriétaires avant de sauvegarder les choix explicites, puis le profil et les préférences autorisées. Un changement de document impose une nouvelle présentation et un nouveau choix. La route publique ne crée aucun compte et ne modifie aucun consentement.
 
 **OTP.** L’API accepte les téléphones français E.164 `+33…`. L’envoi est limité par IP et numéro pseudonymisé, et la vérification par IP. `RATE_LIMIT_OTP` fixe ces quotas à 5/h par défaut, indépendamment pour le mobile et le web. La validité du code suit `OTP_TTL`. La vérification consomme le code une seule fois et crée un compte utilisateur si nécessaire après une demande d’inscription.
 
@@ -275,7 +277,9 @@ Les CGU et la notice ne peuvent pas être retirées via cette route : on peut re
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
-| GET | `/api/users/me` | `200` avec le profil propriétaire ; `404 profile_not_found` s’il n’est pas complété. |
+| GET | `/api/users/me` | `200` avec le profil propriétaire et le booléen `sex_locked` ; `404 profile_not_found` s’il n’est pas complété. |
+| PATCH | `/api/users/me/profile/bio` | `{ bio: string \| null }` (champ obligatoire) → `200 { message: "profile updated" }`. |
+| PATCH | `/api/users/me/profile/sex` | `{ sex: male \| female \| other }` → `200 { message: "profile updated" }`. Consentement sensible actuel et première saisie uniquement, sinon `403` ou `409 profile_identity_locked`. |
 | PATCH | `/api/users/me/profile` | `{ firstname, birthdate, sex?, bio? }` → `200 { message: "profile updated" }`. |
 | GET | `/api/users/me/preferences` | `200 { min_age, max_age, max_distance_km, looking_for }` ; `404 preferences_not_found`. |
 | PATCH | `/api/users/me/preferences` | Ces quatre champs requis → `200 { message: "preferences updated" }`. |
@@ -814,7 +818,7 @@ et les consentements restent intacts.
 | PATCH | `/api/admin/legal/documents/review-reference` | Superadmin, WebAuthn récent. [Corriger la référence interne](#correction-de-la-référence-juridique) sans republier. 204. |
 | GET | `/api/admin/users/:id` | UUID + query `reason?` → détail administratif audité. |
 | PATCH | `/api/admin/users/:id/status` | `{ is_banned, reason? }` → bannissement/débannissement. Motif requis pour bannir par un admin. |
-| PATCH | `/api/admin/users/:id/profile-identity` | **Récente** ; `{ firstname, birthdate: "YYYY-MM-DD", sex: "male" \| "female" \| "other" \| null, reason }` → `200 { message: "profile identity corrected" }`. Les quatre champs sont obligatoires, même `sex: null`. Correction atomique et auditée ; majorité et consentement sensible courant contrôlés. |
+| PATCH | `/api/admin/users/:id/profile-identity` | **Récente** ; `{ firstname, birthdate: "YYYY-MM-DD", sex: "male" \| "female" \| "other" \| null, reason }` → `200 { message: "profile identity corrected" }`. Les champs ainsi que `expected_identity_revision` (UUID `identity_revision` de la fiche du compte) sont obligatoires, même `sex: null`. Une révision obsolète donne `409 profile_identity_conflict`. Correction atomique et auditée ; majorité et consentement sensible courant contrôlés. |
 | PATCH | `/api/admin/users/:id/role` | Superadmin uniquement : `{ role: "admin" \| "user", reason? }` → promotion ou retrait des droits admin. |
 | PATCH | `/api/admin/users/:id/complimentary-premium` | Superadmin uniquement : `{ enabled: boolean, reason? }` → `200 { message }` ; active ou retire un Premium offert sans expiration. Idempotent et audité. |
 | GET | `/api/matches/:userId` | UUID utilisateur + `reason?, limit, cursor` (offset déprécié) → `200 { matches, next_cursor }`. **Route admin malgré son chemin.** |
@@ -944,3 +948,22 @@ Les dead letters exposent type, tentatives et code normalisé, jamais payload/ag
 Axum à ceux des tableaux et des collections Postman. Les réponses automatiques à HEAD et aux
 preflights CORS sont hors inventaire. Les suites HTTP et PostgreSQL testent les corps, statuts,
 autorisations et règles de rejeu. Voir [Tests](../../tests/README.md).
+
+
+### Contrat OpenAPI interne
+
+`docs/api/openapi.json` est généré par `python scripts/openapi-contract.py --write`.
+La génération associe cet inventaire HTTP aux modèles de `docs/api/openapi-models.json`.
+`python scripts/openapi-contract.py` vérifie le résultat et les fixtures partagées. L'inventaire
+Rust, la documentation, OpenAPI et les collections Postman doivent correspondre.
+
+Les 166 opérations portent `x-schema-status: typed` et décrivent les modèles et statuts structurés.
+L’export de données personnelles possède une enveloppe stable et contient certains enregistrements
+SQL extensibles. Conserver le contrat textuel détaillé et ses tests HTTP lors de chaque évolution.
+Les charges utiles des huit événements SSE figurent dans `x-sse-events`. La section Temps réel
+précise l’absence de rejeu et les délais de reprise.
+Ce fichier est interne au dépôt et n'est pas servi par l'API.
+
+Pour une incompatibilité voulue, incrémenter la version majeure dans `openapi-models.json`,
+ajouter une note de transition versionnée `docs/api/compatibility/<ancienne>-to-<nouvelle>.md`,
+mettre à jour les clients et les fixtures, puis soumettre le changement à revue.

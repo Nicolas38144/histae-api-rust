@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Histae API Rust",
-    "description": "Collection issue de docs/api/http-contract.md (164 routes). Importer dans Postman, régler baseUrl sur http://IP_DU_SERVEUR:PORT_API pour un accès réseau local, puis renseigner les variables. Parcours mobile : OTP send, OTP verify, consentements, profil. Les réponses OTP verify et refresh alimentent accessToken et refreshToken. Les sessions admin utilisent adminCookie (valeur complète « nom=valeur ») et adminOrigin ; une preuve WebAuthn réelle est nécessaire pour se connecter. Les webhooks exigent de vraies signatures. Les requêtes marquées ⚠️ ont des effets réels : ne pas lancer toute la collection avec Collection Runner. Ne pas exporter la collection après tests si elle contient des tokens. Contrat détaillé : docs/api/http-contract.md.",
+    "description": "Collection issue de docs/api/http-contract.md (166 routes). Importer dans Postman, régler baseUrl sur http://IP_DU_SERVEUR:PORT_API pour un accès réseau local, puis renseigner les variables. Parcours mobile : OTP send, OTP verify, consentements, profil. Les réponses OTP verify et refresh alimentent accessToken et refreshToken. Les sessions admin utilisent adminCookie (valeur complète « nom=valeur ») et adminOrigin ; une preuve WebAuthn réelle est nécessaire pour se connecter. Les webhooks exigent de vraies signatures. Les requêtes marquées ⚠️ ont des effets réels : ne pas lancer toute la collection avec Collection Runner. Ne pas exporter la collection après tests si elle contient des tokens. Contrat détaillé : docs/api/http-contract.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -682,6 +682,92 @@
                   }
                 },
                 "description": "À la création, définit le prénom, la date de naissance (18 ans minimum), le sexe facultatif et la bio. Ensuite, seuls les changements de bio sont autorisés ; conserver les valeurs d’identité courantes. Sinon : 409 profile_identity_locked. Omettre bio la remet à null. Les corrections d’identité passent par la route admin profile-identity. Bio limitée à 1 000 caractères Unicode et 2 000 octets UTF-8."
+              },
+              "response": []
+            },
+            {
+              "name": "PATCH /api/users/me/profile/bio",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept-Language",
+                    "value": "{{language}}",
+                    "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
+                  }
+                ],
+                "url": "{{baseUrl}}/api/users/me/profile/bio",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"bio\": \"Curieuse\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Biographie seule ; null efface."
+              },
+              "response": []
+            },
+            {
+              "name": "PATCH /api/users/me/profile/sex",
+              "request": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Accept",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Accept-Language",
+                    "value": "{{language}}",
+                    "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
+                  }
+                ],
+                "url": "{{baseUrl}}/api/users/me/profile/sex",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"sex\": \"female\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "description": "Première saisie uniquement ; consentement sensible actuel requis."
               },
               "response": []
             },
@@ -3313,7 +3399,7 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"firstname\": \"Alice\",\n  \"birthdate\": \"1990-01-01\",\n  \"sex\": \"female\",\n  \"reason\": \"Correction demandée par la personne concernée\"\n}",
+                  "raw": "{\n  \"firstname\": \"Alice\",\n  \"birthdate\": \"1990-01-01\",\n  \"sex\": \"female\",\n  \"reason\": \"Correction demandée par la personne concernée\",\n  \"expected_identity_revision\": \"{{identityRevision}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -5808,6 +5894,12 @@
       "key": "guestSupportCode",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "identityRevision",
+      "value": "",
+      "type": "string",
+      "description": "Révision identity_revision de la fiche du compte."
     }
   ]
 }

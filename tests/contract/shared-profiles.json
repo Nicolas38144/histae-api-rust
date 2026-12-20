@@ -1,0 +1,233 @@
+{
+  "profile": {
+    "user_id": "00000000-0000-4000-8000-000000000001",
+    "firstname": "Fixture",
+    "birthdate": "1995-01-01",
+    "sex_locked": false,
+    "profile_answers": [],
+    "moderation": {
+      "bio": null,
+      "photo": null
+    }
+  },
+  "consents": {
+    "consents": [
+      {
+        "consent_type": "terms_of_service_acceptance",
+        "required_document_version": "ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b",
+        "document_url": "https://www.histae.com/fr/legal/terms-of-use/ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b/",
+        "document_language": "fr",
+        "document_date": null,
+        "document_sha256": "cf9ea673272d988d86c8c18f6608699995ced6731468991ebec486957d29d77f",
+        "granted": true,
+        "document_version": "ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b",
+        "accepted_document_language": "fr",
+        "document_confirmed": true,
+        "updated_at": "2026-01-01T00:00:00Z"
+      },
+      {
+        "consent_type": "privacy_notice_acknowledgement",
+        "required_document_version": "ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b",
+        "document_url": "https://www.histae.com/fr/legal/privacy-policy/ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b/",
+        "document_language": "fr",
+        "document_date": null,
+        "document_sha256": "387c9f3d3bacd63d3d71e65c3faefd5ec3a55976c25b5ce4eea55b77584bb884",
+        "granted": true,
+        "document_version": "ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b",
+        "accepted_document_language": "fr",
+        "document_confirmed": true,
+        "updated_at": "2026-01-01T00:00:00Z"
+      },
+      {
+        "consent_type": "sensitive_data_consent",
+        "required_document_version": "ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d",
+        "document_url": "https://www.histae.com/fr/legal/sensitive-data-consent/ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d/",
+        "document_language": "fr",
+        "document_date": null,
+        "document_sha256": "4395854ab39427d90cf1d97a2d55d6129dc3df02a4b858f9b79092c990a5f238",
+        "granted": false
+      },
+      {
+        "consent_type": "location_consent",
+        "required_document_version": "ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42",
+        "document_url": "https://www.histae.com/fr/legal/location-consent/ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42/",
+        "document_language": "fr",
+        "document_date": null,
+        "document_sha256": "eba80636d9ecdb6af56e7df593e2a2a48917920c4403fba6ef8f5cac4d4d4889",
+        "granted": false
+      }
+    ],
+    "onboarding_complete": true,
+    "required_actions": []
+  },
+  "admin_catalog": {
+    "documents": [
+      {
+        "consent_type": "terms_of_service_acceptance",
+        "required_document_version": "ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b",
+        "document_url": "https://www.histae.com/fr/legal/terms-of-use/ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b/",
+        "document_language": "fr",
+        "document_date": null,
+        "review_reference": "synthetic-review",
+        "require_explicit": true,
+        "editions": [
+          {
+            "consent_type": "terms_of_service_acceptance",
+            "version": "ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b",
+            "translations": [
+              {
+                "language": "fr",
+                "url": "https://www.histae.com/fr/legal/terms-of-use/ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b/",
+                "sha256": "cf9ea673272d988d86c8c18f6608699995ced6731468991ebec486957d29d77f"
+              },
+              {
+                "language": "en",
+                "url": "https://www.histae.com/en/legal/terms-of-use/ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b/",
+                "sha256": "d123304a4d7bae3d64944d50df44b50cf850dd3ec36293ca59353887e626e771"
+              },
+              {
+                "language": "es",
+                "url": "https://www.histae.com/es/legal/terms-of-use/ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b/",
+                "sha256": "d7b9472df7cb65b43c8e288db2a797ef42718ba6a3dfddc483b5d9ad9d48a32c"
+              },
+              {
+                "language": "it",
+                "url": "https://www.histae.com/it/legal/terms-of-use/ed-d76afeaf6baab44fea524c40cb6f5d7598a4643b/",
+                "sha256": "bf6bf7fef20bc52bfc7dff446f18d912081d5955801bc90287c9befe3b8c5e69"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "consent_type": "privacy_notice_acknowledgement",
+        "required_document_version": "ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b",
+        "document_url": "https://www.histae.com/fr/legal/privacy-policy/ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b/",
+        "document_language": "fr",
+        "document_date": null,
+        "review_reference": "synthetic-review",
+        "require_explicit": true,
+        "editions": [
+          {
+            "consent_type": "privacy_notice_acknowledgement",
+            "version": "ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b",
+            "translations": [
+              {
+                "language": "fr",
+                "url": "https://www.histae.com/fr/legal/privacy-policy/ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b/",
+                "sha256": "387c9f3d3bacd63d3d71e65c3faefd5ec3a55976c25b5ce4eea55b77584bb884"
+              },
+              {
+                "language": "en",
+                "url": "https://www.histae.com/en/legal/privacy-policy/ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b/",
+                "sha256": "30a7969eddba1661400ff8589ed59fd809a955f8b24f0a7283ed1e5d334a7e8b"
+              },
+              {
+                "language": "es",
+                "url": "https://www.histae.com/es/legal/privacy-policy/ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b/",
+                "sha256": "c7712a8bf8cd84fef65f473ab88b381e9fec53dd7a08f57cf2f32b396f30eebf"
+              },
+              {
+                "language": "it",
+                "url": "https://www.histae.com/it/legal/privacy-policy/ed-7a8289ffec69ba85dd27c9724a86c9a26ebbd78b/",
+                "sha256": "ceb7920e5aa21c2356546c240f6c61c049fc4c3b5e41da545e72280803e50162"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "consent_type": "sensitive_data_consent",
+        "required_document_version": "ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d",
+        "document_url": "https://www.histae.com/fr/legal/sensitive-data-consent/ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d/",
+        "document_language": "fr",
+        "document_date": null,
+        "review_reference": "synthetic-review",
+        "require_explicit": true,
+        "editions": [
+          {
+            "consent_type": "sensitive_data_consent",
+            "version": "ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d",
+            "translations": [
+              {
+                "language": "fr",
+                "url": "https://www.histae.com/fr/legal/sensitive-data-consent/ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d/",
+                "sha256": "4395854ab39427d90cf1d97a2d55d6129dc3df02a4b858f9b79092c990a5f238"
+              },
+              {
+                "language": "en",
+                "url": "https://www.histae.com/en/legal/sensitive-data-consent/ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d/",
+                "sha256": "5ebb47b0f251ad31231ac85944680e8eed3569114dfc92600074074a1a533c68"
+              },
+              {
+                "language": "es",
+                "url": "https://www.histae.com/es/legal/sensitive-data-consent/ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d/",
+                "sha256": "15cf970c2f2c5a64a1a30ed2c126b7a7980d4277db1c7a4174b1765b8c5aac9f"
+              },
+              {
+                "language": "it",
+                "url": "https://www.histae.com/it/legal/sensitive-data-consent/ed-989c1c08ac1cdd98ccb1e1dcd45a2ec9a1a6bd2d/",
+                "sha256": "73ac85affdac308a7710c3cc5377b0f0ab845e9ee3cfbd652aa7e9ca6880278c"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "consent_type": "location_consent",
+        "required_document_version": "ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42",
+        "document_url": "https://www.histae.com/fr/legal/location-consent/ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42/",
+        "document_language": "fr",
+        "document_date": null,
+        "review_reference": "synthetic-review",
+        "require_explicit": true,
+        "editions": [
+          {
+            "consent_type": "location_consent",
+            "version": "ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42",
+            "translations": [
+              {
+                "language": "fr",
+                "url": "https://www.histae.com/fr/legal/location-consent/ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42/",
+                "sha256": "eba80636d9ecdb6af56e7df593e2a2a48917920c4403fba6ef8f5cac4d4d4889"
+              },
+              {
+                "language": "en",
+                "url": "https://www.histae.com/en/legal/location-consent/ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42/",
+                "sha256": "8b77d7e4f9a4e90f976b1c668e7615a86aca30d8825a95ad5fe44b1ab81bec7c"
+              },
+              {
+                "language": "es",
+                "url": "https://www.histae.com/es/legal/location-consent/ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42/",
+                "sha256": "dc644256fdace63a07995fa0ccc557ffde26e079b1582cca7cab54ae9faf5d53"
+              },
+              {
+                "language": "it",
+                "url": "https://www.histae.com/it/legal/location-consent/ed-1cd2ccb7490c430fbf88f88cb01a813d2d377a42/",
+                "sha256": "1932fcaef997cea47005d7b49616be3531c622a79cf12ef2f14870c22fef89ab"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "admin_session": {
+    "user_id": "00000000-0000-4000-8000-000000000001",
+    "role": "superadmin",
+    "authenticated_at": "2026-01-01T00:00:00Z",
+    "expires_at": "2026-01-01T00:15:00Z"
+  },
+  "bio_write": {
+    "bio": null
+  },
+  "first_sex_write": {
+    "sex": "female"
+  },
+  "error": {
+    "error": {
+      "code": "profile_identity_locked",
+      "message": "Synthetic conflict"
+    }
+  }
+}

@@ -1,0 +1,110 @@
+[
+  {
+    "slug": "terms-of-use",
+    "consent_type": "terms_of_service_acceptance",
+    "version": "ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876",
+    "translations": [
+      {
+        "language": "fr",
+        "sha256": "a61a9bfff4bada763f74799c12624c15d21e241343d91e70bf722fda6651bb1a",
+        "url": "https://www.histae.com/fr/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/"
+      },
+      {
+        "language": "en",
+        "sha256": "88b54cc982e6118c63987eb64dd75b8097f21acbb83e1251a82704346d428379",
+        "url": "https://www.histae.com/en/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/"
+      },
+      {
+        "language": "es",
+        "sha256": "f0c1be2a17faffc68f36a786bda33f22d61ed6bf06f254b676a0579cb670c4a8",
+        "url": "https://www.histae.com/es/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/"
+      },
+      {
+        "language": "it",
+        "sha256": "92adb5d810cefe4e0ed71a0eedf13c263976ceb9c249f195ff4362c4a1724117",
+        "url": "https://www.histae.com/it/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/"
+      }
+    ]
+  },
+  {
+    "slug": "privacy-policy",
+    "consent_type": "privacy_notice_acknowledgement",
+    "version": "ed-884966109fd0a33d732842622a37d189c094a28f",
+    "translations": [
+      {
+        "language": "fr",
+        "sha256": "833dde3aadb4e79ed99aadbc01c2bfd619cbfb39bdf39fd2f18ad957a0136121",
+        "url": "https://www.histae.com/fr/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/"
+      },
+      {
+        "language": "en",
+        "sha256": "0370279ff8f6048130a122ff01113a026f42430fcf75e41d549fbbc41002408d",
+        "url": "https://www.histae.com/en/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/"
+      },
+      {
+        "language": "es",
+        "sha256": "77a5a2b9fa1b421d01cbe901ff220a921033a8d18b13d373f5bb2383541c27aa",
+        "url": "https://www.histae.com/es/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/"
+      },
+      {
+        "language": "it",
+        "sha256": "608866a1e22a3ef2023aac4e259a33465bb027269a63495e04e7b854649e0d4e",
+        "url": "https://www.histae.com/it/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/"
+      }
+    ]
+  },
+  {
+    "slug": "sensitive-data-consent",
+    "consent_type": "sensitive_data_consent",
+    "version": "ed-3da27a6240285fbd76f5dacad136aab4f8bd1535",
+    "translations": [
+      {
+        "language": "fr",
+        "sha256": "34aee4f88a103eb6424921b8421c9aa446c121244e220bc9ace7115e0fd9b087",
+        "url": "https://www.histae.com/fr/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/"
+      },
+      {
+        "language": "en",
+        "sha256": "8399d79ef5beca1e4ffdc53949c02a31138c020f6ca099526ca555264d1dd867",
+        "url": "https://www.histae.com/en/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/"
+      },
+      {
+        "language": "es",
+        "sha256": "a272b1942224d1955a3cf9d321e8daf1b42f0cd973e9ac14c56c76ef3f15c028",
+        "url": "https://www.histae.com/es/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/"
+      },
+      {
+        "language": "it",
+        "sha256": "c774bf1c2c7916d3f298745afdb2f9f7f2ab5a2b0c3d35f3adb407d70dac6526",
+        "url": "https://www.histae.com/it/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/"
+      }
+    ]
+  },
+  {
+    "slug": "location-consent",
+    "consent_type": "location_consent",
+    "version": "ed-6224d2733919d46d984f8eeecab06f7f7736b2ac",
+    "translations": [
+      {
+        "language": "fr",
+        "sha256": "8b3ff67183c033f848cc94667f836edcaa42644960f29417af0fefaf46d50307",
+        "url": "https://www.histae.com/fr/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/"
+      },
+      {
+        "language": "en",
+        "sha256": "fa780c2d1384937939bb530152613104164842d5f056e80844c26e79f64866b6",
+        "url": "https://www.histae.com/en/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/"
+      },
+      {
+        "language": "es",
+        "sha256": "f4552af5cdff5c9d65c120d2750e1fef3a303d2edec458f6fbb8aa6af57253d0",
+        "url": "https://www.histae.com/es/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/"
+      },
+      {
+        "language": "it",
+        "sha256": "554f3c5a3d255778a93d1957c821ef1f1ff700640c346cdd0448e1fe47e771e9",
+        "url": "https://www.histae.com/it/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/"
+      }
+    ]
+  }
+]

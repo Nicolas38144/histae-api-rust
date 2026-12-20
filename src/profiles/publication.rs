@@ -76,10 +76,23 @@ async fn admin_documents(
 ) -> Result<axum::Json<serde_json::Value>, ApiError> {
     require_superadmin(&actor)?;
     let editions = state.repository.admin_editions().await?;
+    let archive = state.repository.archived_editions().await?;
     let language = locale.anonymous().language;
     let documents = ConsentType::ALL.map(|kind| {
         let row = editions.iter().find(|e| e.0 == kind.as_str());
-        let (url, language) = state.catalog.resolve(kind, language);
+        let (url, language) = row
+            .and_then(|e| {
+                archive
+                    .iter()
+                    .find(|a| a.consent_type == kind && a.version == e.1)
+                    .and_then(|a| a.translations.iter().find(|t| t.language == language))
+            })
+            .map(|t| (t.url.clone(), language))
+            .unwrap_or_else(|| state.catalog.resolve(kind, language));
+        let editions = archive
+            .iter()
+            .filter(|e| e.consent_type == kind)
+            .collect::<Vec<_>>();
         serde_json::json!({
             "consent_type": kind,
             "required_document_version": row.map(|e| &e.1),
@@ -87,6 +100,7 @@ async fn admin_documents(
             "require_explicit":row.is_none_or(|e|e.4),
             "review_reference": row.and_then(|e| e.3.as_ref()),
             "document_language": language,
+            "editions": editions,
             "document_url": url
         })
     });
@@ -210,6 +224,11 @@ fn write_response(status: &str) -> Result<StatusCode, ApiError> {
             StatusCode::UNAUTHORIZED,
             "admin_reauthentication_required",
             "A recent WebAuthn authentication is required.",
+        )),
+        "unknown_edition" => Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "legal_edition_unknown",
+            "Choose a complete archived edition.",
         )),
         "invalid" => Err(ApiError::invalid_body()),
         "conflict" => Err(ApiError::new(

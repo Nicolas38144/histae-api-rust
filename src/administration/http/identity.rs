@@ -16,6 +16,7 @@ use crate::shared::text::FREE_TEXT_MAX_CHARS;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CorrectProfileIdentityBody {
+    expected_identity_revision: uuid::Uuid,
     firstname: String,
     birthdate: String,
     #[serde(deserialize_with = "required_nullable_sex")]
@@ -54,6 +55,7 @@ pub(super) async fn correct_profile_identity(
         .correct_profile_identity(
             path.id().ok_or_else(invalid_user_id)?,
             ProfileIdentityCorrection {
+                expected_identity_revision: Some(body.expected_identity_revision),
                 firstname: body.firstname,
                 birthdate: crate::profiles::identity::strict_birthdate(&body.birthdate)
                     .ok_or_else(invalid_admin_request)?,
@@ -77,6 +79,7 @@ mod tests {
     #[test]
     fn identity_corrections_require_an_explicit_sex_value_and_strict_date() {
         let payload = serde_json::json!({
+            "expected_identity_revision": "00000000-0000-4000-8000-000000000001",
             "firstname": "Alice", "birthdate": "1990-01-01", "sex": null,
             "reason": "Correction requested by the account owner"
         });

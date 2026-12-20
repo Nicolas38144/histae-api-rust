@@ -187,6 +187,7 @@ pub struct AutomatedModerationDecision {
 
 #[derive(Clone, Debug)]
 pub struct ProfileRecord {
+    pub sex_locked: bool,
     pub user_id: Uuid,
     pub firstname: String,
     pub birthdate: NaiveDate,
@@ -202,6 +203,7 @@ pub struct ProfileRecord {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct PublicProfile {
+    pub sex_locked: bool,
     pub user_id: Uuid,
     pub firstname: String,
     pub birthdate: NaiveDate,
@@ -322,6 +324,8 @@ pub struct PublicLegalDocument {
     pub required_document_version: String,
     pub document_language: Language,
     pub document_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_sha256: Option<String>,
     pub document_date: Option<NaiveDate>,
 }
 
@@ -338,6 +342,8 @@ pub struct PublicConsent {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accepted_document_language: Option<Language>,
     pub document_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_sha256: Option<String>,
     pub document_date: Option<NaiveDate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
@@ -347,7 +353,18 @@ pub struct PublicConsent {
 pub enum WriteOutcome {
     Updated,
     IdentityLocked,
+    ProfileNotFound,
     AccountNotFound,
     RequiredConsentMissing,
     PresenceUpdateLimited,
+}
+
+pub struct Biography {
+    pub value: Option<String>,
+    pub moderation: Option<AutomatedModerationDecision>,
+}
+
+pub enum ProfilePatch {
+    Biography(Biography),
+    InitialSex(Sex),
 }

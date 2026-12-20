@@ -28,6 +28,7 @@ pub enum AdministrationError {
     MatchNotFound,
     ActionForbidden,
     SensitiveConsentRequired,
+    IdentityConflict,
     PhotoStorageUnavailable,
     Database(DatabaseError),
 }
@@ -134,6 +135,7 @@ impl AdministrationService {
             .await
             .map_err(|_| AdministrationError::PhotoStorageUnavailable)?;
         Ok(AdminUserDetail {
+            identity_revision: row.identity_revision,
             user: row.user.into_public(photo),
             complimentary_premium: row.complimentary_premium,
             is_review_account: row.is_review_account,
@@ -166,6 +168,7 @@ impl AdministrationService {
             .await?
         {
             IdentityCorrectionResult::Updated => Ok(()),
+            IdentityCorrectionResult::Conflict => Err(AdministrationError::IdentityConflict),
             IdentityCorrectionResult::NotFound => Err(AdministrationError::AccountNotFound),
             IdentityCorrectionResult::Forbidden => Err(AdministrationError::ActionForbidden),
             IdentityCorrectionResult::ConsentRequired => {
@@ -510,6 +513,7 @@ mod tests {
                     .map_err(|_| DatabaseError::QueryFailed)?
                     .push(reason);
                 Ok(Some(AdminUserDetailRow {
+                    identity_revision: None,
                     user: self.user.clone(),
                     complimentary_premium: false,
                     is_review_account: false,
@@ -932,6 +936,7 @@ mod tests {
         let (service, store, _) = service(BanResult::Updated);
         let adult = chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date");
         let correction = ProfileIdentityCorrection {
+            expected_identity_revision: None,
             firstname: "Alice".to_owned(),
             birthdate: adult,
             sex: Some(crate::profiles::domain::Sex::Female),

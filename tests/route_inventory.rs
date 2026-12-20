@@ -15,6 +15,26 @@ fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let documented = documented_routes(&root.join("docs/api/http-contract.md"))?;
     let registered = registered_routes(&root.join("src"))?;
+    let openapi: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(root.join("docs/api/openapi.json"))?)?;
+    let mut machine_routes = BTreeSet::new();
+    for (path, methods) in openapi["paths"]
+        .as_object()
+        .ok_or("missing OpenAPI paths")?
+    {
+        let path = normalize_axum_path(path);
+        for method in methods
+            .as_object()
+            .ok_or("invalid OpenAPI operation")?
+            .keys()
+        {
+            machine_routes.insert(Route {
+                method: method.to_uppercase(),
+                path: path.clone(),
+            });
+        }
+    }
+    assert_eq!(documented, machine_routes, "OpenAPI route inventory");
 
     let missing = documented
         .difference(&registered)
@@ -30,7 +50,7 @@ fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     );
     assert_eq!(
         documented.len(),
-        164,
+        166,
         "review the expected route count when the contract changes"
     );
     Ok(())

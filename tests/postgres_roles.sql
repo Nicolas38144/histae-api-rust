@@ -167,7 +167,16 @@ DECLARE
   credential uuid;
   sid uuid;
   kind text := 'location_consent';
+  archived_version text;
+
 BEGIN
+  SELECT min(document_version) INTO archived_version FROM legal_translation WHERE consent_type=kind;
+  IF archived_version IS NULL THEN RAISE EXCEPTION 'missing legal archive'; END IF;
+  BEGIN
+    UPDATE legal_translation SET document_sha256=repeat('a',64);
+    RAISE EXCEPTION 'application changed archive';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   INSERT INTO user_account(role, phone_number_hash, phone_number_encrypted)
     VALUES ('admin', 'publication-test', ''::bytea) RETURNING user_id INTO actor;
   INSERT INTO admin_webauthn_credential(user_id,credential_id,public_key,device_type,backed_up,name)
@@ -175,10 +184,10 @@ BEGIN
   INSERT INTO admin_session(user_id,credential_id,token_hash,idle_expires_at,absolute_expires_at)
     VALUES (actor,credential,decode(repeat('ab',32),'hex'),now()+interval '1 hour',now()+interval '2 hours')
     RETURNING id INTO sid;
-  IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v2',NULL,'DPO-1') <> 'forbidden' THEN
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,archived_version,NULL,'DPO-1') <> 'forbidden' THEN
     RAISE EXCEPTION 'ordinary admin published a version';
   END IF;
-  IF fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',true,false,'Compatibility',true) <> 'forbidden' THEN
+  IF fct_change_legal_mode(actor,sid,credential,600000,kind,archived_version,true,false,'Compatibility',true) <> 'forbidden' THEN
     RAISE EXCEPTION 'ordinary admin changed consent mode';
   END IF;
   BEGIN
@@ -191,40 +200,43 @@ BEGIN
   IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'a withdrawn legacy edition was reused';
   END IF;
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'unknown-edition',NULL,'DPO-1') <> 'unknown_edition' THEN
+    RAISE EXCEPTION 'unknown edition accepted';
+  END IF;
   IF fct_legal_version(kind) IS NOT NULL
-     OR fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v2',DATE '2026-12-17','DPO-1') <> 'published' THEN
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,archived_version,DATE '2026-12-17','DPO-1') <> 'published' THEN
     RAISE EXCEPTION 'failed first publication';
   END IF;
-  IF fct_confirm_publication(kind,'v2',false) THEN RAISE EXCEPTION 'first publication not strict'; END IF;
-  IF fct_legal_version(kind) <> 'v2' OR fct_confirm_publication(kind,'v1',true)
-     OR NOT fct_confirm_publication(kind,'v2',true)
+  IF fct_confirm_publication(kind,archived_version,false) THEN RAISE EXCEPTION 'first publication not strict'; END IF;
+  IF fct_legal_version(kind) <> archived_version OR fct_confirm_publication(kind,'v1',true)
+     OR NOT fct_confirm_publication(kind,archived_version,true)
      OR NOT EXISTS (SELECT FROM legal_publication WHERE consent_type=kind AND document_date=DATE '2026-12-17')
      OR fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'v3',NULL,'DPO-1') <> 'conflict'
-     OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','role-test-v1',NULL,'DPO-1') <> 'reused' THEN
+     OR fct_publish_legal_document(actor,sid,credential,600000,kind,archived_version,'role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'publication did not guard the version';
   END IF;
   DELETE FROM user_consent WHERE user_id='87000000-0000-4000-8000-000000000001'
     AND consent_type=kind AND document_version='role-test-v1';
-  IF NOT FOUND OR fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','role-test-v1',NULL,'DPO-1') <> 'reused' THEN
+  IF NOT FOUND OR fct_publish_legal_document(actor,sid,credential,600000,kind,archived_version,'role-test-v1',NULL,'DPO-1') <> 'reused' THEN
     RAISE EXCEPTION 'a legacy edition was not reserved after fixture cleanup';
   END IF;
   IF fct_admin_guard(actor,sid,credential,'superadmin',600000) <> 'ok'
      OR fct_admin_guard(actor,uuidv7(),credential,'superadmin',600000) <> 'session_invalid'
      OR fct_admin_guard(actor,sid,uuidv7(),'superadmin',600000) <> 'session_invalid'
      OR NOT EXISTS (SELECT FROM fct_legal_history(actor,sid,credential,false,NULL,20)
-                    WHERE entry->>'consent_type'=kind AND entry->>'document_version'='v2') THEN
+                    WHERE entry->>'consent_type'=kind AND entry->>'document_version'=archived_version) THEN
     RAISE EXCEPTION 'incorrect session binding or history access';
   END IF;
-  IF fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',true,false,'Compatibility',false) <> 'invalid'
-     OR fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',true,false,'Compatibility',true) <> 'updated' THEN
+  IF fct_change_legal_mode(actor,sid,credential,600000,kind,archived_version,true,false,'Compatibility',false) <> 'invalid'
+     OR fct_change_legal_mode(actor,sid,credential,600000,kind,archived_version,true,false,'Compatibility',true) <> 'updated' THEN
     RAISE EXCEPTION 'mode downgrade confirmation failed';
   END IF;
-  IF NOT fct_confirm_publication(kind,'v2',false) THEN RAISE EXCEPTION 'compatible mode ignored'; END IF;
+  IF NOT fct_confirm_publication(kind,archived_version,false) THEN RAISE EXCEPTION 'compatible mode ignored'; END IF;
   UPDATE admin_session SET revoked_at=now() WHERE id=sid;
-  IF fct_change_legal_mode(actor,sid,credential,600000,kind,'v2',false,true,'Restore strict mode',false) <> 'session_invalid' THEN
+  IF fct_change_legal_mode(actor,sid,credential,600000,kind,archived_version,false,true,'Restore strict mode',false) <> 'session_invalid' THEN
     RAISE EXCEPTION 'revoked session changed consent mode';
   END IF;
-  IF fct_publish_legal_document(actor,sid,credential,600000,kind,'v2','v3',NULL,'DPO-1') <> 'session_invalid' THEN
+  IF fct_publish_legal_document(actor,sid,credential,600000,kind,archived_version,'v3',NULL,'DPO-1') <> 'session_invalid' THEN
     RAISE EXCEPTION 'revoked session published a version';
   END IF;
 END;

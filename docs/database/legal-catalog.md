@@ -1,7 +1,7 @@
 # Catalogue juridique PostgreSQL et migration 007
 
-**Si la migration 007 est déjà appliquée**, passer à 009 avec le déploiement
-habituel de l’API puis du dashboard. Aucun nouvel export n’est nécessaire.
+**Si la migration 007 est déjà appliquée**, passer à 011 avec le déploiement
+de l’API puis du dashboard après validation du site et de la copie de base. Aucun nouvel export n’est nécessaire.
 Pour une référence erronée ou manquante sur un texte inchangé, utiliser
 [Modifier la référence](adoption.md#correction-dune-référence-de-validation).
 Réserver la publication aux nouvelles éditions.
@@ -249,3 +249,23 @@ Après chaque changement, vérifier le catalogue. Corriger une erreur avec un
 nouvel identifiant. Ne jamais recycler une édition. L’API ne vérifie pas le contenu
 des pages distantes ni l’existence de la validation référencée. Les identifiants
 historiques disparus de toutes les sources avant la reprise sont indétectables.
+
+
+## Registre des archives (011)
+
+La table `public.legal_translation` est en lecture seule pour le rôle applicatif.
+Elle associe chaque type, version et langue à une URL immuable et à une empreinte complète
+SHA-256. La migration 011 initialise uniquement des archives candidates du site. Elle
+ne publie pas d’édition, ne change pas `require_explicit` et ne remplit aucune preuve
+historique. Une collision avec une version déjà réservée conduit à l'arrêt de la migration.
+
+Une publication ultérieure requiert quatre traductions archivées de la version cible
+et conserve les protections SQL existantes (WebAuthn récent, verrou, version attendue et audit).
+L'API lit maintenant les traductions dans ce registre. Ajouter les éditions futures par
+une migration append-only, après validation des fichiers sources du site et de leur manifeste.
+Les références de revue restent distinctes. Les anciens identifiants dépourvus de contenu
+authentifié restent lisibles avec les paramètres historiques et ne reçoivent pas de hash.
+
+Vérifier sur une copie de la base les preuves et les modes avant/après, puis les quatre
+URL immuables de l'édition pressentie. Le passage de version juridique est une décision
+administrative explicite, distincte du redémarrage technique.

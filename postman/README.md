@@ -9,7 +9,7 @@ Importer l’un des fichiers JSON avec **Import → Files** :
 - [Collection française](postman_collection_fr.json).
 - [Collection anglaise](postman_collection_en.json).
 
-Chaque collection contient les 164 requêtes du contrat HTTP. Les scripts après réponse stockent
+Chaque collection contient les 166 requêtes du contrat HTTP. Les scripts après réponse stockent
 les tokens et challenges. Pour les vérifications WebAuthn et les webhooks, fournir une preuve réelle
 ou une fixture signée par le fournisseur de test.
 
@@ -138,3 +138,5 @@ Pour le site, configurer `webAccountOrigin` exact, une clé UUIDv4 `webAccountOt
 est mémorisé après 202. Le cookie web est distinct du cookie admin et du Bearer mobile.
 Normaliser les rapports des stores selon le [format d’import](../docs/api/http-contract.md#administration-des-achats-natifs).
 Voir [le guide](../docs/features/store-billing.md).
+
+Pour une correction d’identité administrateur, renseigner `identityRevision` avec la révision actuelle de la fiche cible. Pour une nouvelle publication légale, sélectionner une version complète du registre `editions` fourni par le catalogue administratif.

@@ -35,6 +35,8 @@ pub fn routes(state: ProfileHttpState, auth: MobileAuthState) -> Router<HttpStat
             "/api/users/me/consents",
             get(get_consents).put(update_consents),
         )
+        .route("/api/users/me/profile/bio", patch(update_bio))
+        .route("/api/users/me/profile/sex", patch(set_initial_sex))
         .route("/api/users/me/profile", patch(update_profile))
         .route(
             "/api/users/me/preferences",
@@ -173,6 +175,53 @@ impl ApiDto for UpdateProfileBody {
 #[derive(Serialize)]
 struct MessageResponse {
     message: &'static str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BioBody {
+    #[serde(deserialize_with = "Option::deserialize")]
+    bio: Option<String>,
+}
+
+impl ApiDto for BioBody {}
+
+async fn update_bio(
+    OnboardedMobile(identity): OnboardedMobile,
+    Extension(state): Extension<ProfileHttpState>,
+    ValidatedJson(body): ValidatedJson<BioBody>,
+) -> Result<Json<MessageResponse>, ApiError> {
+    state
+        .service
+        .update_bio(identity.actor(), body.bio)
+        .await
+        .map_err(profile_error)?;
+    Ok(Json(MessageResponse {
+        message: "profile updated",
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SexBody {
+    sex: Sex,
+}
+
+impl ApiDto for SexBody {}
+
+async fn set_initial_sex(
+    OnboardedMobile(identity): OnboardedMobile,
+    Extension(state): Extension<ProfileHttpState>,
+    ValidatedJson(body): ValidatedJson<SexBody>,
+) -> Result<Json<MessageResponse>, ApiError> {
+    state
+        .service
+        .set_initial_sex(identity.actor(), body.sex)
+        .await
+        .map_err(profile_error)?;
+    Ok(Json(MessageResponse {
+        message: "profile updated",
+    }))
 }
 
 async fn update_profile(

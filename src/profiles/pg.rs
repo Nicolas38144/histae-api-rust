@@ -6,12 +6,14 @@ use uuid::Uuid;
 
 use super::domain::{
     ConsentRecord, ConsentType, LookingFor, ModerationReason, ModerationStatus, Preferences,
-    PreferencesInput, PresenceInput, ProfileInput, ProfileRecord, Sex, VersionedConsentChange,
-    WriteOutcome,
+    PreferencesInput, PresenceInput, ProfileInput, ProfilePatch, ProfileRecord, Sex,
+    VersionedConsentChange, WriteOutcome,
 };
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 
-use super::store::{ConsentSnapshot, ProfileStore, ProfileStoreFuture, PublishedEdition};
+use super::store::{
+    ConsentSnapshot, LegalTranslation, ProfileStore, ProfileStoreFuture, PublishedEdition,
+};
 
 #[derive(Clone)]
 pub struct PgProfileRepository {
@@ -21,6 +23,30 @@ pub struct PgProfileRepository {
 impl PgProfileRepository {
     pub fn new(database: Database) -> Self {
         Self { database }
+    }
+
+    #[cfg(feature = "webauthn-probe")]
+    pub(super) async fn archived_editions(
+        &self,
+    ) -> Result<Vec<super::legal::Edition>, DatabaseError> {
+        let rows: Vec<(String, String, sqlx::types::Json<Vec<LegalTranslation>>)> = sqlx::query_as(
+            "SELECT consent_type, document_version,
+                    jsonb_agg(jsonb_build_object('language',document_language,'url',document_url,'sha256',document_sha256) ORDER BY document_language)
+             FROM public.legal_translation GROUP BY consent_type,document_version
+             HAVING count(*)=4 ORDER BY consent_type,document_version",
+        )
+        .fetch_all(self.database.pool())
+        .await
+        .map_err(map_sqlx_error)?;
+        rows.into_iter()
+            .map(|(kind, version, translations)| {
+                Ok(super::legal::Edition {
+                    consent_type: ConsentType::parse(&kind).ok_or(DatabaseError::QueryFailed)?,
+                    version,
+                    translations: translations.0,
+                })
+            })
+            .collect()
     }
 
     #[cfg(feature = "webauthn-probe")]
@@ -150,15 +176,17 @@ impl PgProfileRepository {
 impl ProfileStore for PgProfileRepository {
     fn publications(&self) -> ProfileStoreFuture<'_, Vec<PublishedEdition>> {
         Box::pin(async move {
-            let rows = sqlx::query_as::<_, (String, String, Option<NaiveDate>)>(
-                "SELECT consent_type,document_version,document_date FROM public.legal_publication",
+            let rows = sqlx::query_as::<_, (String, String, Option<NaiveDate>, sqlx::types::Json<Vec<LegalTranslation>>)>(
+                "SELECT p.consent_type,p.document_version,p.document_date,coalesce((SELECT jsonb_agg(jsonb_build_object('language',t.document_language,'url',t.document_url,'sha256',t.document_sha256) ORDER BY t.document_language)
+                    FROM public.legal_translation t WHERE t.consent_type=p.consent_type AND t.document_version=p.document_version),'[]'::jsonb) FROM public.legal_publication p",
             )
             .fetch_all(self.database.pool())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter()
-                .map(|(name, version, date)| {
+                .map(|(name, version, date, translations)| {
                     Ok(PublishedEdition {
+                        translations: translations.0,
                         kind: ConsentType::parse(&name).ok_or(DatabaseError::QueryFailed)?,
                         version,
                         date,
@@ -174,7 +202,7 @@ impl ProfileStore for PgProfileRepository {
             let row = sqlx::query(
                 r#"
                 SELECT profile.user_id, profile.firstname, profile.birthdate, profile.sex,
-                    profile.bio, photo.object_key AS photo,
+                    profile.sex_locked, profile.bio, photo.object_key AS photo,
                     bio_moderation.status AS bio_moderation_status,
                     bio_moderation.reason_codes AS bio_moderation_reasons,
                     photo_moderation.status AS photo_moderation_status,
@@ -215,6 +243,65 @@ impl ProfileStore for PgProfileRepository {
         })
     }
 
+    fn patch_profile(
+        &self,
+        actor: MobileActor,
+        patch: ProfilePatch,
+    ) -> ProfileStoreFuture<'_, WriteOutcome> {
+        let user_id = actor.user_id;
+        Box::pin(async move {
+            self.database
+                .transaction(move |connection| {
+                    Box::pin(async move {
+                        let sensitive = matches!(patch, ProfilePatch::InitialSex(_))
+                            .then_some(ConsentType::SensitiveDataConsent);
+                        let lock = lock_legal_choices(connection, actor, sensitive).await?;
+                        if lock != WriteOutcome::Updated {
+                            return Ok(lock);
+                        }
+                        match patch {
+                            ProfilePatch::InitialSex(sex) => {
+                                let result = sqlx::query(
+                                    "UPDATE user_profile SET sex=$2, sex_locked=true
+                                 WHERE user_id=$1 AND NOT sex_locked AND sex IS NULL",
+                                )
+                                .bind(user_id)
+                                .bind(sex.as_str())
+                                .execute(&mut *connection)
+                                .await
+                                .map_err(map_sqlx_error)?;
+                                if result.rows_affected() != 1 {
+                                    return Ok(WriteOutcome::IdentityLocked);
+                                }
+                            }
+                            ProfilePatch::Biography(bio) => {
+                                let old: Option<Option<String>> = sqlx::query_scalar(
+                                    "SELECT bio FROM user_profile WHERE user_id=$1 FOR UPDATE",
+                                )
+                                .bind(user_id)
+                                .fetch_optional(&mut *connection)
+                                .await
+                                .map_err(map_sqlx_error)?;
+                                let Some(old) = old else {
+                                    return Ok(WriteOutcome::ProfileNotFound);
+                                };
+                                sqlx::query("UPDATE user_profile SET bio=$2 WHERE user_id=$1")
+                                    .bind(user_id)
+                                    .bind(&bio.value)
+                                    .execute(&mut *connection)
+                                    .await
+                                    .map_err(map_sqlx_error)?;
+                                moderate_bio(connection, user_id, old, bio.value, bio.moderation)
+                                    .await?;
+                            }
+                        }
+                        Ok(WriteOutcome::Updated)
+                    })
+                })
+                .await
+        })
+    }
+
     fn upsert_profile(
         &self,
         actor: MobileActor,
@@ -230,7 +317,10 @@ impl ProfileStore for PgProfileRepository {
                         if lock != WriteOutcome::Updated {
                             return Ok(lock);
                         }
-                        let current = sqlx::query_as::<_, (String, NaiveDate, Option<String>, Option<String>)>(
+                        let current = sqlx::query_as::<
+                            _,
+                            (String, NaiveDate, Option<String>, Option<String>),
+                        >(
                             "SELECT firstname, birthdate, sex, bio FROM user_profile
                              WHERE user_id = $1 FOR UPDATE",
                         )
@@ -266,52 +356,14 @@ impl ProfileStore for PgProfileRepository {
                         if result.rows_affected() == 0 {
                             return Ok(WriteOutcome::AccountNotFound);
                         }
-                        match input.bio.as_deref() {
-                            None | Some("") => {
-                                sqlx::query(
-                                    "DELETE FROM content_moderation_case WHERE bio_user_id = $1",
-                                )
-                                .bind(user_id)
-                                .execute(&mut *connection)
-                                .await
-                                .map_err(map_sqlx_error)?;
-                            }
-                            Some(bio) if current_bio.as_deref() != Some(bio) => {
-                                let decision = input
-                                    .bio_moderation
-                                    .ok_or(DatabaseError::QueryFailed)?;
-                                let reasons = decision
-                                    .reasons
-                                    .into_iter()
-                                    .map(ModerationReason::as_str)
-                                    .collect::<Vec<_>>();
-                                sqlx::query(
-                                    r#"
-                                    INSERT INTO content_moderation_case (
-                                        user_id, content_type, bio_user_id, status,
-                                        reason_codes, policy_version
-                                    ) VALUES ($1, 'bio', $1, $2, $3, $4)
-                                    ON CONFLICT (bio_user_id) WHERE bio_user_id IS NOT NULL DO UPDATE
-                                    SET status = EXCLUDED.status,
-                                        reason_codes = EXCLUDED.reason_codes,
-                                        policy_version = EXCLUDED.policy_version,
-                                        version = content_moderation_case.version + 1,
-                                        reviewed_by = NULL,
-                                        reviewed_at = NULL,
-                                        review_reason = NULL,
-                                        updated_at = clock_timestamp()
-                                    "#,
-                                )
-                                .bind(user_id)
-                                .bind(decision.status.as_str())
-                                .bind(reasons)
-                                .bind(decision.policy_version)
-                                .execute(&mut *connection)
-                                .await
-                                .map_err(map_sqlx_error)?;
-                            }
-                            Some(_) => {}
-                        }
+                        moderate_bio(
+                            connection,
+                            user_id,
+                            current_bio,
+                            input.bio,
+                            input.bio_moderation,
+                        )
+                        .await?;
                         Ok(WriteOutcome::Updated)
                     })
                 })
@@ -465,6 +517,8 @@ impl ProfileStore for PgProfileRepository {
             // statement snapshot, including documents with no decision yet.
             let rows = sqlx::query(
                 "SELECT consent_type, p.document_version AS published_version, p.document_date,
+                        coalesce((SELECT jsonb_agg(jsonb_build_object('language',t.document_language,'url',t.document_url,'sha256',t.document_sha256) ORDER BY t.document_language)
+                    FROM public.legal_translation t WHERE t.consent_type=p.consent_type AND t.document_version=p.document_version),'[]'::jsonb) AS translations,
                         c.granted, c.document_version, c.document_language, c.document_confirmed, c.granted_at
                  FROM (SELECT DISTINCT ON (consent_type) consent_type, granted, document_version,
                             document_language, document_confirmed, granted_at
@@ -479,6 +533,10 @@ impl ProfileStore for PgProfileRepository {
                 let kind = ConsentType::parse(name).ok_or(DatabaseError::QueryFailed)?;
                 if let Some(version) = row.try_get("published_version").map_err(map_sqlx_error)? {
                     snapshot.editions.push(PublishedEdition {
+                        translations: row
+                            .try_get::<sqlx::types::Json<Vec<LegalTranslation>>, _>("translations")
+                            .map_err(map_sqlx_error)?
+                            .0,
                         kind,
                         version,
                         date: row.try_get("document_date").map_err(map_sqlx_error)?,
@@ -725,6 +783,7 @@ fn profile_from_row(row: sqlx::postgres::PgRow) -> Result<ProfileRecord, Databas
             .try_get::<NaiveDate, _>("birthdate")
             .map_err(map_sqlx_error)?,
         sex,
+        sex_locked: row.try_get("sex_locked").map_err(map_sqlx_error)?,
         bio: row.try_get("bio").map_err(map_sqlx_error)?,
         photo_object_key: row.try_get("photo").map_err(map_sqlx_error)?,
         profile_answers,
@@ -759,4 +818,56 @@ fn parse_reasons(values: Option<Vec<String>>) -> Result<Vec<ModerationReason>, D
         .into_iter()
         .map(|value| ModerationReason::parse(&value).ok_or(DatabaseError::QueryFailed))
         .collect()
+}
+
+async fn moderate_bio(
+    connection: &mut PgConnection,
+    user_id: Uuid,
+    current_bio: Option<String>,
+    bio: Option<String>,
+    moderation: Option<super::domain::AutomatedModerationDecision>,
+) -> Result<(), DatabaseError> {
+    match bio.as_deref() {
+        None | Some("") => {
+            sqlx::query("DELETE FROM content_moderation_case WHERE bio_user_id = $1")
+                .bind(user_id)
+                .execute(&mut *connection)
+                .await
+                .map_err(map_sqlx_error)?;
+        }
+        Some(bio) if current_bio.as_deref() != Some(bio) => {
+            let decision = moderation.ok_or(DatabaseError::QueryFailed)?;
+            let reasons = decision
+                .reasons
+                .into_iter()
+                .map(ModerationReason::as_str)
+                .collect::<Vec<_>>();
+            sqlx::query(
+                r#"
+                INSERT INTO content_moderation_case (
+                    user_id, content_type, bio_user_id, status,
+                    reason_codes, policy_version
+                ) VALUES ($1, 'bio', $1, $2, $3, $4)
+                ON CONFLICT (bio_user_id) WHERE bio_user_id IS NOT NULL DO UPDATE
+                SET status = EXCLUDED.status,
+                    reason_codes = EXCLUDED.reason_codes,
+                    policy_version = EXCLUDED.policy_version,
+                    version = content_moderation_case.version + 1,
+                    reviewed_by = NULL,
+                    reviewed_at = NULL,
+                    review_reason = NULL,
+                    updated_at = clock_timestamp()
+                "#,
+            )
+            .bind(user_id)
+            .bind(decision.status.as_str())
+            .bind(reasons)
+            .bind(decision.policy_version)
+            .execute(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
+        }
+        Some(_) => {}
+    }
+    Ok(())
 }

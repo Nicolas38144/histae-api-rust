@@ -185,3 +185,21 @@ FROM public.legal_publication_history WHERE published_at IS NOT NULL ORDER BY pu
 Une réservation historique a un horodatage nul. Une première publication depuis
 le dashboard a un horodatage, une référence et une version précédente nulle.
 Les publications importées de 006 peuvent avoir une référence nulle.
+
+
+## Adoption des versions 010 et 011
+
+Utiliser le migrateur normal sur une copie de la sauvegarde. La version 010 verrouille
+par prudence les profils historiques (y compris les champs sexe nuls) et ajoute une
+révision d’identité opaque. Les nouveaux profils dont le sexe est absent restent
+éligibles à une première saisie. La version 011 installe le registre des traductions
+archivées et impose leur présence pour toute nouvelle publication. Les preuves et
+les modes de consentement précédents sont conservés.
+
+Avant la bascule, contrôler les comptages, les valeurs historiques, les empreintes des
+preuves et le registre de migrations. Répéter la migration sur base vide et sur la
+copie. En cas de retour arrière après publication, suspendre les écritures, identifier
+les nouvelles opérations à préserver et restaurer la sauvegarde complète avec les images
+compatibles. Une ancienne API ne doit pas servir un nouveau catalogue archivé avec des
+URL génériques. Toute restauration entraînant la perte de nouvelles preuves ou opérations
+nécessite un traitement et une validation explicites.

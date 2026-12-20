@@ -34,7 +34,7 @@ les compteurs et les index qui séparent les parcours OTP.
 et le catalogue de la base.
 
 Suivre la [procédure d’adoption](adoption.md) avant déploiement. Le registre
-`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 009.
+`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 011.
 Pour 007, [capturer les éditions avant l’arrêt de l’API](legal-catalog.md). Vérifier leur reprise sans les republier.
 Toute base historique inconnue nécessite un diagnostic sur copie avant migration.
 

@@ -82,6 +82,11 @@ async fn apply_locked(
             include_str!("../../db/008_legal_review_reference.sql").to_owned(),
         ),
         (9, include_str!("../../db/009_authorization.sql").to_owned()),
+        (10, include_str!("../../db/010_profile_lock.sql").to_owned()),
+        (
+            11,
+            include_str!("../../db/011_legal_archive.sql").to_owned(),
+        ),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -282,6 +287,15 @@ pub(super) async fn verify_current_schema(
           AND tgrelid='public.outbox_event'::regclass AND tgfoid=to_regprocedure('public.fct_mark_realtime_loss()'))
        AND has_table_privilege('histae_app','public.realtime_loss','SELECT')
        AND NOT has_table_privilege('histae_app','public.realtime_loss','INSERT,UPDATE,DELETE,TRUNCATE')
+       AND EXISTS(SELECT FROM pg_trigger WHERE tgenabled='O'
+          AND tgrelid='public.user_profile'::regclass AND tgfoid=to_regprocedure('public.fct_keep_sex_lock()'))
+       AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.user_profile'::regclass
+          AND attname='identity_revision' AND attnotnull AND NOT attisdropped)
+       AND to_regclass('public.legal_translation') IS NOT NULL
+       AND EXISTS(SELECT FROM pg_trigger WHERE tgenabled='O'
+          AND tgrelid=to_regclass('public.legal_translation') AND tgfoid=to_regprocedure('public.fct_protect_translation()'))
+       AND has_table_privilege('histae_app','public.legal_translation','SELECT')
+       AND NOT has_table_privilege('histae_app','public.legal_translation','INSERT,UPDATE,DELETE,TRUNCATE')
        AND to_regclass('public.discovery_mandatory_consent') IS NOT NULL
        AND to_regclass('public.legal_mode_history') IS NOT NULL
        AND NOT has_table_privilege('histae_app','public.legal_mode_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')

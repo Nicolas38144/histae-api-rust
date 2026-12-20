@@ -124,6 +124,7 @@ pub struct AdminPresence {
 
 #[derive(Clone, Debug)]
 pub struct AdminUserDetailRow {
+    pub identity_revision: Option<Uuid>,
     pub user: AdminUserRow,
     pub complimentary_premium: bool,
     pub is_review_account: bool,
@@ -137,6 +138,7 @@ pub struct AdminUserDetailRow {
 
 #[derive(Clone, Debug, Serialize)]
 pub struct AdminUserDetail {
+    pub identity_revision: Option<Uuid>,
     #[serde(flatten)]
     pub user: AdminUser,
     pub complimentary_premium: bool,
@@ -201,6 +203,7 @@ pub enum PremiumGrantResult {
 
 #[derive(Clone, Debug)]
 pub struct ProfileIdentityCorrection {
+    pub expected_identity_revision: Option<Uuid>,
     pub firstname: String,
     pub birthdate: NaiveDate,
     pub sex: Option<Sex>,
@@ -209,6 +212,7 @@ pub struct ProfileIdentityCorrection {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IdentityCorrectionResult {
     Updated,
+    Conflict,
     NotFound,
     Forbidden,
     ConsentRequired,
