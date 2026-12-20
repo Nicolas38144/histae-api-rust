@@ -52,15 +52,12 @@ jobs:
           ref: ${{ inputs.site_revision }}
           path: release/histae-site
           persist-credentials: false
-      - name: Check shared fixtures and legal archive
+      - name: Check shared fixtures and legal reader routes
         working-directory: release/histae-api-rust
         run: python3 scripts/openapi-contract.py --workspace ..
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Verify the canonical legal texts
-        working-directory: release/histae-site
-        run: node scripts/legal-archive.mjs
       - name: Legal publication, withdrawals and identity on isolated PostgreSQL
         working-directory: release/histae-api-rust
         run: |

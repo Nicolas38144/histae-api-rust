@@ -69,15 +69,15 @@ Fichiers Flutter `registration_controller.dart`, `registration_page.dart`, `regi
 
 ### LEGAL-01 — éditions authentifiables
 
-Les textes disposaient d'une URL générique éditable. Le système de version et de références existait sans archive authentifiée. Le site conserve six éditions dans quatre langues, 24 sources Markdown copiées sans modification du contenu juridique. Chaque traduction a une URL de type `/{locale}/legal/{document}/{version}/`. L'empreinte complète SHA-256 couvre le Markdown UTF-8 canonique avec fins de lignes LF, BOM initial éventuel retiré, toutes les autres données textuelles conservées. L'identifiant de version est dérivé de la liste ordonnée des quatre empreintes et du document. La page affiche le hash et garde des métadonnées noindex et une URL canonique propre. L'archive est exclue du sitemap.
+PostgreSQL conserve les six documents en quatre langues et leurs éditions immuables. Chaque traduction a une URL de type `/{locale}/legal/{document}/{version}/`. La migration 012 fournit les textes initiaux. Le reverse proxy vérifie les URL versionnées auprès de l’API puis sert le lecteur générique. Ce dernier contrôle la langue, le document, la version demandée et le SHA-256 du Markdown UTF-8. En cas d’échec, il propose de réessayer. Les pages juridiques sont exclues du sitemap et portent la directive noindex.
 
 La migration 011 crée `legal_translation`, registre en lecture seule pour le rôle applicatif. Elle fixe le chemin par type, version et langue et protège les lignes existantes. La fonction de publication requiert quatre traductions après les contrôles de session, d'autorisation, de concurrence et d'ancienne version. Les modes `require_explicit` existants restent identiques. Les références administratives et les preuves historiques sont conservées.
 
 Le dashboard affiche les candidats, les quatre URL et leurs empreintes, et exige la confirmation explicite existante avant publication. Flutter vérifie l’empreinte des éditions archivées et affiche le Markdown dans l’application. Les anciennes éditions sans empreinte s’ouvrent dans le navigateur.
 
-Site `docs/legal/editions/`, `scripts/legal-archive.mjs`, `app/[lang]/legal/[document]/[version]/page.tsx`, audit SEO, tests et build. API `db/011_legal_archive.sql`, `db/012_legal_seed.json`, `src/profiles/{legal,publication,pg,store,domain,service}.rs`. Dashboard `src/pages/LegalDocuments.tsx`, `src/api/legal-documents.ts`, traductions et tests. Flutter `consent_state.dart` et `legal_repository.dart`.
+Site `components/legal-reader.tsx`, `app/[lang]/legal/[document]/page.tsx` et reverse proxy `Caddyfile`. API `db/011_legal_archive.sql`, `db/012_legal_seed.json`, `src/profiles/{legal,publication,pg,store,domain,service}.rs`. Dashboard `src/pages/LegalDocuments.tsx`, `src/api/legal-documents.ts`, traductions et tests. Flutter `consent_state.dart` et `legal_repository.dart`.
 
-6 archives / 24 traductions validées, export de 80 pages localisées, tests de changement de version et d'altération réussis. Les requêtes Playwright d'export vérifient les 24 URL et les 404 de versions inconnues. Le moteur PostgreSQL en mémoire a vérifié l'immutabilité, les droits, la version inconnue et la conservation du mode.
+Le test PostgreSQL relit les 24 traductions initiales via le routeur HTTP et vérifie le refus d’une édition inconnue. Les tests Playwright couvrent les 24 lecteurs, le changement de langue, la reprise après indisponibilité et les erreurs de version et d’empreinte.
 
 Les anciens textes non authentifiables gardent la référence et l'URL de configuration existantes, aucun hash ne leur est associé. Le dashboard les signale. L'application contrôle les métadonnées fournies pour les nouveaux documents, sans prétendre avoir vérifié une lecture humaine ni calculer le hash de la réponse HTML.
 
@@ -111,13 +111,13 @@ Vérification locale du contrat et des fixtures communes réussie, document Open
 
 Les fixtures Rust existantes couvrent déjà PostgreSQL isolé, les transactions de publication, les swipes, les protections d'accès, les révocations et la reprise SSE. La suite `outbox_postgres/legal.rs` a été étendue aux éditions archivées synthétiques, à un catalogue incomplet, au HTTP 204 sur un vrai routeur Axum raccordé à la base de test, à la publication concurrente, à une écriture devenue interdite puis à une confirmation explicite HTTP du nouveau document. `profiles_postgres/identity.rs` inclut la première saisie concurrente et le verrou après retrait.
 
-`tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les textes et empreintes entre site et API, les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
+`tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les identifiants de documents et les langues entre le site et le contrat OpenAPI, les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
 
 La recette de bout en bout requise au paragraphe 11 de la mission reste partielle. L'API Rust complète, PostgreSQL/PostGIS, les dépendances (Valkey, stockage, notifications et services auxiliaires) et les clients réels ensemble doivent être démarrés sur une pile de recette synthétique. Les tests de concurrence PostgreSQL ont été exécutés séparément le 20 décembre.
 
 ### CI/CD
 
-Le workflow API `backend.yml` contrôle maintenant le fichier OpenAPI généré et le contrat de la révision précédente de PR ou de push. Il conserve les tests Rust, PostgreSQL, services et répétition de restauration existants. Le workflow site `.github/workflows/site.yml` vérifie le manifeste précédent, les archives, le lockfile, les tests, le build et les dépendances. Les workflows des clients exécutent les nouveaux tests via leurs suites existantes.
+Le workflow API `backend.yml` contrôle maintenant le fichier OpenAPI généré et le contrat de la révision précédente de PR ou de push. Il conserve les tests Rust, PostgreSQL, services et répétition de restauration existants. Le workflow site `.github/workflows/site.yml` vérifie les lecteurs juridiques, le lockfile, les tests, le build et les dépendances. Les workflows des clients exécutent les nouveaux tests via leurs suites existantes.
 
 `.github/workflows/release-contracts.yml` est une recette déclenchée manuellement depuis le dépôt API, sur son SHA courant et les trois SHA complets fournis. La recette exécute aussi les scénarios de profil et de publication sur deux bases PostgreSQL/PostGIS isolées, puis compare les fixtures et les parseurs des clients. Les dépôts sont chargés en lecture seule. Si l'un est privé, configurer un accès de lecture explicitement autorisé avant utilisation. Aucun jeton supplémentaire n'a été créé. Les YAML ont été analysés localement. Aucune exécution GitHub Actions n'a été déclenchée.
 
@@ -152,6 +152,10 @@ L'ancien dashboard ne transmet pas la révision d'identité et reçoit une erreu
 Le passage d'une édition légale peut rendre des consentements obsolètes. Les modes stricts existants restent en vigueur. Évaluer les versions mobiles encore utilisées avant une publication ou une modification du mode. Le passage à 011 n'effectue aucune nouvelle publication.
 
 ## 4. Résultats effectivement obtenus
+
+### Après le retrait des copies statiques
+
+L’export contient 56 pages localisées, dont 24 lecteurs juridiques. L’audit SEO, les sept tests Node et les quinze tests Playwright sont passés. Les résultats historiques ci-dessous incluent les anciennes pages statiques.
 
 ### Vérification complémentaire du 20 décembre 2026 sous Linux
 
@@ -269,7 +273,6 @@ pnpm run security:audit
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm run legal:check
 pnpm run typecheck
 pnpm run lint
 pnpm run build
@@ -279,7 +282,7 @@ pnpm run seo:check
 docker build -t histae-site:validation .
 ```
 
-Vérifier sur la pile de recette le Caddyfile du site, les en-têtes et les URLs du manifeste. Contrôler une archive antérieure après ajout d'une nouvelle édition synthétique.
+Vérifier sur la pile de recette le Caddyfile du site, les en-têtes et les URL versionnées renvoyées par l’API. Contrôler une archive antérieure après ajout d'une nouvelle édition synthétique.
 
 ### Recette inter-dépôts
 
@@ -313,7 +316,7 @@ Arrêter la bascule si une migration, un contrôle d'intégrité, une URL archiv
 - [ ] Flutter, AAB, iOS, appareils et recette inter-dépôts.
 - [x] Dashboard, TypeScript, lint, build et suite complète de 246 tests.
 - [ ] Dashboard, authentification WebAuthn navigateur réelle et recette sur la pile.
-- [x] Site, archive, TypeScript, lint, build et audit statique.
+- [x] Site, lecteur juridique, TypeScript, lint, build et audit statique.
 - [ ] Site, recette HTTP sur Caddy et contrôle des documents légaux effectivement servis.
 - [x] Contrat OpenAPI et fixtures synchronisés pour les opérations structurées.
 - [x] Couverture structurée des 166 opérations HTTP.

@@ -5,6 +5,19 @@ de consentement couvre les conditions d’utilisation, la confidentialité,
 les données sensibles et la localisation. Les deux autres textes sont
 informatifs. Les publier ne demande aucun accord.
 
+## Lecture publique
+
+Le site et l’application chargent les textes depuis PostgreSQL via
+`GET /api/public/legal?slug=…&language=…`. Le paramètre `version=ed-…`
+désigne une édition précise. Le site conserve les anciennes URL et propose
+de réessayer si l’API est indisponible ou si l’empreinte est incorrecte.
+Une édition inconnue renvoie 404.
+
+Le fichier `db/012_legal_seed.json` fait partie de la migration 012. Le conserver
+intact pour les installations et les contrôles d’intégrité. Le site ne contient
+aucun texte de secours. Pour restaurer les publications, les brouillons et les
+preuves de consentement, utiliser une sauvegarde de la base.
+
 ## Base déjà migrée
 
 - En 012, les redéploiements utilisent le migrateur normal. Conserver les

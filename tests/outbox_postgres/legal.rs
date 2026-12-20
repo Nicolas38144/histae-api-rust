@@ -282,7 +282,61 @@ async fn assert_reference_correction(
     Ok(())
 }
 
+async fn public_edition(app: &Router, path: &str, expected: StatusCode) -> Result<Value> {
+    // Caddy checks the version with HEAD before the browser fetches the text.
+    // Both requests must work without a session.
+    let head = app
+        .clone()
+        .oneshot(Request::head(path).body(Body::empty())?)
+        .await?;
+    assert_eq!(head.status(), expected);
+    assert!(to_bytes(head.into_body(), 0).await?.is_empty());
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty())?)
+        .await?;
+    assert_eq!(response.status(), expected);
+    assert!(!response.headers().contains_key("set-cookie"));
+    Ok(serde_json::from_slice(
+        &to_bytes(response.into_body(), 1_048_576).await?,
+    )?)
+}
+
+async fn verify_initial_editions(db: &Database) -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    // Keep anonymous reads separate from the editor fixture's rate limit.
+    let app = router(db, legal());
+    let editions: Vec<Value> = serde_json::from_str(include_str!("../../db/012_legal_seed.json"))?;
+    assert_eq!(editions.len(), 6);
+    for edition in editions {
+        let slug = edition["slug"].as_str().unwrap();
+        let version = edition["version"].as_str().unwrap();
+        for language in ["fr", "en", "es", "it"] {
+            let markdown = edition["translations"][language].as_str().unwrap();
+            let path =
+                format!("/api/public/legal?slug={slug}&language={language}&version={version}");
+            let actual = public_edition(&app, &path, StatusCode::OK).await?;
+            assert_eq!(
+                actual,
+                json!({
+                    "slug": slug, "language": language, "version": version,
+                    "markdown": markdown, "sha256": format!("{:x}", Sha256::digest(markdown.as_bytes())),
+                })
+            );
+        }
+    }
+    let unknown = format!(
+        "/api/public/legal?slug=terms-of-use&language=fr&version=ed-{}",
+        "0".repeat(40)
+    );
+    let error = public_edition(&app, &unknown, StatusCode::NOT_FOUND).await?;
+    assert_eq!(error["error"]["code"], "legal_content_not_found");
+    Ok(())
+}
+
 pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<()> {
+    verify_initial_editions(db).await?;
     let other = Database::connect(config).await?;
     let legal = legal();
     let app = router(db, legal.clone());

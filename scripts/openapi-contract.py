@@ -1,7 +1,6 @@
 """Generate the private OpenAPI inventory and verify typed client contracts."""
 import argparse
 import datetime
-import hashlib
 import json
 import uuid
 from urllib.parse import urlparse
@@ -221,30 +220,19 @@ def main():
         check_previous(load(args.against), contract)
     if args.workspace:
         workspace = args.workspace
-        manifest = load(workspace / "histae-site/docs/legal/editions/manifest.json")
-        seed = load(ROOT / "db/012_legal_seed.json")
-        assert len(seed) == len(manifest) == 6
-        for document, entry in zip(seed, manifest, strict=True):
-            for field in ("version", "slug", "consent_type"):
-                assert document[field] == entry[field], f"{field}: legal seed metadata drift"
-            hashes = {item["language"]: item["sha256"] for item in entry["translations"]}
-            assert len(entry["translations"]) == 4
-            texts = document["translations"]
-            assert set(texts) == set(hashes) == {"fr", "en", "es", "it"}
-            for language, markdown in texts.items():
-                assert hashlib.sha256(markdown.encode()).hexdigest() == hashes[language], (
-                    f"{entry['slug']}/{language}: legal seed text drift"
-                )
-        archive = [e for e in manifest if e["consent_type"]]
-        assert len(archive) == 4, "Expected four consent documents"
-        for client in ("histae-app","histae-dashboard"):
-            assert load(workspace / client / "tests-contract.json") == load(ROOT / "tests/contract/shared-profiles.json"), f"{client}: contract fixtures drift"
-        archive_sql = (ROOT / "db/011_legal_archive.sql").read_text(encoding="utf-8")
-        for edition in archive:
-            for t in edition["translations"]:
-                row = [edition["consent_type"],edition["version"],t["language"],t["url"],t["sha256"]]
-                pattern = r"\(\s*" + r"\s*,\s*".join(re.escape("'" + item + "'") for item in row) + r"\s*\)"
-                assert re.search(pattern, archive_sql), "Missing exact archive migration row"
+        site = load(workspace / "histae-site/config/site.json")
+        parameters = contract["paths"]["/api/public/legal"]["get"]["parameters"]
+        query = {p["name"]: p["schema"] for p in parameters if p["in"] == "query"}
+        content = contract["components"]["schemas"]["PublicLegalContent"]["properties"]
+        for field, keys in (("slug", site["legalDocuments"]), ("language", site["locales"])):
+            assert set(query[field]["enum"]) == set(content[field]["enum"]) == set(keys), (
+                f"Legal reader {field} differs between API and site"
+            )
+        fixtures = load(ROOT / "tests/contract/shared-profiles.json")
+        for client in ("histae-app", "histae-dashboard"):
+            assert load(workspace / client / "tests-contract.json") == fixtures, (
+                f"{client}: contract fixtures drift"
+            )
     typed = sum(op["x-schema-status"] == "typed" for methods in contract["paths"].values() for op in methods.values())
     print(f"OpenAPI: {sum(map(len, contract['paths'].values()))} operations, {typed} typed operations")
 

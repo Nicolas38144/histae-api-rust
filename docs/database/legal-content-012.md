@@ -1,6 +1,6 @@
 # Migrer les textes juridiques de 011 vers 012
 
-La migration importe les six éditions archivées du site, chacune en français,
+La migration importe depuis `db/012_legal_seed.json` les six éditions initiales en français,
 anglais, espagnol et italien. PostgreSQL conserve les brouillons séparément
 des éditions immuables. Les quatre documents de consentement gardent leur
 version active et leur mode. Les deux politiques informatives ont leur propre
