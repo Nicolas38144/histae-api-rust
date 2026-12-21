@@ -395,6 +395,9 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     assert_eq!(before[2], renewed[2]);
     assert_eq!(before[3], renewed[3]);
     const MODE: &str = "/api/admin/legal/documents/explicit-mode";
+    const SCOPED: &str =
+        "/api/admin/legal/documents/history?slug=sensitive-data-consent&section=publications";
+    get(&app, SCOPED, StatusCode::FORBIDDEN).await?;
     const HISTORY: [&str; 2] = [
         "/api/admin/legal/documents/publications",
         "/api/admin/legal/documents/review-references",
@@ -713,6 +716,20 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             && e.date.is_none())
     );
     let catalog = read_catalog(&replica, StatusCode::OK).await?;
+    let overview = catalog["overview"].as_array().unwrap();
+    assert_eq!(overview.len(), 6);
+    assert_eq!(
+        overview
+            .iter()
+            .filter(|row| row["consent_type"].is_null())
+            .count(),
+        2
+    );
+    assert!(
+        overview
+            .iter()
+            .all(|row| row.get("translations").is_none() && row.get("draft").is_none())
+    );
     let docs = catalog["documents"].as_array().unwrap();
     assert_eq!(docs.len(), 4);
     let kind = "sensitive_data_consent";
@@ -726,6 +743,44 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     assert_eq!(patch(&app, ORIGIN, &payload).await?.0, 204);
     assert_eq!(patch(&replica, ORIGIN, &payload).await?.0, 409);
     let after = read_catalog(&replica, StatusCode::OK).await?;
+    let card = after["overview"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["consent_type"] == kind)
+        .unwrap();
+    // This synthetic translation fixture has no matching immutable Markdown body.
+    assert_eq!(card["verified"], false);
+    assert!(
+        !card["publishable_versions"]
+            .as_array()
+            .unwrap()
+            .contains(&payload["document_version"])
+    );
+    let scoped = get(&replica, SCOPED, StatusCode::OK).await?;
+    assert_eq!(
+        scoped["items"][0]["document_version"],
+        payload["document_version"]
+    );
+    assert!(
+        scoped["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|event| event["consent_type"] == kind)
+    );
+    get(
+        &replica,
+        &format!("{SCOPED}&cursor=invalid"),
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    get(
+        &replica,
+        "/api/admin/legal/documents/history?slug=unknown&section=modes",
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
     assert!(
         after["documents"]
             .as_array()
@@ -931,6 +986,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             .await?;
     assert_eq!(names, ["Fixture"]);
     get(&app, "/api/admin/auth/session", StatusCode::UNAUTHORIZED).await?;
+    get(&app, SCOPED, StatusCode::UNAUTHORIZED).await?;
     for path in HISTORY {
         get(&app, path, StatusCode::UNAUTHORIZED).await?;
     }

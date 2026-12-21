@@ -36,6 +36,7 @@ Chaque ligne indique le rôle minimum. Le superadmin conserve les droits admin. 
 | GET | `/api/admin/legal/documents` | Superadmin | Non |
 | PATCH | `/api/admin/legal/documents` | Superadmin | Oui |
 | PATCH | `/api/admin/legal/documents/explicit-mode` | Superadmin | Oui |
+| GET | `/api/admin/legal/documents/history` | Superadmin | Non |
 | GET | `/api/admin/legal/documents/publications` | Superadmin | Non |
 | PATCH | `/api/admin/legal/documents/review-reference` | Superadmin | Oui |
 | GET | `/api/admin/legal/documents/review-references` | Superadmin | Non |
@@ -114,6 +115,7 @@ La désactivation exige une confirmation distincte dans l’interface et `confir
 
 Les deux lectures sont réservées au superadmin, sans authentification récente supplémentaire. Paramètres facultatifs `limit` de 1 à 100 (20 par défaut) et `cursor`. La réponse 200 contient `items` et `next_cursor`. Transmettre la valeur opaque de `next_cursor` encodée dans la requête suivante, arrêter à null. Sur 400 `invalid_history_page`, reprendre sans curseur. Les références restent internes.
 
+- `GET /api/admin/legal/documents/history?slug=terms-of-use&section=editions` filtre le document avant pagination. Utiliser `editions` pour les archives des six documents. Pour les quatre documents de consentement, `publications`, `references` et `modes` donnent respectivement les publications, les corrections de référence et les changements de mode strict (ancien et nouveau mode, motif, date et auteur). Conserver le même document et la même section pour chaque curseur.
 - `GET /api/admin/legal/documents/publications` renvoie les publications effectives, par date décroissante puis type et version décroissants. Chaque ligne contient `consent_type`, `document_version`, `previous_version`, `document_date`, `review_reference`, `published_by`, `published_at`. Les réservations sans date de publication sont exclues. La référence est celle de la publication initiale.
 - `GET /api/admin/legal/documents/review-references` renvoie les corrections par UUIDv7 décroissant. Chaque ligne contient `id`, `consent_type`, `document_version`, `previous_reference`, `review_reference`, `changed_by`, `changed_at`.
 

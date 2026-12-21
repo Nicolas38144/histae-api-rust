@@ -1073,6 +1073,109 @@
           "items": {
             "$ref": "#/components/schemas/AdminDocument"
           }
+        },
+        "overview": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "slug",
+              "consent_type",
+              "active_version",
+              "content_version",
+              "document_date",
+              "published_at",
+              "verified",
+              "draft_status",
+              "publishable_versions"
+            ],
+            "properties": {
+              "slug": {
+                "type": "string",
+                "enum": [
+                  "terms-of-use",
+                  "acceptable-use-policy",
+                  "law-enforcement-policy",
+                  "privacy-policy",
+                  "sensitive-data-consent",
+                  "location-consent"
+                ]
+              },
+              "consent_type": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "terms_of_service_acceptance",
+                      "privacy_notice_acknowledgement",
+                      "sensitive_data_consent",
+                      "location_consent"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "active_version": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "content_version": {
+                "type": "string",
+                "pattern": "^ed-[0-9a-f]{40}$"
+              },
+              "document_date": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "published_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "verified": {
+                "type": "boolean"
+              },
+              "draft_status": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "saved",
+                  "review",
+                  "stale"
+                ]
+              },
+              "publishable_versions": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^ed-[0-9a-f]{40}$"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -8475,6 +8578,164 @@
           "maxLength": 128
         }
       }
+    },
+    "DocumentHistory": {
+      "type": "object",
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/PublicationHistory/properties/items/items"
+              },
+              {
+                "$ref": "#/components/schemas/ReferenceHistory/properties/items/items"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "consent_type",
+                  "document_version",
+                  "changed_at",
+                  "changed_by",
+                  "previous_mode",
+                  "require_explicit",
+                  "reason"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "consent_type": {
+                    "type": "string",
+                    "enum": [
+                      "terms_of_service_acceptance",
+                      "privacy_notice_acknowledgement",
+                      "sensitive_data_consent",
+                      "location_consent"
+                    ]
+                  },
+                  "document_version": {
+                    "type": "string"
+                  },
+                  "changed_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "changed_by": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "previous_mode": {
+                    "type": "boolean"
+                  },
+                  "require_explicit": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "document_date",
+                  "review_reference",
+                  "published_by",
+                  "slug",
+                  "document_version",
+                  "published_at"
+                ],
+                "properties": {
+                  "document_date": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "review_reference": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "published_by": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "slug": {
+                    "type": "string",
+                    "enum": [
+                      "terms-of-use",
+                      "acceptable-use-policy",
+                      "law-enforcement-policy",
+                      "privacy-policy",
+                      "sensitive-data-consent",
+                      "location-consent"
+                    ]
+                  },
+                  "document_version": {
+                    "type": "string",
+                    "pattern": "^ed-[0-9a-f]{40}$"
+                  },
+                  "published_at": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   },
   "operations": {
@@ -10760,6 +11021,65 @@
         "503": "Error"
       },
       "body": "LegalEdit"
+    },
+    "GET /api/admin/legal/documents/history": {
+      "responses": {
+        "200": "DocumentHistory",
+        "400": "Error",
+        "401": "Error",
+        "403": "Error",
+        "503": "Error"
+      },
+      "parameters": [
+        {
+          "in": "query",
+          "name": "slug",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "terms-of-use",
+              "acceptable-use-policy",
+              "law-enforcement-policy",
+              "privacy-policy",
+              "sensitive-data-consent",
+              "location-consent"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "section",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "enum": [
+              "editions",
+              "publications",
+              "references",
+              "modes"
+            ]
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100,
+            "default": 20
+          }
+        },
+        {
+          "in": "query",
+          "name": "cursor",
+          "schema": {
+            "type": "string",
+            "maxLength": 160
+          }
+        }
+      ]
     }
   }
 }

@@ -66,7 +66,7 @@ SQL
 ```
 
 Attendre 11, quatre publications, 16 traductions et le nombre actuel de preuves.
-Si 12 est déjà appliquée, passer aux contrôles de lecture. En cas d'autre écart,
+Si 12 est déjà appliquée, suivre [la mise à niveau normale vers 013](legal-catalog.md#base-déjà-migrée). En cas d'autre écart,
 identifier les éditions manquantes avant de migrer. Ne pas supprimer de ligne
 pour forcer le passage. Comparer les textes réellement servis aux archives,
 en particulier pour les anciennes URL génériques.
@@ -121,7 +121,7 @@ FROM public.legal_current c JOIN public.legal_edition e
 SQL
 ```
 
-Attendre une comparaison silencieuse, la version 12, le même nombre de preuves
+Attendre une comparaison silencieuse, la version 13 avec le migrateur actuel, le même nombre de preuves
 et six lignes avec `intact=t`. En cas d'écart, garder les écritures suspendues.
 
 ## 4. Relancer et contrôler
@@ -143,7 +143,7 @@ curl -fsS 'https://www.histae.com/api/public/legal?slug=terms-of-use&language=fr
 ```
 
 Vérifier sur le site une URL générale et son lien versionné. Dans le dashboard,
-ouvrir **Documents légaux → Éditer les textes** et vérifier les langues et
+ouvrir **Documents légaux → Modifier** sur une fiche et vérifier les langues et
 l'historique sans publier. Vérifier qu'un compte déjà à jour peut toujours
 utiliser l'app sans nouvel accord. Distribuer la mise à jour mobile après ces
 contrôles. Une nouvelle publication d'un document en mode strict peut déclencher

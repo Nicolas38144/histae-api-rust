@@ -94,6 +94,10 @@ async fn apply_locked(
                 include_str!("../../db/012_legal_seed.json"),
             ),
         ),
+        (
+            13,
+            include_str!("../../db/013_legal_dashboard.sql").to_owned(),
+        ),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -312,6 +316,8 @@ pub(super) async fn verify_current_schema(
        AND to_regclass('public.legal_mode_history') IS NOT NULL
        AND NOT has_table_privilege('histae_app','public.legal_mode_history','SELECT,INSERT,UPDATE,DELETE,TRUNCATE')
        AND has_function_privilege('histae_app',to_regprocedure('public.fct_admin_guard(uuid,uuid,uuid,text,bigint)'),'EXECUTE')
+       AND coalesce(has_function_privilege('histae_app',to_regprocedure('public.fct_legal_overview(uuid,uuid,uuid)'),'EXECUTE'),false)
+       AND coalesce(has_function_privilege('histae_app',to_regprocedure('public.fct_legal_document_history(uuid,uuid,uuid,text,text,text,integer)'),'EXECUTE'),false)
        AND has_function_privilege('histae_app',to_regprocedure('public.fct_legal_history(uuid,uuid,uuid,boolean,text,integer)'),'EXECUTE')
        AND has_function_privilege('histae_app',to_regprocedure('public.fct_change_legal_mode(uuid,uuid,uuid,bigint,text,text,boolean,boolean,text,boolean)'),'EXECUTE')
        AND to_regclass('public.legal_review_reference_history') IS NOT NULL

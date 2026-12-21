@@ -80,6 +80,66 @@ try {
   assert.equal(await publish('legacy',valid), 'conflict');
   assert.equal((await strict()).require_explicit, false);
   console.log('011: archive insert/read-only/immutability, unknown edition, publication conflict and explicit mode verified');
+
+  const auth = migrations('009_authorization.sql');
+  // PGlite versions before PostgreSQL 18 do not provide uuidv7().
+  await exec(auth.slice(auth.indexOf('CREATE FUNCTION public.fct_admin_guard'), auth.indexOf('CREATE FUNCTION public.fct_legal_history'))
+    .replaceAll('DEFAULT uuidv7()', 'DEFAULT gen_random_uuid()'));
+  await exec('CREATE TABLE legal_review_reference_history(id uuid, consent_type text)');
+  await exec(migrations('012_legal_content.sql').replace('__LEGAL_SEED__', () => migrations('012_legal_seed.json')));
+  await exec(migrations('013_legal_dashboard.sql'));
+  const identity = [actor, session, credential];
+  const cards = async () => (await database.query('SELECT item FROM fct_legal_overview($1,$2,$3)', identity)).rows.map(r => r.item);
+  const history = async (slug, section, cursor = null) =>
+    (await database.query('SELECT * FROM fct_legal_document_history($1,$2,$3,$4,$5,$6,1)', [...identity, slug, section, cursor])).rows;
+  await exec("INSERT INTO legal_draft(slug, base_version, translations, in_review, edited_by) SELECT slug,'legacy',translations,true,gen_random_uuid() FROM legal_edition WHERE slug='terms-of-use'");
+  await exec('SET ROLE histae_app');
+  const overview = await cards();
+  assert.equal(overview.length, 6);
+  assert.equal(overview.filter(card => card.verified).length, 3);
+  assert.equal(overview.filter(card => card.publishable_versions.length === 1).length, 3);
+  const terms = overview.find(card => card.slug === 'terms-of-use');
+  assert.equal(terms.draft_status, 'stale');
+  assert.deepEqual(terms.publishable_versions, []);
+  assert(!('translations' in terms));
+  assert.equal((await history('terms-of-use', 'publications'))[0].entry.document_version, valid);
+  assert.deepEqual(await history('privacy-policy', 'publications'), []);
+  assert.deepEqual(await history('terms-of-use', 'references'), []);
+  assert.deepEqual(await history('terms-of-use', 'modes'), []);
+  const [policy] = await history('acceptable-use-policy', 'editions');
+  assert.equal(policy.entry.published_at, null);
+  assert.deepEqual(await history('acceptable-use-policy', 'editions', policy.sort_key), []);
+  const current = async () => (await cards()).find(card => card.slug === 'privacy-policy');
+  const translations = { fr: '# Texte', en: '# Text', es: '# Texto', it: '# Testo' };
+  const edit = async (revision, action, body) => (await one(
+    "SELECT fct_edit_legal_content($1,$2,$3,600000,'privacy-policy',NULL,$4,$5,$6,'Review',NULL) AS result",
+    [...identity, revision, action, body])).result;
+  const draft = async () => (await one(
+    "SELECT fct_read_legal_editor($1,$2,$3,'privacy-policy')->'draft' AS draft", identity)).draft;
+  assert.equal(await edit(null, 'save', translations), 'updated');
+  assert.equal((await current()).draft_status, 'saved');
+  const initial = (await draft()).revision;
+  assert.equal(await edit(initial, 'review', translations), 'updated');
+  assert.equal((await current()).draft_status, 'review');
+  assert.equal(await edit(initial, 'publish', null), 'conflict');
+  assert.equal(await edit((await draft()).revision, 'publish', null), 'published');
+  assert.equal((await current()).draft_status, 'none');
+  assert.equal((await current()).verified, true);
+  const [published] = await history('privacy-policy', 'editions');
+  const [seed] = await history('privacy-policy', 'editions', published.sort_key);
+  assert.equal(published.entry.published_by, actor);
+  assert.equal(seed.entry.published_at, null);
+  assert.equal((await one("SELECT fct_change_legal_mode($1,$2,$3,600000,'terms_of_service_acceptance',$4,false,true,'Review',false) AS result", [...identity, valid])).result, 'updated');
+  const [mode] = await history('terms-of-use', 'modes');
+  assert.equal(mode.entry.previous_mode, false);
+  assert.equal(mode.entry.require_explicit, true);
+  assert.equal(mode.entry.reason, 'Review');
+  assert.deepEqual(await history('privacy-policy', 'modes'), []);
+  await exec('RESET ROLE');
+  await exec("UPDATE user_account SET role='admin'");
+  await assert.rejects(cards(), { code: '42501' });
+  await assert.rejects(history('terms-of-use', 'modes'), { code: '42501' });
+  console.log('012–013: six cards, draft isolation, archive eligibility, scoped history and access controls verified');
 } finally {
   await database.close();
 }

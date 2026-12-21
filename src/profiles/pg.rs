@@ -55,13 +55,21 @@ impl PgProfileRepository {
     #[cfg(feature = "webauthn-probe")]
     pub(super) async fn admin_editions(
         &self,
+        actor: &crate::identity::admin::service::AuthenticatedAdmin,
     ) -> Result<Vec<super::publication::AdminEdition>, DatabaseError> {
         let query = sqlx::query_as(
-            "SELECT consent_type,document_version,document_date,review_reference,require_explicit FROM public.legal_publication",
-        );
+            "SELECT kind,active,dated,review,explicit_mode,item FROM public.fct_legal_overview($1,$2,$3)",
+        )
+        .bind(actor.user_id)
+        .bind(actor.session_id)
+        .bind(actor.credential_id);
+        let permit = crate::identity::admin::guard::Permit::new(actor, None);
         self.database
             .transaction(move |connection| {
-                Box::pin(async move { query.fetch_all(connection).await.map_err(map_sqlx_error) })
+                Box::pin(async move {
+                    permit.check(connection).await?;
+                    query.fetch_all(connection).await.map_err(map_sqlx_error)
+                })
             })
             .await
     }
@@ -97,17 +105,28 @@ impl PgProfileRepository {
     pub(super) async fn legal_history(
         &self,
         actor: &crate::identity::admin::service::AuthenticatedAdmin,
-        corrections: bool,
+        source: super::publication::HistorySource,
         cursor: Option<String>,
         size: i32,
     ) -> Result<Vec<(Value, String)>, DatabaseError> {
-        let query = sqlx::query_as(
-            "SELECT entry,sort_key FROM public.fct_legal_history($1,$2,$3,$4,$5,$6)",
-        )
-        .bind(actor.user_id)
-        .bind(actor.session_id)
-        .bind(actor.credential_id)
-        .bind(corrections)
+        use super::publication::HistorySource;
+        let query = match source {
+            HistorySource::Global(corrections) => sqlx::query_as(
+                "SELECT entry,sort_key FROM public.fct_legal_history($1,$2,$3,$4,$5,$6)",
+            )
+            .bind(actor.user_id)
+            .bind(actor.session_id)
+            .bind(actor.credential_id)
+            .bind(corrections),
+            HistorySource::Document { slug, section } => sqlx::query_as(
+                "SELECT entry,sort_key FROM public.fct_legal_document_history($1,$2,$3,$4,$5,$6,$7)",
+            )
+            .bind(actor.user_id)
+            .bind(actor.session_id)
+            .bind(actor.credential_id)
+            .bind(slug)
+            .bind(section),
+        }
         .bind(cursor)
         .bind(size);
         let permit = crate::identity::admin::guard::Permit::new(actor, None);

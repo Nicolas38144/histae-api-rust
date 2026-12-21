@@ -23,6 +23,8 @@ DECLARE
     'SELECT * FROM public.legal_translation',
     'SELECT * FROM public.discovery_mandatory_consent',
     'SELECT public.fct_admin_guard(NULL,NULL,NULL,NULL,NULL)',
+    'SELECT * FROM public.fct_legal_overview(NULL,NULL,NULL)',
+    'SELECT * FROM public.fct_legal_document_history(NULL,NULL,NULL,''terms-of-use'',''modes'',NULL,2)',
     'SELECT * FROM public.fct_legal_history(NULL,NULL,NULL,false,NULL,2)',
     'SELECT public.fct_change_legal_mode(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)',
     'SELECT public.fct_update_legal_review_reference(NULL,NULL,NULL,600000,NULL,NULL,NULL,NULL)',

@@ -22,7 +22,7 @@ impl ApiDto for Document {
     }
 }
 
-fn valid_slug(slug: &str) -> bool {
+pub(super) fn valid_slug(slug: &str) -> bool {
     matches!(
         slug,
         "terms-of-use"

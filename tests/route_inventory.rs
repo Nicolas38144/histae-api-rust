@@ -50,7 +50,7 @@ fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     );
     assert_eq!(
         documented.len(),
-        169,
+        170,
         "review the expected route count when the contract changes"
     );
     Ok(())

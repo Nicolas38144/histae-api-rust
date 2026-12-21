@@ -195,6 +195,16 @@ BEGIN
     RAISE EXCEPTION 'ordinary admin accessed history';
   EXCEPTION WHEN insufficient_privilege THEN NULL;
   END;
+  BEGIN
+    PERFORM FROM fct_legal_overview(actor,sid,credential);
+    RAISE EXCEPTION 'ordinary admin accessed draft metadata';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    PERFORM FROM fct_legal_document_history(actor,sid,credential,'location-consent','modes',NULL,20);
+    RAISE EXCEPTION 'ordinary admin accessed mode history';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
   UPDATE user_account SET role='superadmin' WHERE user_id=actor;
   -- A withdrawn proof from before the takeover must still reserve its identifier.
   IF fct_publish_legal_document(actor,sid,credential,600000,kind,NULL,'role-test-v1',NULL,'DPO-1') <> 'reused' THEN
@@ -230,6 +240,14 @@ BEGIN
   IF fct_change_legal_mode(actor,sid,credential,600000,kind,archived_version,true,false,'Compatibility',false) <> 'invalid'
      OR fct_change_legal_mode(actor,sid,credential,600000,kind,archived_version,true,false,'Compatibility',true) <> 'updated' THEN
     RAISE EXCEPTION 'mode downgrade confirmation failed';
+  END IF;
+  IF NOT EXISTS (SELECT FROM fct_legal_document_history(actor,sid,credential,'location-consent','modes',NULL,20)
+       WHERE entry->>'reason'='Compatibility' AND entry->>'consent_type'=kind
+         AND entry->>'previous_mode'='true' AND entry->>'require_explicit'='false')
+     OR NOT EXISTS (SELECT FROM fct_legal_overview(actor,sid,credential) o
+       WHERE o.item->>'slug'='location-consent' AND o.item->>'verified'='true'
+         AND NOT ((o.item->'publishable_versions') ? archived_version)) THEN
+    RAISE EXCEPTION 'incorrect mode audit or eligibility';
   END IF;
   IF NOT fct_confirm_publication(kind,archived_version,false) THEN RAISE EXCEPTION 'compatible mode ignored'; END IF;
   UPDATE admin_session SET revoked_at=now() WHERE id=sid;

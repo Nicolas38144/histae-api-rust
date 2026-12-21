@@ -70,11 +70,19 @@ pub fn routes(
             "/api/admin/legal/documents/review-references",
             get(correction_history),
         )
+        .route("/api/admin/legal/documents/history", get(document_history))
         .layer(Extension(state))
         .layer(Extension(auth))
 }
 
-pub(super) type AdminEdition = (String, String, Option<NaiveDate>, Option<String>, bool);
+pub(super) type AdminEdition = (
+    Option<String>,
+    Option<String>,
+    Option<NaiveDate>,
+    Option<String>,
+    Option<bool>,
+    serde_json::Value,
+);
 
 async fn admin_documents(
     AdminIdentity(actor): AdminIdentity,
@@ -82,16 +90,18 @@ async fn admin_documents(
     locale: crate::localization::http::Locale,
 ) -> Result<axum::Json<serde_json::Value>, ApiError> {
     require_superadmin(&actor)?;
-    let editions = state.repository.admin_editions().await?;
+    let editions = state.repository.admin_editions(&actor).await?;
     let archive = state.repository.archived_editions().await?;
     let language = locale.anonymous().language;
     let documents = ConsentType::ALL.map(|kind| {
-        let row = editions.iter().find(|e| e.0 == kind.as_str());
+        let row = editions
+            .iter()
+            .find(|e| e.0.as_deref() == Some(kind.as_str()));
         let (url, language) = row
             .and_then(|e| {
                 archive
                     .iter()
-                    .find(|a| a.consent_type == kind && a.version == e.1)
+                    .find(|a| a.consent_type == kind && Some(&a.version) == e.1.as_ref())
                     .and_then(|a| a.translations.iter().find(|t| t.language == language))
             })
             .map(|t| (t.url.clone(), language))
@@ -102,16 +112,19 @@ async fn admin_documents(
             .collect::<Vec<_>>();
         serde_json::json!({
             "consent_type": kind,
-            "required_document_version": row.map(|e| &e.1),
+            "required_document_version": row.and_then(|e| e.1.as_ref()),
             "document_date": row.and_then(|e| e.2),
-            "require_explicit":row.is_none_or(|e|e.4),
+            "require_explicit":row.and_then(|e|e.4).unwrap_or(true),
             "review_reference": row.and_then(|e| e.3.as_ref()),
             "document_language": language,
             "editions": editions,
             "document_url": url
         })
     });
-    Ok(axum::Json(serde_json::json!({"documents":documents})))
+    let overview = editions.into_iter().map(|e| e.5).collect::<Vec<_>>();
+    Ok(axum::Json(
+        serde_json::json!({"documents":documents,"overview":overview}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -312,6 +325,70 @@ impl ApiDto for HistoryPage {
     }
 }
 type HistoryResponse = Result<axum::Json<serde_json::Value>, ApiError>;
+pub(super) enum HistorySource {
+    Global(bool),
+    Document { slug: String, section: String },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentHistory {
+    slug: String,
+    section: String,
+    limit: Option<i32>,
+    cursor: Option<String>,
+}
+
+impl ApiDto for DocumentHistory {
+    const ERROR_CODE: &'static str = "invalid_history_page";
+
+    fn is_valid(&self) -> bool {
+        content::valid_slug(&self.slug)
+            && matches!(
+                self.section.as_str(),
+                "publications" | "references" | "modes" | "editions"
+            )
+            && (1..=100).contains(&self.limit.unwrap_or(20))
+            && self.cursor.as_deref().is_none_or(|key| {
+                if matches!(self.section.as_str(), "references" | "modes") {
+                    valid_history_id(key)
+                } else {
+                    key.split_once(':').is_some_and(|(time, version)| {
+                        time.len() == 20
+                            && time.bytes().all(|c| c.is_ascii_digit())
+                            && valid_version(version)
+                    })
+                }
+            })
+    }
+}
+
+fn valid_history_id(key: &str) -> bool {
+    uuid::Uuid::try_parse(key).is_ok_and(|id| id.to_string() == key)
+}
+
+async fn document_history(
+    AdminIdentity(actor): AdminIdentity,
+    Extension(state): Extension<PublicationState>,
+    ValidatedQuery(query): ValidatedQuery<DocumentHistory>,
+) -> HistoryResponse {
+    require_superadmin(&actor)?;
+    let source = HistorySource::Document {
+        slug: query.slug,
+        section: query.section,
+    };
+    history_page(
+        actor,
+        state,
+        HistoryPage {
+            limit: query.limit,
+            cursor: query.cursor,
+        },
+        source,
+    )
+    .await
+}
+
 async fn publication_history(
     AdminIdentity(actor): AdminIdentity,
     Extension(state): Extension<PublicationState>,
@@ -335,7 +412,7 @@ async fn history(
     require_superadmin(&actor)?;
     if let Some(key) = page.cursor.as_deref() {
         let valid = if corrections {
-            uuid::Uuid::try_parse(key).is_ok_and(|id| id.to_string() == key)
+            valid_history_id(key)
         } else {
             let parts = key.split(':').collect::<Vec<_>>();
             matches!(parts.as_slice(),[time,kind,edition] if time.len()==20 && time.bytes().all(|c|c.is_ascii_digit()) && ConsentType::ALL.iter().any(|k|k.as_str()==*kind) && valid_version(edition))
@@ -348,10 +425,19 @@ async fn history(
             ));
         }
     }
+    history_page(actor, state, page, HistorySource::Global(corrections)).await
+}
+
+async fn history_page(
+    actor: crate::identity::admin::service::AuthenticatedAdmin,
+    state: PublicationState,
+    page: HistoryPage,
+    source: HistorySource,
+) -> HistoryResponse {
     let limit = page.limit.unwrap_or(20);
     let mut rows = state
         .repository
-        .legal_history(&actor, corrections, page.cursor, limit + 1)
+        .legal_history(&actor, source, page.cursor, limit + 1)
         .await?;
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);

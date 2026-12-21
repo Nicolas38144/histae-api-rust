@@ -3,7 +3,7 @@
 [Index](../README.md) · [Postman](../../postman/README.md) · [Configuration](../development/configuration.md)
 
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
-administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **169 couples méthode–chemin**.
+administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **170 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
 
 ## Sommaire
@@ -832,8 +832,9 @@ et les consentements restent intacts.
 | GET | `/api/admin/user-names` | `ids` : 1 à 100 UUID séparés par des virgules → `200 { users: [{ user_id, firstname }] }`. Comptes actifs uniquement. |
 | GET | `/api/admin/legal/content` | Superadmin. Paramètre `slug`. Textes, édition active, brouillon et historique des textes. |
 | PATCH | `/api/admin/legal/content` | Superadmin récent. `slug`, `expected_version`, `draft_revision` et `action`. Fournir les quatre `translations` pour `save` ou `review`, la référence `review_reference` et la date facultative `document_date` pour `publish`. `discard` supprime le brouillon. 204 ou 409 si la révision a changé ou si le texte a déjà été publié. |
-| GET | `/api/admin/legal/documents` | Superadmin. Même structure que le catalogue public, avec `review_reference` (chaîne ou null) et `require_explicit` (booléen). Avant publication, version, date et référence sont nulles. |
+| GET | `/api/admin/legal/documents` | Superadmin. Le champ `overview` décrit les six fiches (versions, dates, empreinte vérifiée, état du brouillon et éditions publiables). Le champ `documents` conserve les quatre documents du catalogue public avec `review_reference` (chaîne ou null) et `require_explicit` (booléen). Avant publication, version, date et référence sont nulles. |
 | PATCH | `/api/admin/legal/documents` | Superadmin, WebAuthn récent. Corps décrit dans [Publication des documents légaux](#publication-des-documents-légaux). Succès 204. |
+| GET | `/api/admin/legal/documents/history` | Superadmin. Historique par `slug` et `section`, paginé avec `limit` et `cursor`. [Sections](admin-permissions.md). |
 | GET | `/api/admin/legal/documents/publications` | Superadmin, historique paginé des publications. [Pagination](admin-permissions.md). |
 | GET | `/api/admin/legal/documents/review-references` | Superadmin, historique paginé des corrections internes. [Pagination](admin-permissions.md). |
 | PATCH | `/api/admin/legal/documents/explicit-mode` | Superadmin récent, changement motivé et audité → 204. [Contrat](admin-permissions.md). |
@@ -979,7 +980,7 @@ La génération associe cet inventaire HTTP aux modèles de `docs/api/openapi-mo
 `python scripts/openapi-contract.py` vérifie le résultat et les fixtures partagées. L'inventaire
 Rust, la documentation, OpenAPI et les collections Postman doivent correspondre.
 
-Les 169 opérations portent `x-schema-status: typed` et décrivent les modèles et statuts structurés.
+Les 170 opérations portent `x-schema-status: typed` et décrivent les modèles et statuts structurés.
 L’export de données personnelles possède une enveloppe stable et contient certains enregistrements
 SQL extensibles. Conserver le contrat textuel détaillé et ses tests HTTP lors de chaque évolution.
 Les charges utiles des huit événements SSE figurent dans `x-sse-events`. La section Temps réel

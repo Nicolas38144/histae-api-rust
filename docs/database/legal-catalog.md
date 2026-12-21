@@ -20,7 +20,13 @@ preuves de consentement, utiliser une sauvegarde de la base.
 
 ## Base déjà migrée
 
-- En 012, les redéploiements utilisent le migrateur normal. Conserver les
+- À partir de 012, utiliser le migrateur normal. La [migration 013](../../db/013_legal_dashboard.sql)
+  ajoute deux fonctions de lecture réservées au superadmin. Elle conserve publications,
+  brouillons et preuves. Déployer l’API avant le dashboard. Le champ `overview` contient
+  les six fiches sans les textes privés. Un brouillon peut être absent (`none`), enregistré
+  (`saved`), en relecture (`review`) ou basé sur une version remplacée (`stale`).
+  Seules les éditions complètes et inutilisées apparaissent dans `publishable_versions`.
+  La publication vérifie à nouveau la version et la disponibilité de l’édition. Conserver les
   [quatre URL configurées](../development/configuration.md#documents-juridiques)
   pour les identifiants historiques comme `v1`. Une version historique sans
   empreinte reste sans empreinte. Ne pas lui attribuer le contenu d’une édition
@@ -43,12 +49,12 @@ jusqu’à la quatrième publication.
 2. Vérifier l’identité de l’unique utilisateur puis lancer
    `sudo bash ../histae-scripts/bootstrap-superadmin.sh --production` depuis
    le dépôt API. Enregistrer la première passkey.
-3. Dans **Modération → Documents légaux**, sélectionner **Première publication**
+3. Dans **Modération → Documents légaux**, sélectionner **⋮ → Première publication**
    pour utiliser une édition archivée déjà validée. Vérifier les quatre
    traductions et leurs empreintes, renseigner la référence de validation
    réelle et, si elle est connue, la date du document.
-4. Si les textes doivent changer, ouvrir **Éditer les textes**, préparer les
-   quatre traductions, enregistrer le brouillon, passer en validation et
+4. Si les textes doivent changer, ouvrir **Modifier** sur la fiche, préparer les
+   quatre traductions, choisir **Vérifier et publier** et
    publier après validation juridique. Le serveur calcule l’identifiant
    immuable de l’édition. Vérifier les liens publics dans chaque langue.
 
