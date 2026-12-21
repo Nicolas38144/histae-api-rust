@@ -142,7 +142,9 @@ curl -fsS 'https://www.histae.com/api/public/legal?slug=terms-of-use&language=fr
   python3 -c 'import json,sys,hashlib; d=json.load(sys.stdin); assert d["language"]=="fr" and d["slug"]=="terms-of-use" and hashlib.sha256(d["markdown"].encode()).hexdigest()==d["sha256"]; print(d["version"])'
 ```
 
-Vérifier sur le site une URL générale et son lien versionné. Dans le dashboard,
+Vérifier sur le site `/fr/legal/terms-of-use/` puis `/fr/legal/terms-of-use/{version}/`
+en remplaçant `{version}` par la valeur affichée par la commande précédente.
+Le lecteur vérifie l’empreinte sans afficher les identifiants techniques. Dans le dashboard,
 ouvrir **Documents légaux → Modifier** sur une fiche et vérifier les langues et
 l'historique sans publier. Vérifier qu'un compte déjà à jour peut toujours
 utiliser l'app sans nouvel accord. Distribuer la mise à jour mobile après ces

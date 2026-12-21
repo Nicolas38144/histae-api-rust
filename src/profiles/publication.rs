@@ -354,13 +354,23 @@ impl ApiDto for DocumentHistory {
                     valid_history_id(key)
                 } else {
                     key.split_once(':').is_some_and(|(time, version)| {
-                        time.len() == 20
-                            && time.bytes().all(|c| c.is_ascii_digit())
-                            && valid_version(version)
+                        if self.section == "editions" {
+                            // Imported editions have no known publication timestamp.
+                            (time == "00000000000000000000" || valid_history_time(time))
+                                && content::valid_edition(version)
+                        } else {
+                            valid_history_time(time) && valid_version(version)
+                        }
                     })
                 }
             })
     }
+}
+
+fn valid_history_time(time: &str) -> bool {
+    time.len() == 20
+        && time.bytes().all(|c| c.is_ascii_digit())
+        && chrono::NaiveDateTime::parse_from_str(time, "%Y%m%d%H%M%S%6f").is_ok()
 }
 
 fn valid_history_id(key: &str) -> bool {
@@ -415,7 +425,9 @@ async fn history(
             valid_history_id(key)
         } else {
             let parts = key.split(':').collect::<Vec<_>>();
-            matches!(parts.as_slice(),[time,kind,edition] if time.len()==20 && time.bytes().all(|c|c.is_ascii_digit()) && ConsentType::ALL.iter().any(|k|k.as_str()==*kind) && valid_version(edition))
+            matches!(parts.as_slice(), [time, kind, edition]
+                if valid_history_time(time) && ConsentType::ALL.iter().any(|k|k.as_str()==*kind)
+                    && valid_version(edition))
         };
         if !valid {
             return Err(ApiError::new(
@@ -456,6 +468,33 @@ async fn history_page(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn document_history_distinguishes_imported_editions_from_legacy_publications() {
+        let valid = |section: &str, cursor: &str| {
+            DocumentHistory {
+                slug: "terms-of-use".into(),
+                section: section.into(),
+                limit: Some(1),
+                cursor: Some(cursor.into()),
+            }
+            .is_valid()
+        };
+        let edition = format!("ed-{}", "a".repeat(40));
+        assert!(valid(
+            "editions",
+            &format!("00000000000000000000:{edition}")
+        ));
+        assert!(valid(
+            "editions",
+            &format!("20240229101730500100:{edition}")
+        ));
+        assert!(valid("publications", "20240229101730500100:v1"));
+        assert!(!valid("publications", "00000000000000000000:v1"));
+        assert!(!valid("publications", "20260229101730500100:v1"));
+        assert!(!valid("editions", "20240229101730500100:v1"));
+        assert!(!valid("editions", "00000000000000000000:ed-bad"));
+    }
 
     #[test]
     fn relaxing_explicit_consent_requires_confirmation_and_a_reason() {

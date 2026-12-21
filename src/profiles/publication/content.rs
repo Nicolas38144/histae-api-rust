@@ -43,15 +43,17 @@ pub(super) struct ContentQuery {
 }
 impl ApiDto for ContentQuery {
     fn is_valid(&self) -> bool {
-        valid_slug(&self.slug)
-            && self.version.as_deref().is_none_or(|v| {
-                v.starts_with("ed-")
-                    && v.len() == 43
-                    && v[3..]
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            })
+        valid_slug(&self.slug) && self.version.as_deref().is_none_or(valid_edition)
     }
+}
+
+pub(super) fn valid_edition(version: &str) -> bool {
+    version.strip_prefix("ed-").is_some_and(|digest| {
+        digest.len() == 40
+            && digest
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
 }
 
 fn missing() -> ApiError {

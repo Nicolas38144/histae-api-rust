@@ -335,6 +335,40 @@ async fn verify_initial_editions(db: &Database) -> Result<()> {
     Ok(())
 }
 
+async fn verify_document_history_pages(app: &Router) -> Result<()> {
+    // Each of these histories has exactly two entries in the fixture.
+    for (slug, section, kind) in [
+        ("terms-of-use", "references", TERMS),
+        ("sensitive-data-consent", "modes", "sensitive_data_consent"),
+        (
+            "sensitive-data-consent",
+            "publications",
+            "sensitive_data_consent",
+        ),
+        ("acceptable-use-policy", "editions", "acceptable-use-policy"),
+    ] {
+        let path =
+            format!("/api/admin/legal/documents/history?slug={slug}&section={section}&limit=1");
+        let first = get(app, &path, StatusCode::OK).await?;
+        let cursor = first["next_cursor"]
+            .as_str()
+            .ok_or("missing document cursor")?;
+        let last = get(app, &format!("{path}&cursor={cursor}"), StatusCode::OK).await?;
+        let field = if section == "editions" {
+            "slug"
+        } else {
+            "consent_type"
+        };
+        for page in [&first, &last] {
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(page["items"][0][field], kind);
+        }
+        assert_ne!(first["items"], last["items"]);
+        assert_eq!(last.get("next_cursor"), Some(&Value::Null));
+    }
+    Ok(())
+}
+
 pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<()> {
     verify_initial_editions(db).await?;
     let other = Database::connect(config).await?;
@@ -919,6 +953,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     .fetch_one(&mut *c)
     .await?;
     exercise_editor(&app, "terms-of-use", json!("terms-v1")).await?;
+    verify_document_history_pages(&replica).await?;
     assert_eq!(
         sqlx::query_scalar::<_, Value>(
             "SELECT jsonb_agg(to_jsonb(c) ORDER BY c.user_id,c.consent_type) FROM user_consent c"
