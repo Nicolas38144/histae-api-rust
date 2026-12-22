@@ -147,6 +147,7 @@ impl PhotoCodec {
             backend,
             timeout,
             queue_timeout: DEFAULT_CODEC_QUEUE_TIMEOUT,
+            // The fixed worker and pending budgets fit Tokio MAX_PERMITS.
             admissions: Semaphore::new(1 + MAX_CODEC_PENDING_REQUESTS),
             slots: Arc::new(Semaphore::new(1)),
         }
@@ -301,7 +302,11 @@ async fn run_remote(
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| PhotoCodecError::CodecUnavailable)?;
-        if body.len() + chunk.len() > MAX_STORED_PHOTO_BYTES {
+        if body
+            .len()
+            .checked_add(chunk.len())
+            .is_none_or(|len| len > MAX_STORED_PHOTO_BYTES)
+        {
             return Err(PhotoCodecError::PhotoTooLarge);
         }
         body.extend_from_slice(&chunk);
@@ -373,7 +378,10 @@ fn validate_upload(upload: &UploadedPhoto<'_>) -> Result<PhotoFormat, PhotoCodec
 fn extension(filename: &str) -> Option<String> {
     let basename = filename.rsplit(['/', '\\']).next()?;
     let dot = basename.rfind('.')?;
-    (dot > 0).then(|| basename[dot..].to_lowercase())
+    (dot > 0)
+        .then_some(dot)
+        .and_then(|start| basename.get(start..))
+        .map(str::to_lowercase)
 }
 
 fn mime_matches(format: PhotoFormat, mime_type: &str) -> bool {
@@ -401,31 +409,44 @@ fn detect_format(body: &[u8]) -> Option<PhotoFormat> {
     if body.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
         return Some(PhotoFormat::Png);
     }
-    if body.len() >= 12 && &body[0..4] == b"RIFF" && &body[8..12] == b"WEBP" {
+    if body.starts_with(b"RIFF") && body.get(8..12) == Some(b"WEBP") {
         return Some(PhotoFormat::Webp);
     }
     is_heif(body).then_some(PhotoFormat::Heif)
 }
 
 fn is_heif(body: &[u8]) -> bool {
-    if body.len() < 16 || &body[4..8] != b"ftyp" {
+    let Some((size, rest)) = body.split_first_chunk::<4>() else {
+        return false;
+    };
+    if !rest.starts_with(b"ftyp") {
         return false;
     }
-    let box_size = u32::from_be_bytes([body[0], body[1], body[2], body[3]]) as usize;
-    if box_size < 16 || box_size > body.len() {
-        return false;
-    }
-    (8..=box_size.saturating_sub(4)).step_by(4).any(|offset| {
-        matches!(
-            &body[offset..offset + 4],
-            b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"hevm" | b"hevs"
-        )
-    })
+    let box_size = u32::from_be_bytes(*size) as usize;
+    box_size >= 16
+        && body.get(8..box_size).is_some_and(|brands| {
+            brands.chunks_exact(4).any(|brand| {
+                matches!(
+                    brand,
+                    b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"hevm" | b"hevs"
+                )
+            })
+        })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn truncated_heif_boxes_and_invalid_lengths_are_rejected() {
+        let valid = b"\x00\x00\x00\x10ftypheic0000";
+        assert!(is_heif(valid));
+        for len in 0..valid.len() {
+            assert!(!is_heif(&valid[..len]));
+        }
+        assert!(!is_heif(b"\xff\xff\xff\xffftypheic0000"));
+    }
 
     fn test_codec() -> PhotoCodec {
         PhotoCodec::with_process("must-not-start", "unused", ".", Duration::from_secs(1))

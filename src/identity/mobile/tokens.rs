@@ -8,7 +8,7 @@ use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
 };
 use serde::{Deserialize, Serialize};
-use uuid::{Builder, Uuid, Variant, Version};
+use uuid::{Uuid, Variant, Version};
 
 use crate::config::JwtConfig;
 use crate::infra::crypto::sha256_hex;
@@ -96,8 +96,8 @@ impl TokenService {
     }
 
     pub fn new_refresh_token(&self) -> Result<NewRefreshToken, TokenError> {
-        let id = random_uuid_v4()?;
-        let jti = random_uuid_v4()?;
+        let id = crate::shared::id::v4().map_err(|_| TokenError::RandomUnavailable)?;
+        let jti = crate::shared::id::v4().map_err(|_| TokenError::RandomUnavailable)?;
         let mut secret = [0_u8; 32];
         getrandom::fill(&mut secret).map_err(|_| TokenError::RandomUnavailable)?;
         let encoded = URL_SAFE_NO_PAD.encode(secret);
@@ -123,7 +123,6 @@ impl TokenService {
             || !secret
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-            || value[jti.len() + 1..].contains(':')
         {
             return None;
         }
@@ -271,12 +270,6 @@ struct AccessClaimsOwned {
     iss: String,
     #[serde(default)]
     nbf: f64,
-}
-
-fn random_uuid_v4() -> Result<Uuid, TokenError> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| TokenError::RandomUnavailable)?;
-    Ok(Builder::from_random_bytes(bytes).into_uuid())
 }
 
 #[cfg(test)]

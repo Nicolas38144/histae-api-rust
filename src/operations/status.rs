@@ -13,7 +13,7 @@ use crate::identity::mobile::sms_safety::{SmsSafetyService, SmsSafetySnapshot};
 use crate::identity::mobile::sweego::SweegoWebhookMetrics;
 use crate::infra::postgres::{Database, DatabaseError, PoolStats, map_sqlx_error};
 use crate::operations::maintenance::{MaintenanceSnapshot, PgMaintenanceStatusRepository};
-use crate::operations::metrics::{DURATION_BUCKETS_MS, OperationalMetrics};
+use crate::operations::metrics::{DURATION_BUCKETS_MS, MAX_FINITE_BUCKET_MS, OperationalMetrics};
 use crate::operations::prometheus::resident_memory_bytes;
 
 #[derive(Clone, Debug, Default)]
@@ -95,12 +95,12 @@ impl PersistentStatus for PgOperationalStatus {
             let mut push = QueueSnapshot::default();
             let mut stores = StoreBillingSnapshot::default();
             for (event_type, status, count, oldest_pending) in rows {
-                accumulate_queue(&mut all, &status, count, oldest_pending);
+                accumulate_queue(&mut all, &status, count, oldest_pending)?;
                 if event_type == "notification.push" {
-                    accumulate_queue(&mut push, &status, count, oldest_pending);
+                    accumulate_queue(&mut push, &status, count, oldest_pending)?;
                 }
                 if event_type.starts_with("billing.store.") {
-                    accumulate_queue(&mut stores.queue, &status, count, oldest_pending);
+                    accumulate_queue(&mut stores.queue, &status, count, oldest_pending)?;
                 }
             }
             let (unacknowledged, stale): (i64, i64) = sqlx::query_as("SELECT count(*) FILTER(WHERE NOT acknowledged),count(*) FILTER(WHERE verified_at<clock_timestamp()-interval '12 hours' AND expires_at>clock_timestamp()) FROM billing_store_subscription WHERE user_id IS NOT NULL AND NOT superseded")
@@ -172,21 +172,31 @@ impl OperationalStatusView {
             })
             .collect::<Vec<_>>();
         routes.sort_by(|left, right| {
-            right["requests"]
-                .as_u64()
-                .cmp(&left["requests"].as_u64())
-                .then_with(|| left["route"].as_str().cmp(&right["route"].as_str()))
+            right
+                .get("requests")
+                .and_then(Value::as_u64)
+                .cmp(&left.get("requests").and_then(Value::as_u64))
+                .then_with(|| {
+                    left.get("route")
+                        .and_then(Value::as_str)
+                        .cmp(&right.get("route").and_then(Value::as_str))
+                })
         });
 
-        let http_totals = metrics.http.iter().fold([0_u64; 6], |mut total, route| {
-            total[0] = total[0].saturating_add(route.requests);
-            total[1] = total[1].saturating_add(route.errors);
-            total[2] = total[2].saturating_add(route.status_401);
-            total[3] = total[3].saturating_add(route.status_403);
-            total[4] = total[4].saturating_add(route.status_429);
-            total[5] = total[5].saturating_add(route.status_5xx);
-            total
-        });
+        // This in-memory telemetry is monotonic. Clamp exhausted counters
+        // instead of wrapping a saturated metric back to zero.
+        let [requests, errors, unauthorized, forbidden, limited, failed] =
+            metrics.http.iter().fold([0_u64; 6], |total, route| {
+                let [requests, errors, unauthorized, forbidden, limited, failed] = total;
+                [
+                    requests.saturating_add(route.requests),
+                    errors.saturating_add(route.errors),
+                    unauthorized.saturating_add(route.status_401),
+                    forbidden.saturating_add(route.status_403),
+                    limited.saturating_add(route.status_429),
+                    failed.saturating_add(route.status_5xx),
+                ]
+            });
 
         let dependencies = metrics
             .dependencies
@@ -236,12 +246,12 @@ impl OperationalStatusView {
                 "memory_rss_bytes": resident_memory_bytes().unwrap_or(0),
             },
             "http": {
-                "requests": http_totals[0],
-                "errors": http_totals[1],
-                "status_401": http_totals[2],
-                "status_403": http_totals[3],
-                "status_429": http_totals[4],
-                "status_5xx": http_totals[5],
+                "requests": requests,
+                "errors": errors,
+                "status_401": unauthorized,
+                "status_403": forbidden,
+                "status_429": limited,
+                "status_5xx": failed,
                 "routes": routes,
             },
             "dependencies": dependencies,
@@ -298,10 +308,16 @@ fn accumulate_queue(
     status: &str,
     count: i64,
     oldest_pending: Option<DateTime<Utc>>,
-) {
+) -> Result<(), DatabaseError> {
+    if count < 0 {
+        return Err(DatabaseError::QueryFailed);
+    }
     match status {
         "pending" => {
-            queue.pending += count;
+            queue.pending = queue
+                .pending
+                .checked_add(count)
+                .ok_or(DatabaseError::QueryFailed)?;
             if let Some(at) = oldest_pending {
                 queue.oldest_pending_at = Some(
                     queue
@@ -310,12 +326,33 @@ fn accumulate_queue(
                 );
             }
         }
-        "processing" => queue.processing += count,
-        "completed" => queue.completed += count,
-        "dead_letter" => queue.dead_letter += count,
-        "discarded" => queue.discarded += count,
-        _ => {}
+        "processing" => {
+            queue.processing = queue
+                .processing
+                .checked_add(count)
+                .ok_or(DatabaseError::QueryFailed)?
+        }
+        "completed" => {
+            queue.completed = queue
+                .completed
+                .checked_add(count)
+                .ok_or(DatabaseError::QueryFailed)?
+        }
+        "dead_letter" => {
+            queue.dead_letter = queue
+                .dead_letter
+                .checked_add(count)
+                .ok_or(DatabaseError::QueryFailed)?
+        }
+        "discarded" => {
+            queue.discarded = queue
+                .discarded
+                .checked_add(count)
+                .ok_or(DatabaseError::QueryFailed)?
+        }
+        _ => return Err(DatabaseError::QueryFailed),
     }
+    Ok(())
 }
 
 fn queue_value(queue: &QueueSnapshot) -> Value {
@@ -395,18 +432,17 @@ fn percentile_upper_bound(buckets: &[u64; 11], total: u64) -> f64 {
     }
     let threshold = (total as f64 * 0.95).ceil() as u64;
     let mut cumulative = 0_u64;
-    for (index, count) in buckets.iter().enumerate() {
+    for (bound, count) in DURATION_BUCKETS_MS.into_iter().zip(buckets) {
         cumulative = cumulative.saturating_add(*count);
         if cumulative >= threshold {
-            let bound = DURATION_BUCKETS_MS[index];
             return if bound.is_finite() {
                 bound
             } else {
-                DURATION_BUCKETS_MS[DURATION_BUCKETS_MS.len() - 2]
+                MAX_FINITE_BUCKET_MS
             };
         }
     }
-    DURATION_BUCKETS_MS[DURATION_BUCKETS_MS.len() - 2]
+    MAX_FINITE_BUCKET_MS
 }
 
 fn system_time(value: SystemTime) -> String {
@@ -432,6 +468,21 @@ mod tests {
             let snapshot = self.snapshot.clone();
             Box::pin(async move { Ok(snapshot) })
         }
+    }
+
+    #[test]
+    fn invalid_queue_rows_and_overflow_are_not_reported_as_success() {
+        let mut queue = empty_queue();
+        accumulate_queue(&mut queue, "pending", i64::MAX, None).unwrap();
+        for (status, count) in [("pending", 1), ("completed", -1), ("unknown", 0)] {
+            assert_eq!(
+                accumulate_queue(&mut queue, status, count, Some(Utc::now())),
+                Err(DatabaseError::QueryFailed)
+            );
+        }
+        assert_eq!(queue.pending, i64::MAX);
+        assert!(queue.oldest_pending_at.is_none());
+        assert_eq!(queue.completed, 0);
     }
 
     fn empty_queue() -> QueueSnapshot {

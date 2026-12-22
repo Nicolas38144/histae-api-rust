@@ -1,3 +1,5 @@
+mod runtime;
+pub use runtime::{diagnostic, run_binary};
 pub mod lifecycle;
 pub use lifecycle::{BootstrapError, TaskSupervisor, wait_for_shutdown_signal};
 

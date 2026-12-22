@@ -93,7 +93,11 @@ impl StoreVerifier {
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| StoreError::Unavailable)?;
-            if bytes.len() + chunk.len() > 131072 {
+            if bytes
+                .len()
+                .checked_add(chunk.len())
+                .is_none_or(|len| len > 131072)
+            {
                 return Err(StoreError::Unavailable);
             }
             bytes.extend_from_slice(&chunk);

@@ -508,10 +508,10 @@ pub fn verify_signature(
         .as_deref()
         .filter(|value| {
             value.len() == 44
-                && value.ends_with('=')
-                && value[..43]
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+                && value.strip_suffix('=').is_some_and(|s| {
+                    s.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+                })
         })
         .ok_or(SweegoWebhookError::InvalidSignature)?;
     let secret_value = secret.expose_secret();

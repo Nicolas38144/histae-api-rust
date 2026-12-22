@@ -80,7 +80,8 @@ impl ReportService {
             }
         }
         let report = ReportRecord {
-            id: Uuid::new_v4(),
+            id: crate::shared::id::v4()
+                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
             reporter_id,
             reported_id: input.reported_user_id,
             match_id: input.match_id,
@@ -114,10 +115,19 @@ impl ReportService {
             return Err(ReportError::InvalidRequest);
         }
         let cursor = decode_cursor(raw_cursor)?;
-        let rows = self.store.list(status, limit + 1, offset, cursor).await?;
+        let rows = self
+            .store
+            .list(
+                status,
+                limit.checked_add(1).ok_or(ReportError::InvalidRequest)?,
+                offset,
+                cursor,
+            )
+            .await?;
         let has_more = rows.len() > limit as usize;
         let next_cursor = if has_more {
-            rows.get(limit as usize - 1)
+            rows.get(..limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.report.id))
                 .transpose()?
         } else {

@@ -54,6 +54,7 @@ impl LifecycleState {
             store_webhook_policy: global_policy.clone(),
             global_policy,
             observer,
+            // Fixed HTTP admission limit, well below Tokio MAX_PERMITS.
             requests: Arc::new(Semaphore::new(MAX_ACTIVE_REQUESTS)),
             callbacks: Arc::new(CallbackSlots::new(
                 MAX_ACTIVE_CALLBACKS_PER_STORE,
@@ -148,7 +149,7 @@ impl TrustedProxies {
 
 fn forwarded_addresses(headers: &HeaderMap) -> Option<Vec<IpAddr>> {
     let value = headers
-        .get(HeaderName::from_static("x-forwarded-for"))?
+        .get(const { HeaderName::from_static("x-forwarded-for") })?
         .to_str()
         .ok()?;
     value
@@ -245,7 +246,11 @@ pub async fn middleware(
     next: Next,
 ) -> Response {
     let started_at = Instant::now();
-    let request_id = request_id(request.headers());
+    let Ok(request_id) = request_id(request.headers()) else {
+        let mut response = ApiError::internal().into_response();
+        apply_security_headers(response.headers_mut(), state.environment);
+        return response;
+    };
     let route = request
         .extensions()
         .get::<RoutedRequest>()
@@ -287,9 +292,12 @@ pub async fn middleware(
         }
     };
     let mut response = if let Some(error) = timeout_error {
-        tokio::time::timeout_at((started_at + MOBILE_WRITE_TIMEOUT).into(), handle)
-            .await
-            .unwrap_or_else(|_| error.into_response())
+        match started_at.checked_add(MOBILE_WRITE_TIMEOUT) {
+            Some(deadline) => tokio::time::timeout_at(deadline.into(), handle)
+                .await
+                .unwrap_or_else(|_| error.into_response()),
+            None => error.into_response(),
+        }
     } else {
         handle.await
     };
@@ -301,13 +309,13 @@ pub async fn middleware(
     {
         response.headers_mut().insert(
             header::CONTENT_TYPE,
-            HeaderValue::from_static("application/json; charset=utf-8"),
+            const { HeaderValue::from_static("application/json; charset=utf-8") },
         );
     }
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         response
             .headers_mut()
-            .insert(HeaderName::from_static("x-request-id"), value);
+            .insert(const { HeaderName::from_static("x-request-id") }, value);
     }
     let pending = PendingObservation {
         observer: Arc::clone(&state.observer),
@@ -434,46 +442,62 @@ impl Drop for ObservedBodyStream {
 }
 
 pub fn apply_security_headers(headers: &mut HeaderMap, environment: Environment) {
-    const VALUES: &[(&str, &str)] = &[
-        ("cache-control", "no-store"),
+    // Compile-time validation of the complete policy, including custom names.
+    static VALUES: [(HeaderName, HeaderValue); 8] = [
         (
-            "content-security-policy",
-            "base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+            HeaderName::from_static("cache-control"),
+            HeaderValue::from_static("no-store"),
         ),
         (
-            "permissions-policy",
-            "camera=(), microphone=(), geolocation=()",
+            HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static("base-uri 'none'; frame-ancestors 'none'; object-src 'none'"),
         ),
-        ("referrer-policy", "no-referrer"),
-        ("x-content-type-options", "nosniff"),
-        ("x-dns-prefetch-control", "off"),
-        ("x-frame-options", "DENY"),
-        ("x-permitted-cross-domain-policies", "none"),
+        (
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static("camera=(), microphone=(), geolocation=()"),
+        ),
+        (
+            HeaderName::from_static("referrer-policy"),
+            HeaderValue::from_static("no-referrer"),
+        ),
+        (
+            HeaderName::from_static("x-content-type-options"),
+            HeaderValue::from_static("nosniff"),
+        ),
+        (
+            HeaderName::from_static("x-dns-prefetch-control"),
+            HeaderValue::from_static("off"),
+        ),
+        (
+            HeaderName::from_static("x-frame-options"),
+            HeaderValue::from_static("DENY"),
+        ),
+        (
+            HeaderName::from_static("x-permitted-cross-domain-policies"),
+            HeaderValue::from_static("none"),
+        ),
     ];
-    for (name, value) in VALUES {
-        headers.insert(
-            HeaderName::from_static(name),
-            HeaderValue::from_static(value),
-        );
+    for (name, value) in &VALUES {
+        headers.insert(name.clone(), value.clone());
     }
     if environment == Environment::Production {
         headers.insert(
             header::STRICT_TRANSPORT_SECURITY,
-            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+            const { HeaderValue::from_static("max-age=31536000; includeSubDomains") },
         );
     }
 }
 
-fn request_id(headers: &HeaderMap) -> String {
+fn request_id(headers: &HeaderMap) -> Result<String, crate::shared::id::IdUnavailable> {
     headers
-        .get(HeaderName::from_static("x-request-id"))
+        .get(const { HeaderName::from_static("x-request-id") })
         .and_then(|value| value.to_str().ok())
         .and_then(|value| Uuid::parse_str(value).ok())
         .filter(|value| {
             value.get_version() == Some(Version::Random) && value.get_variant() == Variant::RFC4122
         })
+        .map_or_else(crate::shared::id::v4, Ok)
         .map(|value| value.hyphenated().to_string())
-        .unwrap_or_else(|| Uuid::new_v4().hyphenated().to_string())
 }
 
 #[cfg(test)]
@@ -520,14 +544,20 @@ mod tests {
             HeaderName::from_static("x-request-id"),
             HeaderValue::from_str(&valid).expect("generated request ID header"),
         );
-        assert_eq!(request_id(&headers), valid.to_ascii_lowercase());
+        assert_eq!(
+            request_id(&headers).expect("request identifier"),
+            valid.to_ascii_lowercase()
+        );
         let mut wrong_version = Uuid::new_v4().to_string();
         wrong_version.replace_range(14..15, "1");
         headers.insert(
             HeaderName::from_static("x-request-id"),
             HeaderValue::from_str(&wrong_version).expect("generated invalid request ID header"),
         );
-        assert_ne!(request_id(&headers), wrong_version);
+        assert_ne!(
+            request_id(&headers).expect("request identifier"),
+            wrong_version
+        );
     }
 
     #[test]

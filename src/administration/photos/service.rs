@@ -37,10 +37,22 @@ impl AdminPhotoService {
             return Err(AdminPhotoError::InvalidRequest);
         }
         let cursor = decode_cursor(raw_cursor)?;
-        let stale_before = self.clock.now() - TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES);
+        let stale_before = self
+            .clock
+            .now()
+            .checked_sub_signed(TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES))
+            .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?;
         let rows = self
             .store
-            .list(filter, stale_before, limit + 1, offset, cursor)
+            .list(
+                filter,
+                stale_before,
+                limit
+                    .checked_add(1)
+                    .ok_or(AdminPhotoError::InvalidRequest)?,
+                offset,
+                cursor,
+            )
             .await?;
         let has_more = rows.len() > limit as usize;
         let photos = rows
@@ -49,7 +61,8 @@ impl AdminPhotoService {
             .map(|row| row.item.clone())
             .collect();
         let next_cursor = if has_more {
-            rows.get(limit as usize - 1)
+            rows.get(..limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.item.photo_id))
                 .transpose()?
         } else {
@@ -76,8 +89,10 @@ impl AdminPhotoService {
             .store
             .reconcile(
                 photo_id,
-                now - TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES),
-                now - TimeDelta::minutes(OUTBOX_LOCK_STALE_MINUTES),
+                now.checked_sub_signed(TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES))
+                    .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?,
+                now.checked_sub_signed(TimeDelta::minutes(OUTBOX_LOCK_STALE_MINUTES))
+                    .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?,
                 admin_id,
                 admin_role,
                 reason,
@@ -155,11 +170,7 @@ fn valid_cursor_timestamp(value: &str) -> bool {
 }
 
 fn canonical_uuid(value: &str, parsed: Uuid) -> bool {
-    value.len() == 36
-        && [8, 13, 18, 23]
-            .iter()
-            .all(|index| value.as_bytes()[*index] == b'-')
-        && parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
+    parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
 }
 
 #[cfg(test)]

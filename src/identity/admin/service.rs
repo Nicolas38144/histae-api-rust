@@ -486,7 +486,11 @@ impl AdminAuthService {
         let cursor = decode_cursor(cursor).map_err(|_| AdminAuthError::InvalidCursor)?;
         let mut rows = self
             .store
-            .auth_events(user_id, limit + 1, cursor)
+            .auth_events(
+                user_id,
+                limit.checked_add(1).ok_or(AdminAuthError::InvalidCursor)?,
+                cursor,
+            )
             .await
             .map_err(internal)?;
         let has_more = rows.len() > limit as usize;
@@ -516,7 +520,7 @@ impl AdminAuthService {
         let mut secret = [0_u8; 32];
         random_fill(&mut secret).map_err(|_| AdminAuthError::Internal)?;
         let encoded = URL_SAFE_NO_PAD.encode(secret);
-        let bootstrap_id = Uuid::new_v4();
+        let bootstrap_id = crate::shared::id::v4().map_err(|_| AdminAuthError::Internal)?;
         let expires_at = add_duration(Utc::now(), self.config.bootstrap_ttl)?;
         if !self
             .store

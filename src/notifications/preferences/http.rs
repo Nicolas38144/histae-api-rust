@@ -66,7 +66,7 @@ impl ApiDto for MuteBody {
             (_, None) => true,
             (true, Some(until)) => {
                 let now = Utc::now();
-                until > now && until <= now + Duration::days(31)
+                until > now && until.signed_duration_since(now) <= Duration::days(31)
             }
         }
     }

@@ -131,7 +131,7 @@ impl PgNotificationRepository {
                          )
                          SELECT id, session_id, platform, app_version, created_at, last_used_at, language FROM registered",
                     )
-                    .bind(Uuid::new_v4())
+                    .bind(crate::shared::id::v4().map_err(|_|crate::infra::postgres::DatabaseError::IdentifierUnavailable)?)
                     .bind(user_id)
                     .bind(session_id)
                     .bind(registration.token)

@@ -219,8 +219,18 @@ impl MobileAuthService {
         limit: u32,
         raw_cursor: Option<&str>,
     ) -> Result<MobileSessionPage, MobileAuthError> {
+        if limit == 0 {
+            return Err(MobileAuthError::InvalidCursor);
+        }
         let cursor = decode_cursor(raw_cursor).map_err(|_| MobileAuthError::InvalidCursor)?;
-        let mut rows = self.sessions.list(user_id, limit + 1, cursor).await?;
+        let mut rows = self
+            .sessions
+            .list(
+                user_id,
+                limit.checked_add(1).ok_or(MobileAuthError::InvalidCursor)?,
+                cursor,
+            )
+            .await?;
         let has_more = rows.len() > limit as usize;
         if has_more {
             rows.truncate(limit as usize);

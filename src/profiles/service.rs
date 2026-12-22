@@ -47,6 +47,7 @@ pub enum ProfileError {
     AccountNotFound,
     Database(DatabaseError),
     PhotoUrlUnavailable,
+    ModerationUnavailable,
 }
 
 impl From<DatabaseError> for ProfileError {
@@ -132,7 +133,9 @@ impl ProfileService {
         let bio_moderation = bio
             .as_deref()
             .filter(|value| !value.is_empty())
-            .map(|value| self.moderator.analyze(value));
+            .map(|value| self.moderator.analyze(value))
+            .transpose()
+            .map_err(|_| ProfileError::ModerationUnavailable)?;
         Ok(super::domain::Biography {
             value: bio,
             moderation: bio_moderation,

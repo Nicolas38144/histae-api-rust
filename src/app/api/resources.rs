@@ -27,6 +27,8 @@ pub(super) struct ApiResources {
 
 impl ApiResources {
     pub(super) async fn connect(config: &AppConfig) -> Result<Self, &'static str> {
+        crate::moderation::text::TextModerator::validate_rules()
+            .map_err(|_| "invalid_moderation_rules")?;
         let metrics = Arc::new(OperationalMetrics::new());
         let database = Database::connect(&config.postgres)
             .await

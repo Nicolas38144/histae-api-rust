@@ -1109,3 +1109,20 @@ async fn tcp_peer_cannot_spoof_a_trusted_loopback_proxy_and_has_its_own_quota() 
     let _ = stop.send(());
     server.await.expect("server task");
 }
+
+#[test]
+fn cors_rejects_wildcards_before_constructing_the_router() {
+    let (readiness, _) = readiness(None);
+    let state = HttpState::new(
+        readiness,
+        Environment::Test,
+        &TrustProxy::Disabled,
+        &["*".to_owned()],
+        RateLimiter::memory(&hash_key()),
+        policy(100),
+    );
+    assert!(matches!(
+        state,
+        Err(histae_api_rust::http::router::HttpBuildError::InvalidCorsOrigin)
+    ));
+}

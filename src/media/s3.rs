@@ -11,6 +11,7 @@ use url::Url;
 use super::storage::{ObjectStorageError, PhotoObjectStorage, StorageFuture};
 use crate::config::ObjectStorageConfig;
 use crate::http::health::{DependencyProbe, ProbeFuture, WebauthnError};
+use crate::infra::crypto::hex_lower as hex;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ATTEMPTS: u8 = 3;
@@ -120,7 +121,9 @@ impl S3ObjectStorage {
         headers.insert("x-amz-date", now.format("%Y%m%dT%H%M%SZ").to_string());
         let authorization = self.authorization(&method, &url, &headers, &payload_hash, now)?;
 
-        let deadline = Instant::now() + REQUEST_TIMEOUT;
+        let deadline = Instant::now()
+            .checked_add(REQUEST_TIMEOUT)
+            .ok_or(ObjectStorageError)?;
         for attempt in 1..=MAX_ATTEMPTS {
             let mut request = self.client.request(method.clone(), url.clone());
             for (name, value) in &headers {
@@ -325,15 +328,6 @@ fn hmac(key: &[u8], value: &[u8]) -> Result<Vec<u8>, ObjectStorageError> {
     let mut signer = Hmac::<Sha256>::new_from_slice(key).map_err(|_| ObjectStorageError)?;
     signer.update(value);
     Ok(signer.finalize().into_bytes().to_vec())
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    let mut value = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(&mut value, "{byte:02x}");
-    }
-    value
 }
 
 #[cfg(test)]

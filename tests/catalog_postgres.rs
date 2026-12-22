@@ -192,7 +192,9 @@ async fn catalogs_preserve_order_atomic_replacement_counts_and_cascades()
                     vec![PreparedProfileAnswer {
                         question_id: question_ids[0],
                         answer: "Réponse pour un profil absent".to_owned(),
-                        moderation: TextModerator.analyze("Réponse pour un profil absent"),
+                        moderation: TextModerator
+                            .analyze("Réponse pour un profil absent")
+                            .expect("valid moderation rules"),
                     }],
                 )
                 .await?,
@@ -203,18 +205,24 @@ async fn catalogs_preserve_order_atomic_replacement_counts_and_cascades()
         let answers = vec![
             PreparedProfileAnswer {
                 question_id: question_ids[1],
-                moderation: TextModerator.analyze(&long_answer),
+                moderation: TextModerator
+                    .analyze(&long_answer)
+                    .expect("valid moderation rules"),
                 answer: long_answer.clone(),
             },
             PreparedProfileAnswer {
                 question_id: question_ids[0],
                 answer: "Contacte moi à alice@example.com".to_owned(),
-                moderation: TextModerator.analyze("Contacte moi à alice@example.com"),
+                moderation: TextModerator
+                    .analyze("Contacte moi à alice@example.com")
+                    .expect("valid moderation rules"),
             },
             PreparedProfileAnswer {
                 question_id: question_ids[2],
                 answer: "Troisième réponse ordonnée".to_owned(),
-                moderation: TextModerator.analyze("Troisième réponse ordonnée"),
+                moderation: TextModerator
+                    .analyze("Troisième réponse ordonnée")
+                    .expect("valid moderation rules"),
             },
         ];
         assert_eq!(
@@ -248,7 +256,8 @@ async fn catalogs_preserve_order_atomic_replacement_counts_and_cascades()
                         question_id: missing_question,
                         answer: "Cette réponse ne doit pas remplacer les autres".to_owned(),
                         moderation: TextModerator
-                            .analyze("Cette réponse ne doit pas remplacer les autres"),
+                            .analyze("Cette réponse ne doit pas remplacer les autres")
+                            .expect("valid moderation rules"),
                     }],
                 )
                 .await?,

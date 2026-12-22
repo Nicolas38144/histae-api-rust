@@ -174,7 +174,8 @@ impl DiscoveryRepository for FakeRepository {
                     now,
                     ready,
                     LocationPolicy::default(),
-                ),
+                )
+                .expect("valid observation deadline"),
             })
         })
     }

@@ -8,20 +8,26 @@ use crate::profiles::domain::{AutomatedModerationDecision, ModerationReason, Mod
 
 pub const TEXT_MODERATION_POLICY_VERSION: &str = "text_rules_v2_multilingual";
 
-static WORDS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[a-z0-9]+").unwrap_or_else(|_| unreachable!()));
-static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
-    javascript_regex(r"\b[a-z0-9._%+-]+\s*(?:@|\bat\b)\s*[a-z0-9.-]+\.[a-z]{2,}\b")
-});
-static URL: LazyLock<Regex> = LazyLock::new(|| {
-    javascript_regex(r"(?:https?://|www\.|\b[a-z0-9-]+\.(?:com|fr|es|it|uk|net|org|io)\b)")
-});
-static SOCIAL_HANDLE: LazyLock<Regex> =
-    LazyLock::new(|| javascript_regex(r"(?:^|\s)@[a-z0-9._-]{3,32}\b"));
-static PHONE: LazyLock<Regex> = LazyLock::new(|| javascript_regex(r"(?:\+?\d[\s().-]*){8,}"));
-static SPAM_ACTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:contact|dm|ajoute|rejoins|gagne|gratuit|promo|join|win|free|anade|unete|gana|gratis|aggiungi|unisciti|vinci|gratuito)")
-        .unwrap_or_else(|_| unreachable!())
+struct Rules {
+    words: Regex,
+    contact: [Regex; 4],
+    spam_action: Regex,
+}
+static RULES: LazyLock<Result<Rules, regex::Error>> = LazyLock::new(|| {
+    Ok(Rules {
+        words: Regex::new(r"[a-z0-9]+")?,
+        contact: [
+            javascript_regex(r"\b[a-z0-9._%+-]+\s*(?:@|\bat\b)\s*[a-z0-9.-]+\.[a-z]{2,}\b")?,
+            javascript_regex(
+                r"(?:https?://|www\.|\b[a-z0-9-]+\.(?:com|fr|es|it|uk|net|org|io)\b)",
+            )?,
+            javascript_regex(r"(?:^|\s)@[a-z0-9._-]{3,32}\b")?,
+            javascript_regex(r"(?:\+?\d[\s().-]*){8,}")?,
+        ],
+        spam_action: Regex::new(
+            r"(?:contact|dm|ajoute|rejoins|gagne|gratuit|promo|join|win|free|anade|unete|gana|gratis|aggiungi|unisciti|vinci|gratuito)",
+        )?,
+    })
 });
 
 const INSULTS: &[&str] = &[
@@ -66,12 +72,12 @@ const INSULTS: &[&str] = &[
 
 // ECMAScript /u (without /i): word boundaries and digits are ASCII, but
 // whitespace includes BOM and excludes U+0085. These are static patterns.
-fn javascript_regex(pattern: &str) -> Regex {
+fn javascript_regex(pattern: &str) -> Result<Regex, regex::Error> {
     let pattern = pattern
         .replace(r"\b", r"(?-u:\b)")
         .replace(r"\d", "[0-9]")
         .replace(r"\s", r"[\u{0009}-\u{000d}\u{0020}\u{00a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]");
-    Regex::new(&pattern).unwrap_or_else(|_| unreachable!("static moderation pattern"))
+    Regex::new(&pattern)
 }
 const SEXUAL_TERMS: &[&str] = &[
     "baise",
@@ -131,27 +137,36 @@ const SPAM_TERMS: &[&str] = &[
 pub struct TextModerator;
 
 impl TextModerator {
-    pub fn analyze(self, value: &str) -> AutomatedModerationDecision {
+    #[cfg(feature = "webauthn-probe")]
+    pub(crate) fn validate_rules() -> Result<(), &'static regex::Error> {
+        RULES.as_ref().map(|_| ())
+    }
+    pub fn analyze(
+        self,
+        value: &str,
+    ) -> Result<AutomatedModerationDecision, &'static regex::Error> {
+        let rules = RULES.as_ref()?;
         let normalized = normalize_for_rules(value);
-        let words = WORDS
+        let words = rules
+            .words
             .find_iter(&normalized)
             .map(|word| word.as_str())
             .collect::<Vec<_>>();
         let word_set = words.iter().copied().collect::<HashSet<_>>();
         let mut reasons = Vec::new();
-        if looks_like_spam(&normalized, &words, &word_set) {
+        if looks_like_spam(&normalized, &words, &word_set, &rules.spam_action) {
             reasons.push(ModerationReason::Spam);
         }
         if contains_any(&word_set, INSULTS) {
             reasons.push(ModerationReason::Insult);
         }
-        if contains_personal_contact(&normalized) {
+        if rules.contact.iter().any(|r| r.is_match(&normalized)) {
             reasons.push(ModerationReason::PersonalContact);
         }
         if contains_any(&word_set, SEXUAL_TERMS) {
             reasons.push(ModerationReason::SexualContent);
         }
-        AutomatedModerationDecision {
+        Ok(AutomatedModerationDecision {
             status: if reasons.is_empty() {
                 ModerationStatus::Approved
             } else {
@@ -159,7 +174,7 @@ impl TextModerator {
             },
             reasons,
             policy_version: TEXT_MODERATION_POLICY_VERSION,
-        }
+        })
     }
 }
 
@@ -175,19 +190,28 @@ fn contains_any(words: &HashSet<&str>, candidates: &[&str]) -> bool {
     candidates.iter().any(|candidate| words.contains(candidate))
 }
 
-fn looks_like_spam(value: &str, words: &[&str], word_set: &HashSet<&str>) -> bool {
+fn looks_like_spam(
+    value: &str,
+    words: &[&str],
+    word_set: &HashSet<&str>,
+    spam_action: &Regex,
+) -> bool {
     let mut counts = HashMap::new();
     for word in words {
-        *counts.entry(*word).or_insert(0_usize) += 1;
+        let count = counts.entry(*word).or_insert(0_u8);
+        // Only the threshold matters. Stop before any count exceeds five.
+        *count = count.saturating_add(1);
+        if *count >= 5 {
+            return true;
+        }
     }
     has_repeated_character_run(value, 8)
-        || counts.values().any(|count| *count >= 5)
-        || (contains_any(word_set, SPAM_TERMS) && SPAM_ACTION.is_match(value))
+        || (contains_any(word_set, SPAM_TERMS) && spam_action.is_match(value))
 }
 
 fn has_repeated_character_run(value: &str, minimum: usize) -> bool {
     let mut previous = None;
-    let mut count = 0;
+    let mut count = 0_usize;
     for current in value.chars() {
         if matches!(current, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
             previous = None;
@@ -195,7 +219,8 @@ fn has_repeated_character_run(value: &str, minimum: usize) -> bool {
             continue;
         }
         if previous == Some(current) {
-            count += 1;
+            // Once the threshold is reached no larger count changes the decision.
+            count = count.saturating_add(1);
         } else {
             previous = Some(current);
             count = 1;
@@ -205,13 +230,6 @@ fn has_repeated_character_run(value: &str, minimum: usize) -> bool {
         }
     }
     false
-}
-
-fn contains_personal_contact(value: &str) -> bool {
-    EMAIL.is_match(value)
-        || URL.is_match(value)
-        || SOCIAL_HANDLE.is_match(value)
-        || PHONE.is_match(value)
 }
 
 #[cfg(test)]
@@ -227,7 +245,10 @@ mod tests {
             "J’aime voyager et cuisiner.",
         ] {
             assert_eq!(
-                TextModerator.analyze(text).status,
+                TextModerator
+                    .analyze(text)
+                    .expect("valid moderation rules")
+                    .status,
                 ModerationStatus::Approved,
                 "{text}"
             );
@@ -245,7 +266,11 @@ mod tests {
             ("ciao, sésso", ModerationReason::SexualContent),
         ] {
             assert!(
-                TextModerator.analyze(text).reasons.contains(&reason),
+                TextModerator
+                    .analyze(text)
+                    .expect("valid moderation rules")
+                    .reasons
+                    .contains(&reason),
                 "{text}"
             );
         }
@@ -260,7 +285,10 @@ mod tests {
             "01\u{feff}23 45 67 89",
         ] {
             assert_eq!(
-                TextModerator.analyze(text).reasons,
+                TextModerator
+                    .analyze(text)
+                    .expect("valid moderation rules")
+                    .reasons,
                 vec![ModerationReason::PersonalContact],
                 "{text:?}"
             );
@@ -271,7 +299,10 @@ mod tests {
             "hello\u{0085}@contact",
         ] {
             assert_eq!(
-                TextModerator.analyze(text).status,
+                TextModerator
+                    .analyze(text)
+                    .expect("valid moderation rules")
+                    .status,
                 ModerationStatus::Approved,
                 "{text:?}"
             );
@@ -280,8 +311,9 @@ mod tests {
 
     #[test]
     fn preserves_reason_order_and_nfkd_matching() {
-        let result =
-            TextModerator.analyze("PROMO crypto contacte moi, crétin: test@example.com sexe");
+        let result = TextModerator
+            .analyze("PROMO crypto contacte moi, crétin: test@example.com sexe")
+            .expect("valid moderation rules");
         assert_eq!(result.status, ModerationStatus::Pending);
         assert_eq!(
             result.reasons,
@@ -296,7 +328,9 @@ mod tests {
 
     #[test]
     fn approves_text_without_a_rule_match() {
-        let result = TextModerator.analyze("Curieuse et voyageuse.");
+        let result = TextModerator
+            .analyze("Curieuse et voyageuse.")
+            .expect("valid moderation rules");
         assert_eq!(result.status, ModerationStatus::Approved);
         assert!(result.reasons.is_empty());
         assert_eq!(result.policy_version, TEXT_MODERATION_POLICY_VERSION);
@@ -305,7 +339,10 @@ mod tests {
     #[test]
     fn detects_the_javascript_eight_character_spam_run_without_regex_backreferences() {
         assert_eq!(
-            TextModerator.analyze("heyyyyyyyy").reasons,
+            TextModerator
+                .analyze("heyyyyyyyy")
+                .expect("valid moderation rules")
+                .reasons,
             vec![ModerationReason::Spam]
         );
     }

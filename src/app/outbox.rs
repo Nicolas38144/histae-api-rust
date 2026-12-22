@@ -84,7 +84,8 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
     let photo_store: Arc<dyn PhotoStore> = photos.clone();
     let photo_handler = Arc::new(PhotoDeletionHandler::new(photo_store, Arc::clone(&storage)));
     let push_store = Arc::new(PgNotificationDeliveryStore::new(database.clone()));
-    let push_sender = Arc::new(PushService::new(config.push.clone()));
+    let push_sender =
+        Arc::new(PushService::new(config.push.clone()).map_err(|_| "push_client_invalid")?);
     let push_handler = Arc::new(NotificationPushHandler::new(push_store, push_sender));
     let erasure_store = Arc::new(PgErasureRepository::new(database.clone()));
     let erasure = Arc::new(ErasureService::new(
@@ -119,7 +120,8 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
         dispatcher,
         tracker,
         OutboxWorkerConfig::from_workloads(&config.workloads),
-    );
+    )
+    .map_err(|e| e.safe_code())?;
     let _ = logging::info("outbox_worker_started", &[]);
     let mut supervisor = TaskSupervisor::new(WORKER_DRAIN_TIMEOUT);
     let cancellation = supervisor.cancellation_token();

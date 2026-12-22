@@ -109,7 +109,7 @@ impl PhoneKey {
         let phone = canonical_phone(phone)?;
         Ok(Self {
             hash: hmac_sha256(&phone, key).map_err(|_| PolicyError::Unavailable)?,
-            hint: format!("+33……{}", &phone[phone.len() - 4..]),
+            hint: format!("+33……{}", phone.get(8..).ok_or(PolicyError::Invalid)?),
         })
     }
 }

@@ -1,23 +1,31 @@
+use std::io::Write as _;
 use std::{env, fs, process::ExitCode, time::Duration};
 
 use histae_api_rust::contract::{
     ContractCorpus, DEFAULT_MAX_RESPONSE_BYTES, RunConfig, Target, run_corpus,
 };
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    histae_api_rust::app::run_binary(start())
+}
+
+async fn start() -> ExitCode {
     match execute().await {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(message) => {
-            eprintln!("contract_compare_failed code={message}");
+            histae_api_rust::app::diagnostic(&format!("contract_compare_failed code={message}"));
             ExitCode::from(2)
         }
     }
 }
 
 async fn execute() -> Result<bool, &'static str> {
-    let arguments = Arguments::parse(env::args().skip(1))?;
+    let args = env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string().map_err(|_| "invalid_argument"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let arguments = Arguments::parse(args.into_iter())?;
     let source = fs::read_to_string(&arguments.corpus).map_err(|_| "corpus_read_failed")?;
     let corpus: ContractCorpus =
         serde_json::from_str(&source).map_err(|_| "corpus_parse_failed")?;
@@ -46,7 +54,7 @@ async fn execute() -> Result<bool, &'static str> {
     .await
     .map_err(|_| "contract_run_failed")?;
     let output = serde_json::to_string_pretty(&report).map_err(|_| "report_serialize_failed")?;
-    println!("{output}");
+    writeln!(std::io::stdout().lock(), "{output}").map_err(|_| "report_write_failed")?;
     Ok(report.passed)
 }
 

@@ -3,14 +3,25 @@ use histae_api_rust::{
     operations::logging::{self, SafeLogValue},
 };
 use std::process::ExitCode;
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    histae_api_rust::app::run_binary(start())
+}
+
+async fn start() -> ExitCode {
     if logging::init().is_err() {
         return ExitCode::FAILURE;
     }
     let arguments = std::env::args_os().skip(1).collect::<Vec<_>>();
     if arguments == [std::ffi::OsString::from("--help")] {
-        println!("Usage: phone-blocklist-sync [--check-config]");
+        use std::io::Write as _;
+        if writeln!(
+            std::io::stdout().lock(),
+            "Usage: phone-blocklist-sync [--check-config]"
+        )
+        .is_err()
+        {
+            return ExitCode::FAILURE;
+        }
         return ExitCode::SUCCESS;
     }
     let check = arguments == [std::ffi::OsString::from("--check-config")];

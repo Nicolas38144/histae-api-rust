@@ -513,7 +513,7 @@ async fn insert_session(
     token: &NewRefreshToken,
     review_cycle_hash: Option<&str>,
 ) -> Result<MobileSessionIdentity, DatabaseError> {
-    let session_id = random_uuid_v4();
+    let session_id = crate::shared::id::v4().map_err(|_| DatabaseError::IdentifierUnavailable)?;
     let inserted = sqlx::query(
         "INSERT INTO refresh_token_family
          (id, user_id, created_at, last_refreshed_at, expires_at, review_cycle_hash)
@@ -621,8 +621,4 @@ async fn revoke_families(
 
 fn same_hash(stored: &str, supplied: &str) -> bool {
     stored.as_bytes().ct_eq(supplied.as_bytes()).into()
-}
-
-fn random_uuid_v4() -> Uuid {
-    Uuid::new_v4()
 }

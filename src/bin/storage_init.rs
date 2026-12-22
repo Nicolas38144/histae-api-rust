@@ -9,8 +9,11 @@ enum BucketOperation {
     Create,
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    histae_api_rust::app::run_binary(start())
+}
+
+async fn start() -> ExitCode {
     if logging::init().is_err() {
         return ExitCode::FAILURE;
     }

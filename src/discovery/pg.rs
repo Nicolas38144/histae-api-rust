@@ -158,7 +158,8 @@ impl DiscoveryRepository for PgDiscoveryRepository {
                     row.try_get("checked_at").map_err(map_sqlx_error)?,
                     has_location_consent,
                     self.location,
-                ),
+                )
+                .ok_or(DiscoveryStoreError::InvalidStoredData)?,
             })
         })
     }
@@ -275,7 +276,7 @@ async fn swipe_on(
     let pair = [actor_id, target_id];
     let accounts=sqlx::query_scalar::<_,Uuid>("SELECT user_id FROM user_account
                 WHERE user_id=ANY($1) AND deleted_at IS NULL AND NOT is_banned ORDER BY user_id FOR NO KEY UPDATE")
-                .bind(&pair[..]).fetch_all(&mut *connection).await.map_err(map_sqlx_error)?;
+                .bind(pair.as_slice()).fetch_all(&mut *connection).await.map_err(map_sqlx_error)?;
     if accounts.len() != 2 {
         return Err(DiscoveryStoreError::CandidateNotFound);
     }
@@ -288,7 +289,7 @@ async fn swipe_on(
         "SELECT 1 FROM swipe_decision WHERE actor_id=ANY($1) AND target_id=ANY($1) ORDER BY actor_id,target_id FOR UPDATE",
     ] {
         sqlx::query(query)
-            .bind(&pair[..])
+            .bind(pair.as_slice())
             .execute(&mut *connection)
             .await
             .map_err(map_sqlx_error)?;
@@ -336,11 +337,14 @@ async fn swipe_on(
         row
     } else {
         let row = MatchRecord {
-            id: Uuid::new_v4(),
+            id: crate::shared::id::v4()
+                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
             user1_id: actor_id.min(target_id),
             user2_id: actor_id.max(target_id),
             status: MatchStatus::Active,
-            expires_at: now + TimeDelta::hours(MATCH_WINDOW_HOURS),
+            expires_at: now
+                .checked_add_signed(TimeDelta::hours(MATCH_WINDOW_HOURS))
+                .ok_or(DiscoveryStoreError::InvalidStoredData)?,
             purge_after: None,
             continuation_initiator_id: None,
             created_at: now,
@@ -366,7 +370,7 @@ async fn record_decision(
               VALUES ($1,$2,$3,$4,$5) ON CONFLICT (actor_id,target_id) DO UPDATE
               SET decision=excluded.decision,swiped_at=excluded.swiped_at,expires_at=excluded.expires_at
               WHERE swipe_decision.expires_at<=excluded.swiped_at RETURNING decision")
-              .bind(actor_id).bind(target_id).bind(decision.as_str()).bind(now).bind(now+TimeDelta::days(SWIPE_RETENTION_DAYS))
+              .bind(actor_id).bind(target_id).bind(decision.as_str()).bind(now).bind(now.checked_add_signed(TimeDelta::days(SWIPE_RETENTION_DAYS)).ok_or(DiscoveryStoreError::InvalidStoredData)?)
               .fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
     let created = stored.is_some();
     let stored = match stored {

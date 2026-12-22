@@ -84,7 +84,10 @@ pub(super) async fn lock_available_match(
     if record.status == MatchStatus::AwaitingContinuation && record.expires_at <= now {
         sqlx::query("UPDATE match_init SET status = 'expired', purge_after = $2 WHERE id = $1")
             .bind(match_id)
-            .bind(now + TimeDelta::days(MATCH_PURGE_DAYS))
+            .bind(
+                now.checked_add_signed(TimeDelta::days(MATCH_PURGE_DAYS))
+                    .ok_or(DatabaseError::QueryFailed)?,
+            )
             .execute(&mut *connection)
             .await
             .map_err(|error| MatchStoreError::Database(map_sqlx_error(error)))?;

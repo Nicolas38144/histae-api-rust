@@ -1,6 +1,17 @@
 use serde::{Deserialize, Deserializer, de::Error as _};
 use uuid::{Uuid, Variant};
 
+pub(crate) fn decode_hex_key(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64 || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut key = [0; 32];
+    for (slot, pair) in key.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+        *slot = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(key)
+}
+
 /// The textual shape accepted by validator.js `isUUID(value, 'all')`.
 pub fn uuid_all(value: Uuid) -> bool {
     value.is_nil()
@@ -69,6 +80,19 @@ pub fn deserialize_query_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn key_decoding_rejects_malformed_and_non_ascii_input() {
+        assert_eq!(decode_hex_key(&"aF".repeat(32)), Some([0xaf; 32]));
+        for value in [
+            String::new(),
+            "a".repeat(63),
+            "gg".repeat(32),
+            "é".repeat(32),
+        ] {
+            assert!(decode_hex_key(&value).is_none());
+        }
+    }
+
     #[test]
     fn uuid_shape_is_canonical_and_preserves_nil_and_max() {
         for id in [Uuid::new_v4(), Uuid::nil(), Uuid::max()] {

@@ -1,0 +1,11 @@
+# Used only with --lib --bins. Assertions and fixtures remain valid in tests.
+disallowed-macros = [
+    "std::assert", "std::assert_eq", "std::assert_ne",
+    "std::debug_assert", "std::debug_assert_eq", "std::debug_assert_ne",
+]
+disallowed-methods = [
+    "std::env::args", "std::env::vars",
+    "std::panic::resume_unwind", "std::process::abort",
+    "std::cell::RefCell::borrow", "std::cell::RefCell::borrow_mut",
+    "uuid::Uuid::new_v4", "uuid::Uuid::now_v7", "reqwest::Client::new",
+]

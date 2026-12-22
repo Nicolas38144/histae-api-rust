@@ -200,7 +200,7 @@ pub async fn import_report(
                 if role.as_deref() != Some("superadmin") {
                     return Err(FinanceImportError::Forbidden);
                 }
-                let mut changed = 0;
+                let mut changed = false;
                 for row in body.rows {
                     let result = sqlx::query(IMPORT_ROW_SQL)
                         .bind(body.provider.as_str())
@@ -217,9 +217,9 @@ pub async fn import_report(
                     if result.rows_affected() != 1 {
                         return Err(FinanceImportError::Conflict);
                     }
-                    changed += 1;
+                    changed = true;
                 }
-                if changed > 0 {
+                if changed {
                     sqlx::query(AUDIT_IMPORT_SQL)
                         .bind(actor)
                         .execute(connection)

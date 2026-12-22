@@ -23,7 +23,9 @@ pub(crate) fn strict_birthdate(value: &str) -> Option<NaiveDate> {
 }
 
 pub(crate) fn is_adult(birthdate: NaiveDate, today: NaiveDate) -> bool {
-    let threshold_year = today.year() - 18;
+    let Some(threshold_year) = today.year().checked_sub(18) else {
+        return false;
+    };
     birthdate.year() < threshold_year
         || (birthdate.year() == threshold_year
             && (birthdate.month(), birthdate.day()) <= (today.month(), today.day()))

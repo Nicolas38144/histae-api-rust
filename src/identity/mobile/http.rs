@@ -172,8 +172,10 @@ async fn send_otp(
             "otp_rate_limit_exceeded",
         )
         .await?;
-    let idempotency_key =
-        single_header(&headers, header::HeaderName::from_static("idempotency-key"));
+    let idempotency_key = single_header(
+        &headers,
+        const { header::HeaderName::from_static("idempotency-key") },
+    );
     // Invalid inputs and queued requests consume the same quotas independently
     // of whether an account exists. Eligibility is never queried here.
     let id = OtpService::parse_idempotency_key(idempotency_key.as_deref()).map_err(otp_error)?;
@@ -302,9 +304,15 @@ async fn sweego_webhook(
         )
         .await?;
     let webhook_headers = SweegoWebhookHeaders {
-        id: single_header(&headers, HeaderName::from_static("webhook-id")),
-        timestamp: single_header(&headers, HeaderName::from_static("webhook-timestamp")),
-        signature: single_header(&headers, HeaderName::from_static("webhook-signature")),
+        id: single_header(&headers, const { HeaderName::from_static("webhook-id") }),
+        timestamp: single_header(
+            &headers,
+            const { HeaderName::from_static("webhook-timestamp") },
+        ),
+        signature: single_header(
+            &headers,
+            const { HeaderName::from_static("webhook-signature") },
+        ),
     };
     state
         .webhooks
@@ -549,7 +557,7 @@ async fn refresh(
             "refresh_rate_limit_exceeded",
         )
         .await?;
-    let key_name = HeaderName::from_static("idempotency-key");
+    let key_name = const { HeaderName::from_static("idempotency-key") };
     let attempt = if headers.contains_key(&key_name) {
         let raw = single_header(&headers, key_name);
         Some(OtpService::parse_idempotency_key(raw.as_deref()).map_err(otp_error)?)

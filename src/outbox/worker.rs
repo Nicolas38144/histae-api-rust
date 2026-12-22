@@ -174,16 +174,16 @@ impl OutboxWorker {
         dispatcher: Arc<dyn OutboxDispatcher>,
         tracker: MaintenanceTracker,
         config: OutboxWorkerConfig,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, DatabaseError> {
+        Ok(Self {
             store,
             dispatcher,
             tracker,
             config,
-            worker_id: Uuid::new_v4(),
+            worker_id: crate::shared::id::v4().map_err(|_| DatabaseError::IdentifierUnavailable)?,
             last_purge_at: None,
             last_status_at: None,
-        }
+        })
     }
 
     pub async fn run_once(
@@ -236,10 +236,30 @@ impl OutboxWorker {
         let mut first_error = None;
         for outcome in outcomes {
             match outcome {
-                Ok(ProcessResult::Completed) => result.completed += 1,
-                Ok(ProcessResult::Deferred) => result.deferred += 1,
-                Ok(ProcessResult::Retried) => result.retried += 1,
-                Ok(ProcessResult::DeadLettered) => result.dead_lettered += 1,
+                Ok(ProcessResult::Completed) => {
+                    result.completed = result
+                        .completed
+                        .checked_add(1)
+                        .ok_or(DatabaseError::QueryFailed)?
+                }
+                Ok(ProcessResult::Deferred) => {
+                    result.deferred = result
+                        .deferred
+                        .checked_add(1)
+                        .ok_or(DatabaseError::QueryFailed)?
+                }
+                Ok(ProcessResult::Retried) => {
+                    result.retried = result
+                        .retried
+                        .checked_add(1)
+                        .ok_or(DatabaseError::QueryFailed)?
+                }
+                Ok(ProcessResult::DeadLettered) => {
+                    result.dead_lettered = result
+                        .dead_lettered
+                        .checked_add(1)
+                        .ok_or(DatabaseError::QueryFailed)?
+                }
                 Ok(ProcessResult::NoChange) => {}
                 Err(error) if first_error.is_none() => first_error = Some(error),
                 Err(_) => {}
@@ -282,7 +302,8 @@ impl OutboxWorker {
                     MaintenanceJobName::Outbox,
                     async { self.run_once(now).await.map(Some) },
                     |result| MaintenanceProgress {
-                        processed_count: u64::from(result.claimed) + result.purged,
+                        // Progress counters report the largest representable value on overflow.
+                        processed_count: u64::from(result.claimed).saturating_add(result.purged),
                         batch_count: 1_u32.saturating_add(result.purge_batches),
                         work_remaining: result.work_remaining,
                     },
@@ -326,8 +347,10 @@ impl OutboxWorker {
                 .store
                 .purge_resolved(before, self.config.purge_batch_size)
                 .await?;
-            purged = purged.saturating_add(last_batch_size);
-            batches += 1;
+            purged = purged
+                .checked_add(last_batch_size)
+                .ok_or(DatabaseError::QueryFailed)?;
+            batches = batches.checked_add(1).ok_or(DatabaseError::QueryFailed)?;
             if last_batch_size < u64::from(self.config.purge_batch_size) {
                 return Ok(PurgeResult {
                     purged,
@@ -376,7 +399,10 @@ async fn process_event(
         }
         let dispatch = dispatcher.dispatch(&event, worker_id);
         tokio::pin!(dispatch);
-        let interval = (lease / 3).max(Duration::from_millis(1));
+        let interval = lease
+            .checked_div(3)
+            .ok_or_else(|| DispatchFailure::transient("invalid_lease"))?
+            .max(Duration::from_millis(1));
         let outcome = loop {
             tokio::select! {
                 result=&mut dispatch => break result?,
@@ -412,11 +438,11 @@ async fn process_event(
         Ok(result) => return Ok(result),
         Err(failure) => failure,
     };
+    let delay = TimeDelta::from_std(retry_delay(event.attempts, max_retry_delay))
+        .map_err(|_| DatabaseError::QueryFailed)?;
     let retry_at = Utc::now()
-        + TimeDelta::milliseconds(
-            i64::try_from(retry_delay(event.attempts, max_retry_delay).as_millis())
-                .map_err(|_| DatabaseError::QueryFailed)?,
-        );
+        .checked_add_signed(delay)
+        .ok_or(DatabaseError::QueryFailed)?;
     let retry = store
         .reschedule(
             event.id,
@@ -715,6 +741,7 @@ mod tests {
             MaintenanceTracker::new(Arc::new(NullMaintenanceStore)),
             config,
         )
+        .expect("worker identifier")
     }
 
     #[tokio::test]

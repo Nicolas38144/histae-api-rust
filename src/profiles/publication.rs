@@ -449,7 +449,12 @@ async fn history_page(
     let limit = page.limit.unwrap_or(20);
     let mut rows = state
         .repository
-        .legal_history(&actor, source, page.cursor, limit + 1)
+        .legal_history(
+            &actor,
+            source,
+            page.cursor,
+            limit.checked_add(1).ok_or_else(ApiError::internal)?,
+        )
         .await?;
     let more = rows.len() > limit as usize;
     rows.truncate(limit as usize);

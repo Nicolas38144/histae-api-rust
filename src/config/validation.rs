@@ -36,7 +36,9 @@ pub(super) fn duration(value: &str, name: &'static str) -> Result<Duration, Conf
     let split = value
         .find(|character: char| !character.is_ascii_digit())
         .ok_or_else(|| ConfigError::invalid(name))?;
-    let (amount, unit) = value.split_at(split);
+    let (amount, unit) = value
+        .split_at_checked(split)
+        .ok_or_else(|| ConfigError::invalid(name))?;
     if amount.is_empty() || !amount.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(ConfigError::invalid(name));
     }
@@ -85,13 +87,9 @@ pub(super) fn boolean(
 
 pub(super) fn phone_key_bytes(value: &str, name: &'static str) -> Result<Vec<u8>, ConfigError> {
     if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return (0..64)
-            .step_by(2)
-            .map(|index| {
-                u8::from_str_radix(&value[index..index + 2], 16)
-                    .map_err(|_| ConfigError::invalid(name))
-            })
-            .collect();
+        return crate::shared::validation::decode_hex_key(value)
+            .map(Vec::from)
+            .ok_or_else(|| ConfigError::invalid(name));
     }
     if value.len() == 32 {
         Ok(value.as_bytes().to_vec())
@@ -482,4 +480,12 @@ pub(super) fn legal_translations_config(
         result.urls.insert((kind, language), url);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+#[test]
+fn oversized_duration_is_a_configuration_error() {
+    for unit in ["h", "m", "s"] {
+        assert!(duration(&format!("{}{unit}", u64::MAX), "TEST_TIMEOUT").is_err());
+    }
 }

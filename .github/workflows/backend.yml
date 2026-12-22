@@ -55,6 +55,14 @@ jobs:
           cargo check --locked --all-targets
           cargo check --locked --all-targets --no-default-features
           cargo clippy --locked --all-targets --all-features -- -D warnings
+          # Keep the integration and unit tests free to assert. Audit all shipped entry points.
+          CLIPPY_CONF_DIR="$PWD/.github/production" cargo clippy --locked --workspace --lib --bins --all-features -- -D warnings \
+            -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
+            -D clippy::unreachable -D clippy::todo -D clippy::unimplemented \
+            -D clippy::indexing_slicing -D clippy::arithmetic_side_effects -D clippy::string_slice \
+            -D clippy::panic_in_result_fn -D clippy::unwrap_in_result -D clippy::integer_division \
+            -D clippy::panicking_unwrap -D clippy::fallible_impl_from -D clippy::exit \
+            -D clippy::print_stdout -D clippy::print_stderr
           cargo test --locked --all-targets
       - name: PostgreSQL and PostGIS
         run: |

@@ -19,8 +19,12 @@ use histae_api_rust::operations::logging;
 use uuid::{Uuid, Variant};
 
 #[cfg(feature = "webauthn-probe")]
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    histae_api_rust::app::run_binary(start())
+}
+
+#[cfg(feature = "webauthn-probe")]
+async fn start() -> ExitCode {
     if logging::init().is_err() {
         return ExitCode::FAILURE;
     }
@@ -35,9 +39,10 @@ async fn main() -> ExitCode {
 
 #[cfg(feature = "webauthn-probe")]
 async fn run() -> Result<(), &'static str> {
-    let raw_user_id = std::env::args()
+    let raw_user_id = std::env::args_os()
         .nth(1)
-        .filter(|_| std::env::args().nth(2).is_none())
+        .filter(|_| std::env::args_os().nth(2).is_none())
+        .and_then(|value| value.into_string().ok())
         .ok_or("invalid_admin_bootstrap_argument")?;
     let user_id =
         Uuid::parse_str(raw_user_id.trim()).map_err(|_| "invalid_admin_bootstrap_argument")?;

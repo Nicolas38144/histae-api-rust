@@ -1,9 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use chrono::TimeDelta;
-use regex::Regex;
+
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -123,10 +123,12 @@ impl PhotoService {
         lease: &ActivityLease,
     ) -> Result<UploadResult, PhotoError> {
         let user_id = actor.user_id;
-        let photo_id = Uuid::new_v4();
+        let photo_id = crate::shared::id::v4().map_err(|_| PhotoError::ProcessorUnavailable)?;
         let object_key = format!("profile-photos/{user_id}/{photo_id}.webp");
         let created_at = self.clock.now();
-        let expires_at = created_at + TimeDelta::hours(PHOTO_IDEMPOTENCY_HOURS);
+        let expires_at = created_at
+            .checked_add_signed(TimeDelta::hours(PHOTO_IDEMPOTENCY_HOURS))
+            .ok_or(PhotoError::ProcessorUnavailable)?;
         let creation = self
             .store
             .create_processing(ProcessingPhoto {
@@ -353,10 +355,21 @@ fn update_length_prefixed(hash: &mut Sha256, value: &[u8]) {
 }
 
 fn valid_profile_photo_key(value: &str) -> bool {
-    static PATTERN: OnceLock<Regex> = OnceLock::new();
-    PATTERN.get_or_init(|| Regex::new(
-        r"(?i)^profile-photos/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.webp$",
-    ).unwrap_or_else(|_| unreachable!("static photo-key regex is valid"))).is_match(value)
+    let Some((folder, path)) = value.split_once('/') else {
+        return false;
+    };
+    let Some((owner, file)) = path.split_once('/') else {
+        return false;
+    };
+    let Some((photo, extension)) = file.split_once('.') else {
+        return false;
+    };
+    // Object keys allow any UUID version, but only the hyphenated spelling.
+    folder.eq_ignore_ascii_case("profile-photos")
+        && extension.eq_ignore_ascii_case("webp")
+        && [owner, photo]
+            .into_iter()
+            .all(|part| part.len() == 36 && Uuid::parse_str(part).is_ok())
 }
 
 #[cfg(test)]

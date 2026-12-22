@@ -79,16 +79,15 @@ pub trait PushTransport: Send + Sync {
     ) -> TransportFuture<'a>;
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ReqwestPushTransport {
     client: Client,
 }
 
 impl ReqwestPushTransport {
-    pub fn new() -> Self {
-        Self {
-            client: Client::new(),
-        }
+    pub fn new() -> Result<Self, PushDeliveryError> {
+        let client = Client::builder().build().map_err(|_| PushDeliveryError)?;
+        Ok(Self { client })
     }
 }
 
@@ -178,13 +177,13 @@ struct AccessToken {
 }
 
 impl PushService {
-    pub fn new(config: PushConfig) -> Self {
-        Self::with_dependencies(
+    pub fn new(config: PushConfig) -> Result<Self, PushDeliveryError> {
+        Ok(Self::with_dependencies(
             config,
-            Arc::new(ReqwestPushTransport::new()),
+            Arc::new(ReqwestPushTransport::new()?),
             Arc::new(RsaOAuthAssertionSigner),
             Arc::new(SystemClock),
-        )
+        ))
     }
 
     pub fn with_dependencies(
@@ -212,8 +211,11 @@ impl PushService {
         }
         let access_token = self.google_access_token().await?;
         let now = self.inner.clock.now();
-        let delivery_deadline = message.expires_at.min(now + ChronoDuration::days(1));
-        let ttl = (delivery_deadline - now).num_seconds();
+        let delivery_deadline = message.expires_at.min(
+            now.checked_add_signed(ChronoDuration::days(1))
+                .ok_or(PushDeliveryError)?,
+        );
+        let ttl = delivery_deadline.signed_duration_since(now).num_seconds();
         if ttl <= 0 {
             return Ok(PushOutcome::Completed);
         }
@@ -261,7 +263,7 @@ impl PushService {
         let mut cache = self.inner.access_token.lock().await;
         let now = self.inner.clock.now();
         if let Some(token) = cache.as_ref()
-            && token.expires_at > now + ChronoDuration::seconds(60)
+            && token.expires_at.signed_duration_since(now) > ChronoDuration::seconds(60)
         {
             return Ok(token.value.clone());
         }

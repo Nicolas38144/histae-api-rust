@@ -31,6 +31,7 @@ impl PhotoHttpState {
             service,
             limiter,
             policy,
+            // The codec queue has a fixed capacity below Tokio MAX_PERMITS.
             uploads: Arc::new(Semaphore::new(1 + MAX_CODEC_PENDING_REQUESTS)),
         }
     }

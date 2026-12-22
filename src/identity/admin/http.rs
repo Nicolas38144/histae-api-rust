@@ -223,9 +223,10 @@ async fn monitoring(
         "x-histae-monitoring-user",
         HeaderValue::from_str(&identity.user_id.to_string()).map_err(|_| ApiError::internal())?,
     );
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        const { HeaderValue::from_static("no-store") },
+    );
     Ok(response)
 }
 

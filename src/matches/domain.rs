@@ -79,8 +79,8 @@ impl MatchRecord {
     pub fn is_archived_at(&self, now: DateTime<Utc>) -> bool {
         self.status == MatchStatus::Confirmed
             && self.expires_at > now
-            && self.expires_at
-                <= now + chrono::TimeDelta::days(MATCH_INACTIVITY_DAYS - MATCH_ARCHIVE_DAYS)
+            && self.expires_at.signed_duration_since(now)
+                <= chrono::TimeDelta::days(MATCH_INACTIVITY_DAYS - MATCH_ARCHIVE_DAYS)
     }
 }
 
@@ -351,9 +351,11 @@ pub enum ContinuationResult {
     PlanChanged,
 }
 
-pub fn start_of_utc_week(now: DateTime<Utc>) -> NaiveDate {
+pub fn start_of_utc_week(now: DateTime<Utc>) -> Option<NaiveDate> {
     let date = now.date_naive();
-    date - chrono::TimeDelta::days(i64::from(date.weekday().num_days_from_monday()))
+    date.checked_sub_days(chrono::Days::new(u64::from(
+        date.weekday().num_days_from_monday(),
+    )))
 }
 
 #[cfg(test)]
@@ -368,7 +370,7 @@ mod tests {
             .with_ymd_and_hms(2030, 1, 6, 23, 59, 59)
             .single()
             .unwrap_or_else(|| unreachable!());
-        let start = start_of_utc_week(sunday);
+        let start = start_of_utc_week(sunday).expect("representable week");
         assert_eq!(start.weekday(), Weekday::Mon);
         assert_eq!(start.to_string(), "2029-12-31");
     }

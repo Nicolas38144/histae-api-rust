@@ -43,12 +43,13 @@ pub(crate) async fn no_store(
     next: axum::middleware::Next,
 ) -> Response {
     let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        const { HeaderValue::from_static("no-store") },
+    );
     response.headers_mut().insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
+        const { HeaderValue::from_static("no-referrer") },
     );
     response
 }

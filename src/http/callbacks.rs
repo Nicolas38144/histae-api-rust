@@ -40,6 +40,8 @@ pub(super) struct CallbackSlots {
 }
 
 impl CallbackSlots {
+    // Private callers supply only the fixed HTTP budgets 4/8 and 6/12.
+    // Semaphore::new has no fallible variant and these fit MAX_PERMITS.
     pub(super) fn new(per_store: usize, other: usize) -> Self {
         Self {
             apple: Semaphore::new(per_store),

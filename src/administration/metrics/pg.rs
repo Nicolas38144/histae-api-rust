@@ -35,7 +35,11 @@ impl PgAdminMetricsRepository {
         let query = format!("{REVENUE_CTES_SQL}{METRICS_SQL}");
         let row = sqlx::query(&query)
             .bind(period.as_str())
-            .bind(Utc::now() - TimeDelta::minutes(30))
+            .bind(
+                Utc::now()
+                    .checked_sub_signed(TimeDelta::minutes(30))
+                    .ok_or(DatabaseError::QueryFailed)?,
+            )
             .fetch_one(self.database.pool())
             .await
             .map_err(map_sqlx_error)?;

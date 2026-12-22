@@ -196,6 +196,8 @@ impl RedisService {
         let task = tokio::spawn(async move {
             let _guard = guard;
             let (mut commands, mut stream) = pubsub.split();
+            // The subscription task runs on the timed service runtime.
+            // A fixed nonzero period satisfies Tokio's interval precondition.
             let mut probe = time::interval(Duration::from_secs(10));
             probe.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
             probe.reset();

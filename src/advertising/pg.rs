@@ -207,7 +207,7 @@ async fn create_on(
     )
     .bind(user_id)
     .bind(now)
-    .bind(start_of_utc_week(now))
+    .bind(start_of_utc_week(now).ok_or(DatabaseError::QueryFailed)?)
     .fetch_optional(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
@@ -299,16 +299,16 @@ async fn complete_on(
     let created: DateTime<Utc> = row.try_get("created_at").map_err(map_sqlx_error)?;
     let expires: DateTime<Utc> = row.try_get("expires_at").map_err(map_sqlx_error)?;
     let now: DateTime<Utc> = row.try_get("database_now").map_err(map_sqlx_error)?;
-    if event < created - TimeDelta::seconds(5) {
+    if created.signed_duration_since(event) > TimeDelta::seconds(5) {
         return Err(invalid_reward("admob_event_before_intent"));
     }
     if event > expires {
         return Err(invalid_reward("admob_event_after_expiry"));
     }
-    if event > now + TimeDelta::minutes(5) {
+    if event.signed_duration_since(now) > TimeDelta::minutes(5) {
         return Err(invalid_reward("admob_event_in_future"));
     }
-    if now > expires + TimeDelta::hours(24) {
+    if now.signed_duration_since(expires) > TimeDelta::hours(24) {
         return Err(invalid_reward("admob_callback_too_late"));
     }
     let current_week = earned_in_current_week(event, now);
@@ -349,7 +349,8 @@ async fn complete_on(
 fn earned_in_current_week(event: DateTime<Utc>, now: DateTime<Utc>) -> bool {
     // The caller already validated clock skew. A tolerated future timestamp
     // belongs to the week in which the proof actually arrived.
-    start_of_utc_week(event.min(now)) == start_of_utc_week(now)
+    use chrono::Datelike as _;
+    event.min(now).iso_week() == now.iso_week()
 }
 
 #[cfg(test)]

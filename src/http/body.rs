@@ -24,6 +24,7 @@ pub(super) struct BodySlots {
 impl Default for BodySlots {
     fn default() -> Self {
         Self {
+            // Both fixed budgets fit Tokio MAX_PERMITS regardless of request sizes.
             general: Arc::new(Semaphore::new(64)),
             photos: Arc::new(Semaphore::new(8)),
             callbacks: Arc::new(CallbackSlots::new(4, 8)),

@@ -118,11 +118,14 @@ pub async fn response_language(mut request: Request, next: Next) -> Response {
     if let Some(language) = report.0.get() {
         response.headers_mut().insert(
             header::CONTENT_LANGUAGE,
+            // The closed Language enum yields only ASCII fr/en/es/it. No raw
+            // request header reaches this allocation-free constructor.
             HeaderValue::from_static(language.as_str()),
         );
-        response
-            .headers_mut()
-            .append(header::VARY, HeaderValue::from_static("Accept-Language"));
+        response.headers_mut().append(
+            header::VARY,
+            const { HeaderValue::from_static("Accept-Language") },
+        );
     }
     response
 }

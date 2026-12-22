@@ -1,7 +1,5 @@
 use std::fmt;
-use std::sync::OnceLock;
 
-use regex::Regex;
 use tracing::Level;
 
 const ALLOWED_FIELDS: &[&str] = &[
@@ -61,7 +59,7 @@ pub fn format_log_event(
     event: &str,
     fields: &[(&str, SafeLogValue<'_>)],
 ) -> Result<String, SafeLogError> {
-    if !event_pattern().is_match(event) {
+    if !valid_event(event) {
         return Err(SafeLogError::InvalidEvent);
     }
     let mut output = String::from(event);
@@ -70,9 +68,7 @@ pub fn format_log_event(
             return Err(SafeLogError::UnsafeField);
         }
         let rendered = match value {
-            SafeLogValue::String(value) if string_value_pattern().is_match(value) => {
-                (*value).to_owned()
-            }
+            SafeLogValue::String(value) if valid_string(value) => (*value).to_owned(),
             SafeLogValue::Number(value) if value.is_finite() => value.to_string(),
             SafeLogValue::Integer(value) => value.to_string(),
             SafeLogValue::Unsigned(value) => value.to_string(),
@@ -87,7 +83,7 @@ pub fn format_log_event(
 }
 
 pub fn normalized_error_code(value: Option<&str>) -> String {
-    let Some(value) = value.filter(|value| code_pattern().is_match(value)) else {
+    let Some(value) = value.filter(|value| valid_code(value)) else {
         return "operation_failed".to_owned();
     };
     let normalized = value.replace('-', "_").to_ascii_lowercase();
@@ -108,8 +104,7 @@ pub fn format_error_event(
     fields: &[(&str, SafeLogValue<'_>)],
 ) -> Result<String, SafeLogError> {
     let code = normalized_error_code(explicit_code);
-    let mut all_fields = Vec::with_capacity(fields.len() + 1);
-    all_fields.extend_from_slice(fields);
+    let mut all_fields = fields.to_vec();
     all_fields.push(("error_code", SafeLogValue::String(&code)));
     format_log_event(event, &all_fields)
 }
@@ -151,24 +146,29 @@ pub fn error(event: &str, code: Option<&str>) -> Result<(), SafeLogError> {
     Ok(())
 }
 
-fn event_pattern() -> &'static Regex {
-    static VALUE: OnceLock<Regex> = OnceLock::new();
-    VALUE.get_or_init(|| Regex::new(r"^[a-z][a-z0-9_]{0,63}$").unwrap_or_else(|_| unreachable!()))
+fn valid_event(value: &str) -> bool {
+    value.len() <= 64
+        && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
-
-fn string_value_pattern() -> &'static Regex {
-    static VALUE: OnceLock<Regex> = OnceLock::new();
-    VALUE.get_or_init(|| {
-        Regex::new(r"^[A-Za-z0-9_./:<>{}*,-]{1,200}$").unwrap_or_else(|_| unreachable!())
-    })
+fn valid_string(value: &str) -> bool {
+    (1..=200).contains(&value.len())
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_./:<>{}*,-".contains(&c))
 }
-
-fn code_pattern() -> &'static Regex {
-    static VALUE: OnceLock<Regex> = OnceLock::new();
-    VALUE.get_or_init(|| {
-        Regex::new(r"^(?:[A-Za-z][A-Za-z0-9_-]{0,63}|[0-9][A-Za-z0-9_-]{0,56})$")
-            .unwrap_or_else(|_| unreachable!())
-    })
+fn valid_code(value: &str) -> bool {
+    let max = match value.as_bytes().first() {
+        Some(c) if c.is_ascii_alphabetic() => 64,
+        Some(c) if c.is_ascii_digit() => 57,
+        _ => return false,
+    };
+    value.len() <= max
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
 #[cfg(test)]

@@ -157,7 +157,11 @@ async fn enqueue_locked(
         return Err(RequestError::Cooldown(seconds_until(deadline, now)));
     }
 
-    let challenge_id = request.challenge_bound.then(Uuid::new_v4);
+    let challenge_id = request
+        .challenge_bound
+        .then(crate::shared::id::v4)
+        .transpose()
+        .map_err(|_| DatabaseError::IdentifierUnavailable)?;
     insert_request(connection, &request, now, outbox.is_some(), challenge_id).await?;
     if let Some(outbox) = outbox {
         outbox
@@ -209,7 +213,10 @@ async fn purge_expired(
 }
 
 fn seconds_until(deadline: DateTime<Utc>, now: DateTime<Utc>) -> u64 {
-    let milliseconds = (deadline - now).num_milliseconds().max(0) as u64;
+    let milliseconds = deadline
+        .signed_duration_since(now)
+        .num_milliseconds()
+        .max(0) as u64;
     milliseconds.div_ceil(Duration::from_secs(1).as_millis() as u64)
 }
 

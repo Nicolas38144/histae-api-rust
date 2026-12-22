@@ -78,6 +78,11 @@ impl HttpState {
         let cors_origins = cors_origins
             .iter()
             .map(|origin| {
+                // AllowOrigin::list panics on a wildcard. Never broaden the
+                // configured list to all origins on a configuration error.
+                if origin.trim() == "*" {
+                    return Err(HttpBuildError::InvalidCorsOrigin);
+                }
                 origin
                     .parse::<HeaderValue>()
                     .map_err(|_| HttpBuildError::InvalidCorsOrigin)
@@ -157,15 +162,15 @@ pub fn build_router(routes: Router<HttpState>, state: HttpState) -> Router {
                 Method::OPTIONS,
             ])
             .allow_headers([
-                HeaderName::from_static("accept-language"),
-                HeaderName::from_static("authorization"),
-                HeaderName::from_static("content-type"),
-                HeaderName::from_static("idempotency-key"),
-                HeaderName::from_static("x-request-id"),
+                const { HeaderName::from_static("accept-language") },
+                const { HeaderName::from_static("authorization") },
+                const { HeaderName::from_static("content-type") },
+                const { HeaderName::from_static("idempotency-key") },
+                const { HeaderName::from_static("x-request-id") },
             ])
             .expose_headers([
-                HeaderName::from_static("retry-after"),
-                HeaderName::from_static("x-request-id"),
+                const { HeaderName::from_static("retry-after") },
+                const { HeaderName::from_static("x-request-id") },
             ])
             .max_age(Duration::from_secs(600));
         router = router.layer(cors);
@@ -206,24 +211,26 @@ async fn normalize_cors_response(
     if is_preflight {
         let mut response = StatusCode::NO_CONTENT.into_response();
         let headers = response.headers_mut();
-        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+        headers.insert(header::VARY, const { HeaderValue::from_static("Origin") });
         headers.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            HeaderValue::from_static("Retry-After, X-Request-ID"),
+            const { HeaderValue::from_static("Retry-After, X-Request-ID") },
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
-            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+            const { HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS") },
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            HeaderValue::from_static(
-                "Authorization, Content-Type, Idempotency-Key, X-Request-ID, Accept-Language",
-            ),
+            const {
+                HeaderValue::from_static(
+                    "Authorization, Content-Type, Idempotency-Key, X-Request-ID, Accept-Language",
+                )
+            },
         );
         headers.insert(
             header::ACCESS_CONTROL_MAX_AGE,
-            HeaderValue::from_static("600"),
+            const { HeaderValue::from_static("600") },
         );
         if let Some(origin) = request.headers().get(header::ORIGIN)
             && state.origins.iter().any(|allowed| allowed == origin)
@@ -236,16 +243,14 @@ async fn normalize_cors_response(
     let mut response = next.run(request).await;
     if has_origin {
         let vary = if response.headers().contains_key(header::CONTENT_LANGUAGE) {
-            "Origin, Accept-Language"
+            const { HeaderValue::from_static("Origin, Accept-Language") }
         } else {
-            "Origin"
+            const { HeaderValue::from_static("Origin") }
         };
-        response
-            .headers_mut()
-            .insert(header::VARY, HeaderValue::from_static(vary));
+        response.headers_mut().insert(header::VARY, vary);
         response.headers_mut().insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            HeaderValue::from_static("Retry-After, X-Request-ID"),
+            const { HeaderValue::from_static("Retry-After, X-Request-ID") },
         );
     }
     response

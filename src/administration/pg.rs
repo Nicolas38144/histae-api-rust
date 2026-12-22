@@ -492,7 +492,7 @@ async fn lock_accounts(
         "SELECT user_id,role,is_banned,is_review_account FROM user_account
          WHERE user_id=ANY($1) AND deleted_at IS NULL ORDER BY user_id FOR NO KEY UPDATE",
     )
-    .bind(&[actor, target][..])
+    .bind([actor, target].as_slice())
     .fetch_all(connection)
     .await
     .map_err(map_sqlx_error)?;

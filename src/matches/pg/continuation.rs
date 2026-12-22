@@ -106,7 +106,11 @@ pub(super) async fn record(
         return Ok(ContinuationResult::PlanChanged);
     }
     if let Some((source, week)) = existing {
-        if source == "advertising" && week != start_of_utc_week(now) {
+        if source == "advertising"
+            && week
+                != start_of_utc_week(now)
+                    .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?
+        {
             clear_choice(connection, match_id, user_id).await?;
         } else {
             return Ok(ContinuationResult::AlreadyRecorded);
@@ -148,7 +152,11 @@ pub(super) async fn record(
         let participant: Uuid = reservation.try_get("user_id").map_err(map_sqlx_error)?;
         let source: String = reservation.try_get("source").map_err(map_sqlx_error)?;
         let week: NaiveDate = reservation.try_get("week_start").map_err(map_sqlx_error)?;
-        if source == "advertising" && week != start_of_utc_week(now) {
+        if source == "advertising"
+            && week
+                != start_of_utc_week(now)
+                    .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?
+        {
             clear_choice(connection, match_id, participant).await?;
             notify_waiting(
                 connection,
@@ -277,7 +285,9 @@ async fn notify_waiting(
         enqueue_notification(
             connection,
             recipient,
-            &Uuid::new_v4().to_string(),
+            &crate::shared::id::v4()
+                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?
+                .to_string(),
             &NotificationIntent::ContinuationRequested { match_id, actor_id },
         )
         .await?;

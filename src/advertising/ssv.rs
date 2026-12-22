@@ -216,6 +216,7 @@ impl AdMobVerifier {
         Ok(Self {
             client,
             cache: Arc::new(Mutex::new(KeyCache::default())),
+            // Static verification limits fit Tokio MAX_PERMITS and never derive from a token.
             refresh_gate: Arc::new(Semaphore::new(1)),
             refresh_waiters: Arc::new(Semaphore::new(MAX_KEY_REFRESH_WAITERS)),
             verification_slots: Arc::new(Semaphore::new(MAX_CONCURRENT_VERIFICATIONS)),
@@ -302,7 +303,11 @@ impl AdMobVerifier {
             .await
             .map_err(|_| VerificationError::Unavailable)?
         {
-            if bytes.len() + chunk.len() > MAX_KEY_DOCUMENT_BYTES {
+            if bytes
+                .len()
+                .checked_add(chunk.len())
+                .is_none_or(|len| len > MAX_KEY_DOCUMENT_BYTES)
+            {
                 return Err(VerificationError::Unavailable);
             }
             bytes.extend_from_slice(&chunk);

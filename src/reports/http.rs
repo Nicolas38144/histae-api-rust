@@ -1,3 +1,4 @@
+use crate::shared::validation::canonical_uuid;
 use axum::extract::Extension;
 use axum::http::StatusCode;
 use axum::routing::post;
@@ -266,17 +267,6 @@ fn javascript_number(value: &Option<String>, default: u32) -> Option<u32> {
         return None;
     }
     Some(number as u32)
-}
-
-fn canonical_uuid(value: &str) -> Option<Uuid> {
-    let parsed = Uuid::parse_str(value).ok()?;
-    (value.len() == 36
-        && [8, 13, 18, 23]
-            .iter()
-            .all(|index| value.as_bytes()[*index] == b'-')
-        && parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
-        && crate::shared::validation::uuid_all(parsed))
-    .then_some(parsed)
 }
 
 fn invalid_report_payload() -> ApiError {

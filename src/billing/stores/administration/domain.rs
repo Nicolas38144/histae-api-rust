@@ -42,7 +42,8 @@ impl StoreFinanceImport {
                     && row
                         .net_cents
                         .is_none_or(|v| v.unsigned_abs() <= 1_000_000_000_000)
-                    && row.paid_at <= Utc::now() + chrono::TimeDelta::minutes(5)
+                    && row.paid_at.signed_duration_since(Utc::now())
+                        <= chrono::TimeDelta::minutes(5)
             })
     }
 }

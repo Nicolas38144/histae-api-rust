@@ -434,14 +434,22 @@ async fn insert_answers(
     let mut query = QueryBuilder::<Postgres>::new(
         "WITH prepared (id, user_id, question_id, answer, position, status, reason_codes, policy_version) AS (",
     );
+    // push_values requires a non-empty iterator. Each row binds eight
+    // parameters and the PostgreSQL bind count is an unsigned 16-bit field.
+    if answers.len() > usize::from(u16::MAX) >> 3 {
+        return Err(DatabaseError::QueryFailed);
+    }
     let rows = answers
         .into_iter()
-        .enumerate()
-        .map(|(index, answer)| i16::try_from(index + 1).map(|position| (position, answer)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| DatabaseError::QueryFailed)?;
-    query.push_values(rows, |mut row, (position, answer)| {
-        row.push_bind(Uuid::new_v4())
+        .zip(1_usize..)
+        .map(|(answer, index)| {
+            let position = i16::try_from(index).map_err(|_| DatabaseError::QueryFailed)?;
+            let id = crate::shared::id::v4().map_err(|_| DatabaseError::IdentifierUnavailable)?;
+            Ok((id, position, answer))
+        })
+        .collect::<Result<Vec<_>, DatabaseError>>()?;
+    query.push_values(rows, |mut row, (id, position, answer)| {
+        row.push_bind(id)
             .push_bind(user_id)
             .push_bind(answer.question_id)
             .push_bind(answer.answer)

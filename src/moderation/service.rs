@@ -84,7 +84,15 @@ impl ModerationService {
         let cursor = decode_cursor(raw_cursor)?;
         let rows = self
             .store
-            .list(status, content_type, limit + 1, offset, cursor)
+            .list(
+                status,
+                content_type,
+                limit
+                    .checked_add(1)
+                    .ok_or(ModerationError::InvalidRequest)?,
+                offset,
+                cursor,
+            )
             .await?;
         let has_more = rows.len() > limit as usize;
         let items = rows
@@ -93,7 +101,8 @@ impl ModerationService {
             .map(|row| row.to_case())
             .collect();
         let next_cursor = if has_more {
-            rows.get(limit as usize - 1)
+            rows.get(..limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.id))
                 .transpose()?
         } else {
@@ -206,11 +215,7 @@ fn encode_cursor(at: &str, id: Uuid) -> Result<String, ModerationError> {
 }
 
 fn canonical_uuid(value: &str, parsed: Uuid) -> bool {
-    value.len() == 36
-        && [8, 13, 18, 23]
-            .iter()
-            .all(|index| value.as_bytes()[*index] == b'-')
-        && parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
+    parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
 }
 
 fn valid_cursor_timestamp(value: &str) -> bool {

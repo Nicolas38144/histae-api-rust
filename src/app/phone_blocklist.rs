@@ -22,7 +22,7 @@ async fn synchronize(database: &Database, hash_key: &SecretString) -> Result<(),
         }
         return Err(error.safe_code());
     }
-    let mut successes = 0;
+    let mut succeeded = false;
     for source in Source::ALL {
         let result = match sync::fetch(source, hash_key).await {
             Ok(numbers) => pg::import(database, source, numbers, hash_key).await,
@@ -30,7 +30,7 @@ async fn synchronize(database: &Database, hash_key: &SecretString) -> Result<(),
         };
         match result {
             Ok(count) => {
-                successes += 1;
+                succeeded = true;
                 let _ = logging::info(
                     "phone_blocklist_sync_completed",
                     &[
@@ -48,7 +48,7 @@ async fn synchronize(database: &Database, hash_key: &SecretString) -> Result<(),
             }
         }
     }
-    if successes > 0 {
+    if succeeded {
         Ok(())
     } else {
         Err("phone_feed_unavailable")

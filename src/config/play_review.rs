@@ -18,7 +18,7 @@ pub(super) fn load(
     // French fictional mobile numbers cannot belong to a real subscriber.
     if phone.len() != 12
         || !phone.starts_with("+3363998")
-        || !phone.as_bytes()[8..].iter().all(u8::is_ascii_digit)
+        || !phone.bytes().skip(8).all(|b| b.is_ascii_digit())
     {
         return Err(ConfigError::invalid("GOOGLE_PLAY_REVIEW_PHONE_NUMBER"));
     }

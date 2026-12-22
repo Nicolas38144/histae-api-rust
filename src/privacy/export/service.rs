@@ -169,11 +169,15 @@ impl JsonExportWriter {
 
     async fn write(&mut self, value: &[u8]) -> Result<(), ExportBuildError> {
         let length = u64::try_from(value.len()).map_err(|_| ExportBuildError::TooLarge)?;
-        if self.written_bytes.saturating_add(length) > self.max_bytes {
+        let written = self
+            .written_bytes
+            .checked_add(length)
+            .ok_or(ExportBuildError::TooLarge)?;
+        if written > self.max_bytes {
             return Err(ExportBuildError::TooLarge);
         }
         self.file.write_all(value).await?;
-        self.written_bytes += length;
+        self.written_bytes = written;
         Ok(())
     }
 }
@@ -235,6 +239,7 @@ impl DataExportService {
             photos,
             page_size,
             max_bytes,
+            // The u8 concurrency budget is always below Tokio MAX_PERMITS.
             slots: Arc::new(Semaphore::new(usize::from(max_concurrency))),
             spool_dir: std::env::temp_dir(),
             download_timeout: DOWNLOAD_TIMEOUT,
@@ -276,6 +281,7 @@ impl DataExportService {
                 TryAcquireError::NoPermits | TryAcquireError::Closed => DataExportError::Busy,
             })?;
         let spool_dir = self.spool_dir.clone();
+        // The Tokio HTTP runtime owns blocking filesystem work. Join errors fail the export.
         let (file, directory) = tokio::task::spawn_blocking(move || open_spool_file(&spool_dir))
             .await
             .map_err(|_| DataExportError::Unavailable)?
@@ -352,17 +358,13 @@ impl DataExportService {
         writer.end_object().await.map_err(map_build_error)?;
         let (file, bytes) = writer.finish().await.map_err(map_build_error)?;
 
+        let prepared =
+            PreparedDataExport::new(file, bytes, directory, permit, self.download_timeout)?;
         self.rights
             .record_self_export(user_id)
             .await
             .map_err(|_| DataExportError::Unavailable)?;
-        Ok(PreparedDataExport::new(
-            file,
-            bytes,
-            directory,
-            permit,
-            self.download_timeout,
-        ))
+        Ok(prepared)
     }
 }
 
@@ -411,7 +413,7 @@ impl PreparedDataExport {
         directory: Option<ExportDirectory>,
         permit: OwnedSemaphorePermit,
         timeout: Duration,
-    ) -> Self {
+    ) -> Result<Self, DataExportError> {
         let download = Arc::new(Download {
             state: Mutex::new(DownloadState {
                 active: Some(OpenDownload {
@@ -424,7 +426,9 @@ impl PreparedDataExport {
             waker: AtomicWaker::new(),
         });
         let state = Arc::clone(&download);
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now()
+            .checked_add(timeout)
+            .ok_or(DataExportError::Unavailable)?;
         // A socket with a full send buffer may never poll its HTTP body again.
         let watchdog = tokio::spawn(async move {
             tokio::time::sleep_until(deadline).await;
@@ -434,11 +438,11 @@ impl PreparedDataExport {
             state.waker.wake();
         })
         .abort_handle();
-        Self {
+        Ok(Self {
             bytes,
             download,
             watchdog,
-        }
+        })
     }
 
     pub fn bytes(&self) -> u64 {
@@ -509,7 +513,11 @@ fn open_spool_file(root: &Path) -> io::Result<(std::fs::File, Option<ExportDirec
 
 fn create_private_directory(root: &Path) -> io::Result<PathBuf> {
     for _ in 0..16 {
-        let path = root.join(format!("histae-export-{}", Uuid::new_v4()));
+        let path = root.join(format!(
+            "histae-export-{}",
+            crate::shared::id::v4()
+                .map_err(|_| io::Error::other("export identifier unavailable"))?
+        ));
         #[cfg(unix)]
         let mut builder = DirBuilder::new();
         #[cfg(not(unix))]
@@ -575,7 +583,8 @@ mod tests {
             directory,
             permit,
             Duration::from_millis(20),
-        );
+        )
+        .expect("valid timeout");
         let next_permit = tokio::time::timeout(Duration::from_secs(2), semaphore.acquire())
             .await
             .unwrap()
@@ -598,7 +607,8 @@ mod tests {
             Some(ExportDirectory(path.clone())),
             semaphore.clone().acquire_owned().await.expect("permit"),
             DOWNLOAD_TIMEOUT,
-        );
+        )
+        .expect("valid timeout");
         assert_eq!(semaphore.available_permits(), 0);
         drop(export);
         assert_eq!(semaphore.available_permits(), 1);

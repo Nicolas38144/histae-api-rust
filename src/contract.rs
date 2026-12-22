@@ -474,14 +474,14 @@ fn validate_response(
         let values = response.headers.get(&key);
         let valid = match rule {
             HeaderExpectation::Exact { value } => {
-                values.is_some_and(|values| values.len() == 1 && values[0] == *value)
+                values.is_some_and(|values| matches!(values.as_slice(), [item] if item == value))
             }
             HeaderExpectation::Contains { value } => values
                 .is_some_and(|values| values.iter().any(|candidate| candidate.contains(value))),
             HeaderExpectation::Present => values.is_some_and(|values| !values.is_empty()),
-            HeaderExpectation::UuidV4 => {
-                values.is_some_and(|values| values.len() == 1 && is_canonical_uuid_v4(&values[0]))
-            }
+            HeaderExpectation::UuidV4 => values.is_some_and(
+                |values| matches!(values.as_slice(), [item] if is_canonical_uuid_v4(item)),
+            ),
         };
         if !valid {
             mismatches.push(Mismatch {
@@ -639,14 +639,11 @@ fn valid_namespace(value: &str) -> bool {
 }
 
 fn is_canonical_uuid_v4(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    bytes.len() == 36
-        && [8, 13, 18, 23].iter().all(|index| bytes[*index] == b'-')
-        && bytes[14] == b'4'
-        && matches!(bytes[19], b'8' | b'9' | b'a' | b'b')
-        && bytes.iter().enumerate().all(|(index, byte)| {
-            [8, 13, 18, 23].contains(&index) || byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')
-        })
+    uuid::Uuid::parse_str(value).is_ok_and(|id| {
+        id.get_version_num() == 4
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.hyphenated().to_string() == value
+    })
 }
 
 #[derive(Debug)]

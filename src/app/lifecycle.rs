@@ -44,6 +44,8 @@ impl TaskSupervisor {
     where
         F: Future<Output = Result<(), BootstrapError>> + Send + 'static,
     {
+        // The supervisor is driven by the service runtime. JoinSet requires
+        // that context and lets shutdown observe failures and cancel siblings.
         self.tasks.spawn(task);
     }
 

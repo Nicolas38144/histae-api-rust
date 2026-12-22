@@ -179,22 +179,32 @@ impl MatchService {
         let cursor = decode_cursor(raw_cursor)?;
         let rows = self
             .store
-            .list_for_user(user_id, limit + 1, offset, cursor)
+            .list_for_user(
+                user_id,
+                limit.checked_add(1).ok_or(MatchError::InvalidRequest)?,
+                offset,
+                cursor,
+            )
             .await?;
         let has_more = rows.len() > limit as usize;
         let next_cursor = if has_more {
-            rows.get(limit as usize - 1)
+            rows.get(..limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.record.id))
                 .transpose()?
         } else {
             None
         };
-        let mut items = Vec::with_capacity(limit.min(rows.len() as u32) as usize);
+        let mut items = Vec::with_capacity((limit as usize).min(rows.len()));
         let now = self.clock.now();
         for mut row in rows.into_iter().take(limit as usize) {
             if row.record.status == MatchStatus::Active && row.record.expires_at <= now {
                 row.record.status = MatchStatus::AwaitingContinuation;
-                row.record.expires_at += TimeDelta::hours(MATCH_WINDOW_HOURS);
+                row.record.expires_at = row
+                    .record
+                    .expires_at
+                    .checked_add_signed(TimeDelta::hours(MATCH_WINDOW_HOURS))
+                    .ok_or(MatchError::InvalidState)?;
             }
             if row.record.status == MatchStatus::AwaitingContinuation
                 && row.record.expires_at <= now
@@ -319,7 +329,15 @@ impl MatchService {
         let cursor = decode_cursor(raw_cursor)?;
         let rows = match self
             .messages
-            .messages_for_user(match_id, actor, limit + 1, offset, cursor)
+            .messages_for_user(
+                match_id,
+                actor,
+                limit
+                    .checked_add(1)
+                    .ok_or(MatchError::InvalidMessageRequest)?,
+                offset,
+                cursor,
+            )
             .await?
         {
             MatchCommandResult::Available(rows) => rows,
@@ -329,7 +347,8 @@ impl MatchService {
         };
         let has_more = rows.len() > limit as usize;
         let next_cursor = if has_more {
-            rows.get(limit as usize - 1)
+            rows.get(..limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.message.id))
                 .transpose()?
         } else {
@@ -358,7 +377,7 @@ impl MatchService {
         let creation = match self
             .messages
             .create_message(
-                Uuid::now_v7(),
+                crate::shared::id::v7().map_err(|_| MatchError::MessagingUnavailable)?,
                 match_id,
                 actor,
                 content.to_owned(),
@@ -446,11 +465,7 @@ fn normalize_idempotency_key(input: Option<&str>) -> Result<Uuid, MatchError> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     let parsed = Uuid::parse_str(&normalized).map_err(|_| MatchError::InvalidIdempotencyKey)?;
-    if normalized.len() != 36
-        || [8, 13, 18, 23]
-            .iter()
-            .any(|index| normalized.as_bytes()[*index] != b'-')
-        || parsed.hyphenated().to_string() != normalized
+    if parsed.hyphenated().to_string() != normalized
         || parsed.get_version() != Some(Version::Random)
         || parsed.get_variant() != Variant::RFC4122
     {
@@ -517,11 +532,7 @@ fn encode_cursor(at: &str, id: Uuid) -> Result<String, MatchError> {
 }
 
 fn canonical_uuid(value: &str, parsed: Uuid) -> bool {
-    value.len() == 36
-        && [8, 13, 18, 23]
-            .iter()
-            .all(|index| value.as_bytes()[*index] == b'-')
-        && parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
+    parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
 }
 
 fn valid_cursor_timestamp(value: &str) -> bool {

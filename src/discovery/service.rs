@@ -141,9 +141,17 @@ impl DiscoveryService {
             }
         };
         let mut visible = Vec::new();
-        let maximum_batch = 50_u32.max((limit + 1).saturating_mul(4));
-        let mut remaining_scan = maximum_batch as usize * MAX_FEED_BATCHES;
-        let mut batch_size = limit + 1;
+        let mut batch_size = limit
+            .checked_add(1)
+            .ok_or(DiscoveryError::InvalidFeedRequest)?;
+        let maximum_batch = 50_u32.max(
+            batch_size
+                .checked_mul(4)
+                .ok_or(DiscoveryError::InvalidFeedRequest)?,
+        );
+        let mut remaining_scan = (maximum_batch as usize)
+            .checked_mul(MAX_FEED_BATCHES)
+            .ok_or(DiscoveryError::InvalidFeedRequest)?;
         let mut database_exhausted = false;
 
         while remaining_scan > 0 {

@@ -50,6 +50,7 @@ impl MetricsServer {
         };
         let router = Router::new().fallback(handler).with_state(state);
         let shutdown = cancellation.clone();
+        // The listener was bound on the running Tokio service. Keep the handle to observe task exit.
         let task = tokio::spawn(async move {
             axum::serve(listener, router)
                 .with_graceful_shutdown(shutdown.cancelled_owned())
@@ -107,7 +108,7 @@ async fn handler(State(state): State<ServerState>, request: Request) -> Response
         let mut response = plain(StatusCode::METHOD_NOT_ALLOWED, "Method Not Allowed\n");
         response
             .headers_mut()
-            .insert(header::ALLOW, HeaderValue::from_static("GET"));
+            .insert(header::ALLOW, const { HeaderValue::from_static("GET") });
         return response;
     }
     if !authorized(
@@ -118,9 +119,10 @@ async fn handler(State(state): State<ServerState>, request: Request) -> Response
         &state.token,
     ) {
         let mut response = plain(StatusCode::UNAUTHORIZED, "Unauthorized\n");
-        response
-            .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        response.headers_mut().insert(
+            header::WWW_AUTHENTICATE,
+            const { HeaderValue::from_static("Bearer") },
+        );
         return response;
     }
     // Cancel an in-flight scrape before closing the pools it may be querying.
@@ -134,7 +136,7 @@ async fn handler(State(state): State<ServerState>, request: Request) -> Response
             let mut response = plain(StatusCode::OK, body);
             response.headers_mut().insert(
                 header::CONTENT_TYPE,
-                HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8"),
+                const { HeaderValue::from_static("text/plain; version=0.0.4; charset=utf-8") },
             );
             response
         }
@@ -152,12 +154,13 @@ fn authorized(header: Option<&str>, expected: &[u8]) -> bool {
 fn plain(status: StatusCode, body: impl Into<Body>) -> Response {
     let mut response = Response::new(body.into());
     *response.status_mut() = status;
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        const { HeaderValue::from_static("no-store") },
+    );
     response.headers_mut().insert(
         header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
+        const { HeaderValue::from_static("nosniff") },
     );
     response
 }

@@ -4,8 +4,11 @@ use histae_api_rust::config::MigrationConfig;
 use histae_api_rust::infra::migrations;
 use histae_api_rust::operations::logging::{self, SafeLogValue};
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    histae_api_rust::app::run_binary(start())
+}
+
+async fn start() -> ExitCode {
     if logging::init().is_err() {
         return ExitCode::FAILURE;
     }
@@ -16,7 +19,7 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let catalog = match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+    let catalog = match std::env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [] => None,
         [flag] if flag == "--legal-import" => {
             let mut input = String::new();
@@ -27,13 +30,13 @@ async fn main() -> ExitCode {
                 || input.len() > 16384
                 || input.trim().is_empty()
             {
-                eprintln!("Missing or invalid legal snapshot");
+                histae_api_rust::app::diagnostic("Missing or invalid legal snapshot");
                 return ExitCode::FAILURE;
             }
             Some(input)
         }
         _ => {
-            eprintln!("Usage: db-migrate [--legal-import < catalog.json]");
+            histae_api_rust::app::diagnostic("Usage: db-migrate [--legal-import < catalog.json]");
             return ExitCode::FAILURE;
         }
     };

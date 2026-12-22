@@ -479,7 +479,8 @@ fn render_persistent(
             &labels,
         );
         let overdue = job.is_none_or(|entry| {
-            let interval = if job_name == "privacy" {
+            // Only the four fixed schedules below are possible, doubling them fits i64.
+            let interval: i64 = if job_name == "privacy" {
                 86_400
             } else if job_name == "outbox" {
                 60
@@ -491,7 +492,7 @@ fn render_persistent(
             let reference = entry.finished_at.unwrap_or(entry.started_at);
             (entry.status.as_str() == "running"
                 && now.signed_duration_since(entry.started_at).num_seconds() > interval)
-                || now.signed_duration_since(reference).num_seconds() > interval * 2
+                || now.signed_duration_since(reference).num_seconds() > interval.saturating_mul(2)
         });
         gauge(
             out,
@@ -592,8 +593,8 @@ fn histogram(
 ) {
     describe(out, name, help, "histogram");
     let mut cumulative = 0_u64;
-    for (index, bound) in DURATION_BUCKETS_MS.iter().enumerate() {
-        cumulative = cumulative.saturating_add(buckets[index]);
+    for (n, bound) in buckets.iter().zip(DURATION_BUCKETS_MS.iter()) {
+        cumulative = cumulative.saturating_add(*n);
         let le = if bound.is_infinite() {
             "+Inf".to_owned()
         } else {

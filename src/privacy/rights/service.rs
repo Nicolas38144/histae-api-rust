@@ -265,7 +265,14 @@ impl DataRightsService {
         validate_pagination(limit, offset, raw_cursor)?;
         let rows = self
             .store
-            .requests_for_admin(status, limit + 1, offset, decode_cursor(raw_cursor)?)
+            .requests_for_admin(
+                status,
+                limit
+                    .checked_add(1)
+                    .ok_or(DataRightsError::InvalidRequest)?,
+                offset,
+                decode_cursor(raw_cursor)?,
+            )
             .await?;
         paginate(rows, limit, |row| (&row.cursor_at, row.request.id))
     }
@@ -301,7 +308,14 @@ impl DataRightsService {
         validate_pagination(limit, offset, raw_cursor)?;
         let rows = self
             .store
-            .access_logs(user_id, limit + 1, offset, decode_cursor(raw_cursor)?)
+            .access_logs(
+                user_id,
+                limit
+                    .checked_add(1)
+                    .ok_or(DataRightsError::InvalidRequest)?,
+                offset,
+                decode_cursor(raw_cursor)?,
+            )
             .await?;
         paginate(rows, limit, |row| (&row.cursor_at, row.id))
     }
@@ -318,7 +332,8 @@ where
 {
     let has_more = rows.len() > limit as usize;
     let next_cursor = if has_more {
-        rows.get(limit as usize - 1)
+        rows.get(..limit as usize)
+            .and_then(|page| page.last())
             .map(|row| {
                 let (at, id) = cursor(row);
                 encode_cursor(at, id)

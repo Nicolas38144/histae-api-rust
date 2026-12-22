@@ -280,6 +280,8 @@ struct ActivityOwner {
 impl ActivityOwner {
     fn start(session: CheckedOutSession, backend_process_id: i32) -> Self {
         let state = Arc::new(AtomicU8::new(LEASE_HELD));
+        // This owner runs inside the active Tokio database session. Its
+        // channel needs exactly one slot for the single release command.
         let (commands, receiver) = mpsc::channel(1);
         let task_state = Arc::clone(&state);
         let task = tokio::spawn(activity_session_owner(session, task_state, receiver));

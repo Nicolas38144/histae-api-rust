@@ -96,11 +96,21 @@ impl AdministrationService {
         let search = raw_search.map(javascript_trim).unwrap_or_default();
         let rows = self
             .store
-            .list_users(status, role, search.to_owned(), limit + 1, offset, cursor)
+            .list_users(
+                status,
+                role,
+                search.to_owned(),
+                limit
+                    .checked_add(1)
+                    .ok_or(AdministrationError::InvalidRequest)?,
+                offset,
+                cursor,
+            )
             .await?;
         let has_more = rows.len() > limit as usize;
         let next_cursor = if has_more {
-            rows.get(limit as usize - 1)
+            rows.get(..limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.id))
                 .transpose()?
         } else {
@@ -281,7 +291,10 @@ impl AdministrationService {
                 request.admin_id,
                 request.admin_role,
                 reason,
-                request.limit + 1,
+                request
+                    .limit
+                    .checked_add(1)
+                    .ok_or(AdministrationError::InvalidRequest)?,
                 request.offset,
                 decode_cursor(request.cursor)?,
             )
@@ -289,7 +302,8 @@ impl AdministrationService {
             .ok_or(AdministrationError::AccountNotFound)?;
         let has_more = rows.len() > request.limit as usize;
         let next_cursor = if has_more {
-            rows.get(request.limit as usize - 1)
+            rows.get(..request.limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.item.id))
                 .transpose()?
         } else {
@@ -326,7 +340,10 @@ impl AdministrationService {
                 request.admin_id,
                 request.admin_role,
                 reason,
-                request.limit + 1,
+                request
+                    .limit
+                    .checked_add(1)
+                    .ok_or(AdministrationError::InvalidRequest)?,
                 request.offset,
                 decode_cursor(request.cursor)?,
             )
@@ -334,7 +351,8 @@ impl AdministrationService {
             .ok_or(AdministrationError::MatchNotFound)?;
         let has_more = rows.len() > request.limit as usize;
         let next_cursor = if has_more {
-            rows.get(request.limit as usize - 1)
+            rows.get(..request.limit as usize)
+                .and_then(|page| page.last())
                 .map(|row| encode_cursor(&row.cursor_at, row.item.id))
                 .transpose()?
         } else {

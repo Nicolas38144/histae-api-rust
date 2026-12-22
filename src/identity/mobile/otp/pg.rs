@@ -135,10 +135,9 @@ impl OtpRepository {
         state: OtpDeliveryState,
         reason: SmsFailureReason,
     ) -> Result<OtpDeliveryState, DatabaseError> {
-        debug_assert!(matches!(
-            state,
-            OtpDeliveryState::Unknown | OtpDeliveryState::Failed
-        ));
+        if !matches!(state, OtpDeliveryState::Unknown | OtpDeliveryState::Failed) {
+            return Err(DatabaseError::QueryFailed);
+        }
         self.database
             .transaction(|connection| {
                 Box::pin(async move {

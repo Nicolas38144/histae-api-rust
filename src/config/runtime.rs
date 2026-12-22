@@ -318,8 +318,8 @@ pub(super) fn workloads(source: &EnvironmentSource) -> Result<WorkloadConfig, Co
         64 * 1024 * 1024 * 1024,
     )?;
     if assisted_export_max_bytes(workloads.data_export_max_bytes)
-        * u64::from(workloads.data_export_max_concurrency)
-        > spool_bytes
+        .checked_mul(u64::from(workloads.data_export_max_concurrency))
+        .is_none_or(|required| required > spool_bytes)
     {
         return Err(ConfigError::invalid("DATA_EXPORT_SPOOL_BYTES"));
     }

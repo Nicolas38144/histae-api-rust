@@ -21,6 +21,7 @@ pub enum ConstraintKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DatabaseError {
+    IdentifierUnavailable,
     SessionRevoked,
     AccountUnavailable,
     Constraint(ConstraintKind),
@@ -40,6 +41,7 @@ pub enum DatabaseError {
 impl DatabaseError {
     pub fn safe_code(self) -> &'static str {
         match self {
+            Self::IdentifierUnavailable => "identifier_unavailable",
             Self::SessionRevoked => "authentication_required",
             Self::AccountUnavailable => "account_unavailable",
             Self::Constraint(ConstraintKind::NotNull) => "postgres_not_null_violation",
@@ -233,6 +235,10 @@ impl Database {
     }
 }
 
+// PostgreSQL timestamps must remain finite and within Chrono's range.
+// SQLx 0.8 decodes them before any repository can validate the result and
+// offers no per-pool alternate decoder. The API binds typed timestamps and
+// never uses PostgreSQL infinity sentinels. Check external imports separately.
 pub(super) async fn connect_pool(
     config: &PostgresConfig,
     max_connections: u32,

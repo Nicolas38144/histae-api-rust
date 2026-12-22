@@ -17,6 +17,7 @@ use crate::shared::text::{FREE_TEXT_MAX_CHARS, javascript_trim};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CatalogError {
+    ModerationUnavailable,
     InvalidTrait,
     TraitConflict,
     TraitNotFound,
@@ -114,7 +115,8 @@ impl CatalogService {
         translations: TranslationPatch,
     ) -> Result<Trait, CatalogError> {
         let trait_value = Trait {
-            id: Uuid::new_v4(),
+            id: crate::shared::id::v4()
+                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
             name: normalize_trait(&name)?,
         };
         let translations = normalize_translations(translations, Some(&trait_value.name), false)?;
@@ -224,7 +226,8 @@ impl CatalogService {
     ) -> Result<AdminProfileQuestion, CatalogError> {
         let input = normalize_question(input)?;
         let translations = normalize_translations(translations, Some(&input.prompt), true)?;
-        let id = Uuid::new_v4();
+        let id = crate::shared::id::v4()
+            .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?;
         let code = format!("custom_{}", id.simple());
         match self
             .store
@@ -381,7 +384,9 @@ fn prepare_answers(
             let normalized = normalize_answer(&answer.answer)?;
             Ok(PreparedProfileAnswer {
                 question_id: answer.question_id,
-                moderation: moderator.analyze(&normalized),
+                moderation: moderator
+                    .analyze(&normalized)
+                    .map_err(|_| CatalogError::ModerationUnavailable)?,
                 answer: normalized,
             })
         })

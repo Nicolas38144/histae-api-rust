@@ -121,7 +121,7 @@ impl RateLimiter {
         hmac.update(b":");
         hmac.update(identity.as_bytes());
         let digest = hmac.finalize().into_bytes();
-        let mut hex = String::with_capacity(digest.len() * 2);
+        let mut hex = String::with_capacity(64);
         for byte in digest {
             use std::fmt::Write as _;
             write!(&mut hex, "{byte:02x}").map_err(|_| unavailable())?;
@@ -137,19 +137,23 @@ fn memory_increment(
 ) -> Result<Option<i64>, ApiError> {
     let now = Instant::now();
     let mut state = state.lock().map_err(|_| unavailable())?;
-    state.operations_since_sweep += 1;
+    state.operations_since_sweep = state
+        .operations_since_sweep
+        .checked_add(1)
+        .ok_or_else(unavailable)?;
     if state.operations_since_sweep >= 256 {
         state.operations_since_sweep = 0;
         state.entries.retain(|_, entry| entry.expires_at > now);
     }
+    let expires_at = now.checked_add(policy.window).ok_or_else(unavailable)?;
     let entry = state.entries.entry(key).or_insert_with(|| MemoryEntry {
         count: 0,
-        expires_at: now + policy.window,
+        expires_at,
     });
     if now >= entry.expires_at {
         *entry = MemoryEntry {
             count: 0,
-            expires_at: now + policy.window,
+            expires_at,
         };
     }
     entry.count = entry.count.saturating_add(1);

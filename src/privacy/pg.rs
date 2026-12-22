@@ -3,7 +3,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use super::domain::BlockedUserRow;
-use crate::infra::postgres::{Database, map_sqlx_error};
+use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 
 const ENDED_MATCH_RETENTION_DAYS: i32 = 30;
 
@@ -124,7 +124,11 @@ impl PrivacyStore for PgPrivacyStore {
             .bind(blocker_id)
             .bind(page.before.map(|key| key.0))
             .bind(page.before.map(|key| key.1))
-            .bind(i64::from(page.limit) + 1)
+            .bind(
+                i64::from(page.limit)
+                    .checked_add(1)
+                    .ok_or(DatabaseError::QueryFailed)?,
+            )
             .fetch_all(self.database.pool())
             .await
             .map_err(map_sqlx_error)?;

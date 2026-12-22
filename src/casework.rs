@@ -188,7 +188,7 @@ async fn my_reports(
         .repository
         .reports(identity.account.user_id, page.before)
         .await?;
-    Ok(paginated("reports", rows))
+    Ok(Json(Value::Object(paginated("reports", rows))))
 }
 
 #[derive(Deserialize)]
@@ -260,11 +260,14 @@ async fn thread(
         .thread(id, access, before)
         .await?
         .ok_or_else(not_found)?;
-    let Json(mut result) = paginated("messages", thread.messages);
-    result["details"] = json!(thread.details);
-    result["requested_at"] = json!(thread.requested_at);
-    result["status"] = json!(thread.status);
-    Ok(Json(result))
+    let mut result = paginated("messages", thread.messages);
+    result.insert("details".into(), thread.details.into());
+    result.insert(
+        "requested_at".into(),
+        serde_json::to_value(thread.requested_at).map_err(|_| ApiError::internal())?,
+    );
+    result.insert("status".into(), thread.status.into());
+    Ok(Json(Value::Object(result)))
 }
 
 #[derive(Deserialize)]
@@ -561,7 +564,7 @@ async fn support_list(
     before: Option<Uuid>,
 ) -> Result<Json<Value>, ApiError> {
     let rows = state.repository.support_cases(owner, before).await?;
-    Ok(paginated("cases", rows))
+    Ok(Json(Value::Object(paginated("cases", rows))))
 }
 
 #[derive(Deserialize)]
@@ -591,7 +594,7 @@ async fn review_support(
     )
 }
 
-fn paginated(key: &str, mut rows: Vec<Value>) -> Json<Value> {
+fn paginated(key: &str, mut rows: Vec<Value>) -> serde_json::Map<String, Value> {
     let has_more = rows.len() > 50;
     rows.truncate(50);
     let next = if has_more {
@@ -599,7 +602,8 @@ fn paginated(key: &str, mut rows: Vec<Value>) -> Json<Value> {
     } else {
         None
     };
-    let mut value = json!({ "next_cursor": next });
-    value[key] = json!(rows);
-    Json(value)
+    serde_json::Map::from_iter([
+        ("next_cursor".into(), next.into()),
+        (key.into(), Value::Array(rows)),
+    ])
 }

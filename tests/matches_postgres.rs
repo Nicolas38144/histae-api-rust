@@ -1388,7 +1388,7 @@ async fn advertising_stock_expires_at_week_reset_and_free_redemptions_stop_at_fi
         sqlx::query("UPDATE continuation_usage SET used_count=5 WHERE user_id=$1").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
         let now=Utc::now();let quota=repository.quota_snapshot(users[0],now).await?;
         assert_eq!(quota.remaining,Some(0));assert_eq!(quota.advertising_balance,2);
-        let next_monday = (histae_api_rust::matches::domain::start_of_utc_week(now) + TimeDelta::days(7))
+        let next_monday = (histae_api_rust::matches::domain::start_of_utc_week(now).expect("representable week") + TimeDelta::days(7))
             .and_hms_opt(0,0,0).ok_or(FixtureError("weekly reset"))?.and_utc();
         let before_reset = repository.quota_snapshot(users[0],next_monday-TimeDelta::microseconds(1)).await?;
         assert_eq!((before_reset.used,before_reset.advertising_balance,before_reset.remaining), (5,2,Some(0)));
@@ -1422,7 +1422,7 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
                 .await?,
             ContinuationResult::Pending
         );
-        let week = start_of_utc_week(Utc::now());
+        let week = start_of_utc_week(Utc::now()).expect("representable week");
         let previous_week = week - TimeDelta::days(7);
         let mut connection = database.acquire().await?;
         sqlx::query(
@@ -1569,7 +1569,7 @@ async fn advertising_rewards_reset_old_balances_without_carrying_late_proofs()
             RewardStatus::Credited
         );
         assert_eq!(repository.quota_snapshot(users[0],Utc::now()).await?.advertising_balance,1);
-        let sunday = start_of_utc_week(Utc::now()).and_hms_opt(0,0,0).ok_or(FixtureError("week"))?.and_utc()-TimeDelta::minutes(1);
+        let sunday = start_of_utc_week(Utc::now()).expect("representable week").and_hms_opt(0,0,0).ok_or(FixtureError("week"))?.and_utc()-TimeDelta::minutes(1);
         let id=Uuid::new_v4();
         // Stretch this fixture's intent window to exercise a prior-week proof on
         // every test day, without changing the host or PostgreSQL clock.

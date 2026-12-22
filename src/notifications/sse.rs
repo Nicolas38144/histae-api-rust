@@ -29,6 +29,9 @@ use crate::infra::redis::{RedisError, RedisService, RedisSubscription};
 
 pub const MOBILE_EVENTS_CHANNEL: &str = "histae:mobile-events:v1";
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(25);
+// Tokio only offers infallible constructors with size preconditions.
+// All three capacities are positive constants below the semaphore and
+// broadcast limits, independent of recipients, events and configuration.
 const BROADCAST_CAPACITY: usize = 128;
 const VALKEY_RELAY_CAPACITY: usize = 256;
 const MAX_STREAMS_PER_INSTANCE: usize = 512;
@@ -104,6 +107,11 @@ struct Relay {
     observers: broadcast::Sender<MobileEvent>,
 }
 
+fn reconnect_jitter(random: u64, delay: u64) -> u64 {
+    // When half the delay rounds down to zero there is no jitter window.
+    random.checked_rem(delay >> 1).unwrap_or(0)
+}
+
 impl Relay {
     fn deliver(&self, event: MobileEvent) {
         if let Ok(id) = Uuid::parse_str(&event.user_id)
@@ -145,8 +153,19 @@ impl Relay {
             subscription.close().await;
             let mut delay = 250u64;
             loop {
-                let jitter = Uuid::new_v4().as_u128() as u64 % (delay / 2);
-                time::sleep(Duration::from_millis(delay + jitter)).await;
+                // Backoff is bounded to 250..=10_000 ms. If randomness is
+                // unavailable, keep the full backoff and omit only the jitter.
+                let jitter = match getrandom::u64() {
+                    Ok(random) => reconnect_jitter(random, delay),
+                    Err(_) => {
+                        tracing::warn!(target:"histae",message="realtime_jitter_unavailable");
+                        0
+                    }
+                };
+                time::sleep(
+                    Duration::from_millis(delay).saturating_add(Duration::from_millis(jitter)),
+                )
+                .await;
                 let (sender, receiver) = mpsc::channel(VALKEY_RELAY_CAPACITY);
                 match redis
                     .subscribe(MOBILE_EVENTS_CHANNEL.to_owned(), sender)
@@ -169,7 +188,7 @@ impl Relay {
                             event_code = "realtime_resubscribe_failed",
                             error_code = error.safe_code()
                         );
-                        delay = (delay * 2).min(10_000);
+                        delay = delay.saturating_mul(2).min(10_000);
                     }
                 }
             }
@@ -228,6 +247,7 @@ impl RealtimeService {
             let local = relay.clone();
             let client = redis.clone();
             let stop = shutdown.clone();
+            // The relay runs inside the active subscriber runtime and is stopped on drop.
             Some(tokio::spawn(async move {
                 tokio::select! {
                     _=stop.cancelled()=>{},
@@ -301,7 +321,10 @@ impl RealtimeService {
         recipients.dedup();
         for user_id in recipients {
             let event = MobileEvent {
-                id: Uuid::new_v4().hyphenated().to_string(),
+                id: crate::shared::id::v4()
+                    .map_err(|_| RedisError::CommandFailed)?
+                    .hyphenated()
+                    .to_string(),
                 user_id: user_id.hyphenated().to_string(),
                 kind,
                 occurred_at: occurred_at.clone(),
@@ -393,7 +416,7 @@ impl StreamAdmission {
             )
             .with_retry_after(5));
         }
-        *active += 1;
+        *active = active.checked_add(1).ok_or_else(ApiError::internal)?;
         ACTIVE.fetch_add(1, Relaxed);
         Ok((
             StreamPermit {
@@ -418,8 +441,13 @@ impl Drop for StreamPermit {
             return;
         };
         if let std::collections::hash_map::Entry::Occupied(mut entry) = users.entry(self.user) {
+            let Some(remaining) = entry.get().0.checked_sub(1) else {
+                tracing::error!(target:"histae", message="invalid_stream_count");
+                entry.remove();
+                return;
+            };
             ACTIVE.fetch_sub(1, Relaxed);
-            entry.get_mut().0 -= 1;
+            entry.get_mut().0 = remaining;
             if entry.get().0 == 0 {
                 entry.remove();
             }
@@ -488,7 +516,7 @@ async fn events(
         identity.access_expires_at_seconds,
         state.policy,
         state.realtime.inner.shutdown.clone(),
-    );
+    )?;
     Ok(Sse::new(
         stream
             .take_until(generation.cancelled_owned())
@@ -532,13 +560,22 @@ fn event_stream(
     access_expires_at_seconds: u64,
     policy: SsePolicy,
     shutdown: CancellationToken,
-) -> BoxStream<'static, Result<Event, Infallible>> {
-    let until_expiry = Duration::from_secs(access_expires_at_seconds).saturating_sub(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default(),
-    );
+) -> Result<BoxStream<'static, Result<Event, Infallible>>, ApiError> {
+    if policy.heartbeat_interval.is_zero()
+        || Instant::now()
+            .checked_add(policy.heartbeat_interval)
+            .is_none()
+    {
+        return Err(ApiError::internal());
+    }
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| ApiError::internal())?;
+    // A token expiring during admission has no remaining lifetime.
+    let until_expiry = Duration::from_secs(access_expires_at_seconds).saturating_sub(elapsed);
     let now = Instant::now();
+    // Tokio requires a positive period. Both timers run on the timed API
+    // runtime and share the validated interval, including test overrides.
     let mut heartbeat = time::interval(policy.heartbeat_interval);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
     heartbeat.reset();
@@ -555,7 +592,7 @@ fn event_stream(
         session_check,
         connected: false,
     };
-    stream::unfold(state, |mut state| async move {
+    Ok(stream::unfold(state, |mut state| async move {
         if !state.connected {
             state.connected = true;
             return Some((Ok(server_event("connected")), state));
@@ -591,10 +628,11 @@ fn event_stream(
         }
     })
     .take_until(shutdown.cancelled_owned())
-    .boxed()
+    .boxed())
 }
 
 fn server_event(kind: &'static str) -> Event {
+    // Callers supply only the static SSE names connected and heartbeat.
     Event::default().event(kind).data(
         serde_json::to_string(&json!({
             "server_time": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -606,6 +644,9 @@ fn server_event(kind: &'static str) -> Event {
 fn mobile_event(event: MobileEvent) -> Event {
     let mut data = Map::from_iter([("occurred_at".to_owned(), Value::String(event.occurred_at))]);
     data.extend(event.data);
+    // Axum rejects CR, LF and NUL in IDs and CR/LF in event names.
+    // The local delivery paths generate UUIDs, the relay validates UUIDs in
+    // parse_event, and the event name always comes from a closed enum.
     Event::default()
         .id(event.id)
         .event(event.kind.as_str())
@@ -624,6 +665,30 @@ fn unix_seconds() -> u64 {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn jitter_never_divides_by_an_empty_window() {
+        assert_eq!(reconnect_jitter(u64::MAX, 0), 0);
+        assert_eq!(reconnect_jitter(u64::MAX, 1), 0);
+        assert_eq!(reconnect_jitter(126, 250), 1);
+    }
+
+    #[tokio::test]
+    async fn invalid_timer_period_is_a_controlled_error() {
+        for heartbeat_interval in [Duration::ZERO, Duration::MAX] {
+            let (_, receiver) = broadcast::channel(1);
+            let result = event_stream(
+                receiver,
+                watch(Arc::new(Sessions(AtomicBool::new(true)))),
+                Uuid::nil(),
+                Uuid::nil(),
+                60,
+                SsePolicy { heartbeat_interval },
+                CancellationToken::new(),
+            );
+            assert!(result.is_err());
+        }
+    }
 
     fn watch(sessions: Arc<dyn SessionActivity>) -> SessionWatch {
         SessionWatch {
@@ -701,7 +766,8 @@ mod tests {
             unix_seconds() + 3600,
             SsePolicy::default(),
             realtime.inner.shutdown.clone(),
-        );
+        )
+        .expect("valid heartbeat");
         assert!(stream.next().await.is_some());
         let next = tokio::spawn(async move { stream.next().await });
         checking.notified().await;
@@ -729,7 +795,8 @@ mod tests {
             unix_seconds() + 2,
             SsePolicy::default(),
             realtime.inner.shutdown.clone(),
-        );
+        )
+        .expect("valid heartbeat");
         assert!(stream.next().await.is_some());
         let next = tokio::spawn(async move { stream.next().await });
         time::timeout(Duration::from_secs(1), checking.notified())
@@ -791,7 +858,8 @@ mod tests {
                 heartbeat_interval: Duration::from_millis(10),
             },
             realtime.inner.shutdown.clone(),
-        );
+        )
+        .expect("valid heartbeat");
         futures_util::pin_mut!(stream);
         assert!(stream.next().await.is_some());
         time::sleep(Duration::from_millis(25)).await;
@@ -813,7 +881,8 @@ mod tests {
                 heartbeat_interval: Duration::from_secs(25),
             },
             realtime.inner.shutdown.clone(),
-        );
+        )
+        .expect("valid heartbeat");
         futures_util::pin_mut!(stream);
         assert!(stream.next().await.is_some());
         assert!(stream.next().await.is_none());
@@ -832,7 +901,8 @@ mod tests {
             u64::MAX,
             SsePolicy::default(),
             realtime.inner.shutdown.clone(),
-        );
+        )
+        .expect("valid heartbeat");
         assert!(stream.next().await.is_some());
         assert!(stream.next().await.is_none());
     }
@@ -860,7 +930,8 @@ mod tests {
                 heartbeat_interval: Duration::from_secs(25),
             },
             realtime.inner.shutdown.clone(),
-        );
+        )
+        .expect("valid heartbeat");
         futures_util::pin_mut!(stream);
         assert!(stream.next().await.is_some());
         assert!(stream.next().await.is_none());

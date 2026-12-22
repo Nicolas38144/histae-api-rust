@@ -233,7 +233,12 @@ impl MaintenanceTracker {
         P: FnOnce(&T) -> MaintenanceProgress,
         C: FnOnce(&E) -> &'static str,
     {
-        let run_id = Uuid::new_v4();
+        let Ok(run_id) = crate::shared::id::v4() else {
+            // Tracking is best effort. A monitoring failure must never skip
+            // retention or suppress the underlying job's error.
+            tracing::warn!(target:"histae",message="maintenance_tracking_id_unavailable");
+            return work.await;
+        };
         let started_at = Utc::now();
         let timer = Instant::now();
         self.record(self.store.start(job_name, run_id, started_at))

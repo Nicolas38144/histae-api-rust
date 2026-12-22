@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -52,16 +52,16 @@ impl FeedCursorCodec {
             .checked_add(TTL_SECONDS)
             .ok_or(DiscoveryError::Unavailable)?;
         // Fixed-length plaintext also hides the number of digits in the precise distance.
-        let mut plaintext = [0_u8; PAYLOAD_BYTES];
-        plaintext[..8].copy_from_slice(&cursor.distance_km.to_be_bytes());
-        plaintext[8..24].copy_from_slice(cursor.id.as_bytes());
-        plaintext[24..].copy_from_slice(&expires_at.to_be_bytes());
+        let mut plaintext = Vec::with_capacity(PAYLOAD_BYTES);
+        plaintext.extend_from_slice(&cursor.distance_km.to_be_bytes());
+        plaintext.extend_from_slice(cursor.id.as_bytes());
+        plaintext.extend_from_slice(&expires_at.to_be_bytes());
         let mut nonce = [0_u8; NONCE_BYTES];
         getrandom::fill(&mut nonce).map_err(|_| DiscoveryError::Unavailable)?;
         let encrypted = self
             .cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                (&nonce).into(),
                 Payload {
                     msg: &plaintext,
                     aad: viewer.as_bytes(),
@@ -89,15 +89,19 @@ impl FeedCursorCodec {
         let token = URL_SAFE_NO_PAD
             .decode(value)
             .map_err(|_| DiscoveryError::InvalidCursor)?;
-        if token.len() != TOKEN_BYTES || token[0] != VERSION {
+        if token.len() != TOKEN_BYTES || token.first() != Some(&VERSION) {
             return Err(DiscoveryError::InvalidCursor);
         }
+        let (nonce, ciphertext) = token
+            .get(1..)
+            .and_then(<[u8]>::split_first_chunk::<NONCE_BYTES>)
+            .ok_or(DiscoveryError::InvalidCursor)?;
         let plaintext = self
             .cipher
             .decrypt(
-                Nonce::from_slice(&token[1..1 + NONCE_BYTES]),
+                nonce.into(),
                 Payload {
-                    msg: &token[1 + NONCE_BYTES..],
+                    msg: ciphertext,
                     aad: viewer.as_bytes(),
                 },
             )
@@ -105,14 +109,16 @@ impl FeedCursorCodec {
         if plaintext.len() != PAYLOAD_BYTES {
             return Err(DiscoveryError::InvalidCursor);
         }
-        let distance_km = f64::from_be_bytes(
-            plaintext[..8]
-                .try_into()
-                .map_err(|_| DiscoveryError::InvalidCursor)?,
-        );
-        let id = Uuid::from_slice(&plaintext[8..24]).map_err(|_| DiscoveryError::InvalidCursor)?;
+        let (distance, rest) = plaintext
+            .split_first_chunk::<8>()
+            .ok_or(DiscoveryError::InvalidCursor)?;
+        let (id, expiry) = rest
+            .split_first_chunk::<16>()
+            .ok_or(DiscoveryError::InvalidCursor)?;
+        let distance_km = f64::from_be_bytes(*distance);
+        let id = Uuid::from_bytes(*id);
         let expires_at = i64::from_be_bytes(
-            plaintext[24..]
+            expiry
                 .try_into()
                 .map_err(|_| DiscoveryError::InvalidCursor)?,
         );

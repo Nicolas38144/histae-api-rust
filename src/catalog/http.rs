@@ -882,6 +882,7 @@ fn catalog_error(error: CatalogError) -> ApiError {
             "profile_question_already_exists",
             "A profile question with this prompt already exists.",
         ),
+        CatalogError::ModerationUnavailable => ApiError::internal(),
         CatalogError::Database(error) => error.into(),
     }
 }

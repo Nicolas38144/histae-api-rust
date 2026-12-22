@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::http::lifecycle::{HttpObservation, HttpObserver};
 
+pub(super) const MAX_FINITE_BUCKET_MS: f64 = 5_000.0;
 pub const DURATION_BUCKETS_MS: [f64; 11] = [
     5.0,
     10.0,
@@ -14,7 +15,7 @@ pub const DURATION_BUCKETS_MS: [f64; 11] = [
     500.0,
     1_000.0,
     2_500.0,
-    5_000.0,
+    MAX_FINITE_BUCKET_MS,
     f64::INFINITY,
 ];
 pub const DEPENDENCIES: [&str; 4] = ["postgres", "redis", "object_storage", "sweego"];
@@ -137,8 +138,7 @@ impl OperationalMetrics {
         counters.status_429 = counters.status_429.saturating_add(u64::from(status == 429));
         counters.status_5xx = counters.status_5xx.saturating_add(u64::from(status >= 500));
         counters.total_duration_ms += duration_ms.max(0.0);
-        counters.buckets[bucket(duration_ms)] =
-            counters.buckets[bucket(duration_ms)].saturating_add(1);
+        record_bucket(&mut counters.buckets, duration_ms);
     }
 
     pub fn record_dependency_with_error(
@@ -160,7 +160,7 @@ impl OperationalMetrics {
         counters.calls = counters.calls.saturating_add(1);
         let elapsed = duration.as_secs_f64() * 1_000.0;
         counters.total_duration_ms += elapsed;
-        counters.buckets[bucket(elapsed)] = counters.buckets[bucket(elapsed)].saturating_add(1);
+        record_bucket(&mut counters.buckets, elapsed);
         if succeeded {
             counters.last_success_at = Some(SystemTime::now());
             counters.last_outcome = Some(true);
@@ -230,11 +230,15 @@ impl HttpObserver for OperationalMetrics {
     }
 }
 
-fn bucket(duration_ms: f64) -> usize {
-    DURATION_BUCKETS_MS
-        .iter()
-        .position(|bound| duration_ms.max(0.0) <= *bound)
-        .unwrap_or(DURATION_BUCKETS_MS.len() - 1)
+fn record_bucket(buckets: &mut [u64; 11], duration_ms: f64) {
+    // The final +Inf bucket covers every duration, including overflow.
+    let duration = duration_ms.max(0.0);
+    for (count, bound) in buckets.iter_mut().zip(DURATION_BUCKETS_MS) {
+        if duration <= bound {
+            *count = count.saturating_add(1);
+            break;
+        }
+    }
 }
 
 /// Optional, instance-scoped instrumentation: no payloads, keys or SQL text.

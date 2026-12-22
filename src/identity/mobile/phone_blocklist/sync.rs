@@ -46,7 +46,7 @@ pub fn parse(
                     .and_hms_opt(0, 0, 0)
                     .ok_or(PolicyError::Invalid)?
                     .and_utc();
-                if time > now + chrono::Duration::days(1) {
+                if time.signed_duration_since(now) > chrono::Duration::days(1) {
                     return Err(PolicyError::Invalid);
                 }
                 values.push((format!("+{phone}"), time.min(now)));
@@ -60,7 +60,7 @@ pub fn parse(
     if values.len() < minimum || values.len() > MAX_IMPORT_ENTRIES {
         return Err(PolicyError::Invalid);
     }
-    let mut valid = 0;
+    let mut valid = 0_usize;
     let mut french = BTreeMap::new();
     for (phone, last_seen_at) in &values {
         let digits = phone.strip_prefix('+').ok_or(PolicyError::Invalid)?;
@@ -70,11 +70,15 @@ pub fn parse(
         {
             continue;
         }
-        valid += 1;
+        valid = valid.checked_add(1).ok_or(PolicyError::Invalid)?;
         if phone.starts_with("+33")
-            && *last_seen_at > now - chrono::Duration::days(OBSERVATION_DAYS)
-            && let Ok(key) = PhoneKey::new(phone, key)
+            && now.signed_duration_since(*last_seen_at) < chrono::Duration::days(OBSERVATION_DAYS)
         {
+            let key = match PhoneKey::new(phone, key) {
+                Ok(key) => key,
+                Err(PolicyError::Invalid) => continue,
+                Err(error) => return Err(error),
+            };
             french.insert(
                 key.hash.clone(),
                 ImportedNumber {
@@ -85,7 +89,10 @@ pub fn parse(
         }
     }
     // Reject malformed/error documents, while permitting valid lists with no French numbers.
-    if valid == 0 || valid * 100 < values.len() * 90 {
+    if valid == 0
+        || valid.checked_mul(100).ok_or(PolicyError::Invalid)?
+            < values.len().checked_mul(90).ok_or(PolicyError::Invalid)?
+    {
         return Err(PolicyError::Invalid);
     }
     Ok(french.into_values().collect())

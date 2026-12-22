@@ -181,6 +181,9 @@ impl WebauthnVerifier {
         })
     }
 
+    // Both challenge APIs bind the random challenge to the library's opaque
+    // ceremony state. They expose no fallible RNG hook. Propagate their errors
+    // and never mint a replacement challenge if OS entropy fails inside rand.
     pub fn start_registration(
         &self,
         user_id: [u8; 16],
@@ -228,6 +231,8 @@ impl WebauthnVerifier {
         issue(options, CeremonyPayload::Registration(state))
     }
 
+    // Same RNG boundary as registration. A locally generated substitute
+    // would not be bound to the authentication state verified by the library.
     pub fn start_authentication(&self) -> Result<IssuedOptions, WebauthnError> {
         let builder = self
             .core
@@ -531,11 +536,13 @@ fn registration_aaguid(response: &Value) -> Result<Option<[u8; 16]>, WebauthnErr
             _ => None,
         })
         .ok_or(WebauthnError::InvalidPayload)?;
-    if auth_data.len() < 53 || auth_data[32] & 0x40 == 0 {
+    if auth_data.get(32).is_none_or(|flags| flags & 0x40 == 0) {
         return Err(WebauthnError::InvalidPayload);
     }
-    let mut aaguid = [0_u8; 16];
-    aaguid.copy_from_slice(&auth_data[37..53]);
+    let aaguid = auth_data
+        .get(37..53)
+        .and_then(|id| id.try_into().ok())
+        .ok_or(WebauthnError::InvalidPayload)?;
     Ok(Some(aaguid))
 }
 
@@ -551,7 +558,10 @@ fn authentication_backup_eligible(response: &Value) -> Result<bool, WebauthnErro
     if auth_data.len() < 37 {
         return Err(WebauthnError::InvalidPayload);
     }
-    Ok(auth_data[32] & 0x08 != 0)
+    auth_data
+        .get(32)
+        .map(|flags| flags & 0x08 != 0)
+        .ok_or(WebauthnError::InvalidPayload)
 }
 
 pub fn validate_registration_payload(value: &Value) -> Result<(), WebauthnError> {
@@ -734,6 +744,32 @@ fn validate_transports(values: &[String]) -> Result<(), WebauthnError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_authenticator_data_and_malformed_cbor_are_invalid_payloads() {
+        for size in [0, 32, 33, 36] {
+            let input = serde_json::json!({"response": {
+                "authenticatorData": URL_SAFE_NO_PAD.encode(vec![0; size])
+            }});
+            assert_eq!(
+                authentication_backup_eligible(&input),
+                Err(WebauthnError::InvalidPayload)
+            );
+        }
+        let truncated = CborValue::Map(BTreeMap::from([(
+            CborValue::Text("authData".into()),
+            CborValue::Bytes(vec![0x40; 52]),
+        )]));
+        for bytes in [vec![0xff], serde_cbor_2::to_vec(&truncated).unwrap()] {
+            let input = serde_json::json!({"response": {
+                "attestationObject": URL_SAFE_NO_PAD.encode(bytes)
+            }});
+            assert_eq!(
+                registration_aaguid(&input),
+                Err(WebauthnError::InvalidPayload)
+            );
+        }
+    }
 
     #[test]
     fn accepts_an_origin_under_the_configured_rp_id() {

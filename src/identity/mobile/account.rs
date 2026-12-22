@@ -246,7 +246,7 @@ impl MobileLoginService {
                     .map_err(|_| MobileLoginError::Internal)?;
                 self.accounts
                     .create(NewMobileAccount {
-                        user_id: Uuid::new_v4(),
+                        user_id: crate::shared::id::v4().map_err(|_| MobileLoginError::Internal)?,
                         phone_hash: verified.phone_hash,
                         encrypted_phone,
                     })

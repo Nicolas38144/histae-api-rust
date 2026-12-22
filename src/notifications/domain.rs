@@ -277,17 +277,17 @@ impl NotificationType {
     }
 
     pub(super) const fn retention_seconds(self) -> i64 {
-        let days = match self {
-            Self::NewMatch | Self::NewMessage | Self::MatchExpiring => 90,
+        const DAY: i64 = 86_400;
+        match self {
+            Self::NewMatch | Self::NewMessage | Self::MatchExpiring => 90 * DAY,
             Self::ContinuationRequested
             | Self::ConversationContinued
             | Self::PhotosRevealed
             | Self::FirstPeriodEnding
             | Self::DataRequestReplied
             | Self::SupportCaseUpdated
-            | Self::NewSession => 1,
-        };
-        days * 24 * 60 * 60
+            | Self::NewSession => DAY,
+        }
     }
 
     pub fn parse(value: &str) -> Option<Self> {

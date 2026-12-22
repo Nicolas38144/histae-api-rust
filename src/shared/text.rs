@@ -9,10 +9,9 @@ pub fn javascript_trim(value: &str) -> &str {
 /// pairs count as one scalar and a variation selector attached to a preceding
 /// scalar does not add another character.
 pub fn validator_js_length(value: &str) -> usize {
-    let mut length = 0;
     let mut characters = value.chars().peekable();
-    while let Some(character) = characters.next() {
-        length += 1;
+    std::iter::from_fn(|| {
+        let character = characters.next()?;
         if !is_variation_selector(character)
             && characters
                 .peek()
@@ -20,8 +19,9 @@ pub fn validator_js_length(value: &str) -> usize {
         {
             let _ = characters.next();
         }
-    }
-    length
+        Some(())
+    })
+    .count()
 }
 
 fn is_variation_selector(value: char) -> bool {

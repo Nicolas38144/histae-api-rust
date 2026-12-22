@@ -230,7 +230,7 @@ async fn resolve_target(
         Target::Id(id) => Ok(id),
         Target::Phone(key) => {
             sqlx::query(queries::INSERT_ENTRY)
-                .bind(Uuid::new_v4())
+                .bind(crate::shared::id::v4().map_err(|_| PolicyError::Unavailable)?)
                 .bind(&key.hash)
                 .bind(key.hint)
                 .execute(&mut *connection)

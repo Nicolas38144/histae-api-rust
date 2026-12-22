@@ -222,7 +222,7 @@ async fn consent_withdrawal_serializes_with_sensitive_writes_and_erases_immediat
                         sex: Some(Sex::Female),
                         bio: Some("Écris-moi à alice@example.com".to_owned()),
                         bio_moderation: Some(
-                            TextModerator.analyze("Écris-moi à alice@example.com"),
+                            TextModerator.analyze("Écris-moi à alice@example.com").expect("valid moderation rules"),
                         ),
                     })
                 .await?,

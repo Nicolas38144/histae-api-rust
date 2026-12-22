@@ -1,7 +1,7 @@
 use std::fmt;
 
+use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
@@ -53,10 +53,12 @@ pub fn encrypt_phone_with_nonce(
     let key = parse_phone_key(key)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| CryptoError::InvalidKey)?;
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), phone.as_bytes())
+        .encrypt((&nonce).into(), phone.as_bytes())
         .map_err(|_| CryptoError::EncryptionFailed)?;
-    let mut output = Vec::with_capacity(nonce.len() + ciphertext.len());
-    output.extend_from_slice(&nonce);
+    let mut output = nonce.to_vec();
+    output
+        .try_reserve_exact(ciphertext.len())
+        .map_err(|_| CryptoError::EncryptionFailed)?;
     output.extend_from_slice(&ciphertext);
     Ok(output)
 }
@@ -71,12 +73,12 @@ pub fn hmac_sha256(value: &str, key: &SecretString) -> Result<String, CryptoErro
 
 pub(crate) fn decrypt_phone(value: &[u8], key: &SecretString) -> Result<String, CryptoError> {
     let (nonce, ciphertext) = value
-        .split_at_checked(GCM_NONCE_BYTES)
+        .split_first_chunk::<GCM_NONCE_BYTES>()
         .ok_or(CryptoError::EncryptionFailed)?;
     let cipher =
         Aes256Gcm::new_from_slice(&parse_phone_key(key)?).map_err(|_| CryptoError::InvalidKey)?;
     let plaintext = cipher
-        .decrypt(Nonce::from_slice(nonce), ciphertext)
+        .decrypt(nonce.into(), ciphertext)
         .map_err(|_| CryptoError::EncryptionFailed)?;
     String::from_utf8(plaintext).map_err(|_| CryptoError::EncryptionFailed)
 }
@@ -99,7 +101,7 @@ pub fn seal_secret(
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| CryptoError::InvalidKey)?;
     let encrypted = cipher
         .encrypt(
-            Nonce::from_slice(&nonce),
+            (&nonce).into(),
             Payload {
                 msg: value.as_bytes(),
                 aad: purpose,
@@ -119,11 +121,14 @@ pub fn open_secret(
     }
     let key = parse_phone_key(key)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| CryptoError::InvalidKey)?;
+    let (nonce, ciphertext) = value
+        .split_first_chunk::<GCM_NONCE_BYTES>()
+        .ok_or(CryptoError::EncryptionFailed)?;
     let bytes = cipher
         .decrypt(
-            Nonce::from_slice(&value[..GCM_NONCE_BYTES]),
+            nonce.into(),
             Payload {
-                msg: &value[GCM_NONCE_BYTES..],
+                msg: ciphertext,
                 aad: purpose,
             },
         )
@@ -133,13 +138,7 @@ pub fn open_secret(
 
 fn parse_phone_key_bytes(value: &str) -> Result<[u8; AES_KEY_BYTES], CryptoError> {
     if value.len() == AES_KEY_BYTES * 2 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        let mut decoded = [0_u8; AES_KEY_BYTES];
-        for (index, slot) in decoded.iter_mut().enumerate() {
-            let offset = index * 2;
-            *slot = u8::from_str_radix(&value[offset..offset + 2], 16)
-                .map_err(|_| CryptoError::InvalidKey)?;
-        }
-        return Ok(decoded);
+        return crate::shared::validation::decode_hex_key(value).ok_or(CryptoError::InvalidKey);
     }
     value
         .as_bytes()
@@ -147,9 +146,11 @@ fn parse_phone_key_bytes(value: &str) -> Result<[u8; AES_KEY_BYTES], CryptoError
         .map_err(|_| CryptoError::InvalidKey)
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
-    let mut output = String::with_capacity(bytes.len() * 2);
+    // All production inputs are SHA-256 digests. Formatting u8 into String
+    // cannot fail and the fixed capacity avoids a second allocation.
+    let mut output = String::with_capacity(64);
     for byte in bytes {
         let _ = write!(&mut output, "{byte:02x}");
     }

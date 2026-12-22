@@ -151,7 +151,7 @@ impl StoreRepository {
                         return Err(StoreError::AlreadySubscribed);
                     }
                     crate::identity::pg_guards::lock_session(connection, actor).await?;
-                    let id = Uuid::new_v4();
+                    let id = crate::shared::id::v4().map_err(|_| StoreError::Unavailable)?;
                     let google = sha256_hex(format!("histae-play:{id}").as_bytes());
                     let row = sqlx::query(UPSERT_ACCOUNT_SQL)
                         .bind(id)
@@ -365,7 +365,7 @@ async fn enqueue(
     sqlx::query(ENQUEUE_SQL)
         .bind(event_type)
         .bind(id)
-        .bind(Uuid::now_v7())
+        .bind(crate::shared::id::v7().map_err(|_| StoreError::Unavailable)?)
         .execute(connection)
         .await
         .map_err(map_sqlx_error)?;

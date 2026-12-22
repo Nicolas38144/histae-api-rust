@@ -64,7 +64,7 @@ pub(crate) fn download(
     *response.status_mut() = StatusCode::OK;
     response.headers_mut().insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json; charset=utf-8"),
+        const { HeaderValue::from_static("application/json; charset=utf-8") },
     );
     let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{EXPORT_FILENAME}\""))
         .map_err(|_| ApiError::internal())?;

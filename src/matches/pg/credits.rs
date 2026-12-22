@@ -40,7 +40,7 @@ pub async fn quota_on(
          WHERE r.user_id=$1 AND m.status='awaiting_continuation' AND m.expires_at>$3"
     )
         .bind(user_id)
-        .bind(start_of_utc_week(now))
+        .bind(start_of_utc_week(now).ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?)
         .bind(now)
         .fetch_one(connection)
         .await
@@ -63,25 +63,20 @@ pub async fn quota_on(
         });
     };
     let included = i32::from(included).min(FREE_WEEKLY_CREDITS);
-    let free_remaining = (included
-        - row.try_get::<i32, _>("free_used").map_err(map_sqlx_error)?
-        - row
-            .try_get::<i32, _>("free_reserved")
-            .map_err(map_sqlx_error)?)
-    .max(0);
-    let advertising_remaining = (balance
-        - row
-            .try_get::<i32, _>("ad_reserved")
-            .map_err(map_sqlx_error)?)
-    .max(0);
+    let free_used = row.try_get("free_used").map_err(map_sqlx_error)?;
+    let free_reserved = row.try_get("free_reserved").map_err(map_sqlx_error)?;
+    let ad_reserved = row.try_get("ad_reserved").map_err(map_sqlx_error)?;
+    let free_remaining = remaining_credits(included, free_used, free_reserved)?;
+    let advertising_remaining = remaining_credits(balance, 0, ad_reserved)?;
+    let available = free_remaining
+        .checked_add(advertising_remaining)
+        .ok_or(DatabaseError::QueryFailed)?;
+    let weekly_remaining = remaining_credits(FREE_WEEKLY_CONTINUATION_LIMIT, used, reserved)?;
     Ok(ContinuationQuota {
         plan: plan.plan,
         used,
         weekly_limit: Some(FREE_WEEKLY_CONTINUATION_LIMIT),
-        remaining: Some(
-            (free_remaining + advertising_remaining)
-                .min((FREE_WEEKLY_CONTINUATION_LIMIT - used - reserved).max(0)),
-        ),
+        remaining: Some(available.min(weekly_remaining)),
         weekly_credits: included,
         free_remaining,
         advertising_balance: balance,
@@ -89,6 +84,15 @@ pub async fn quota_on(
         reserved,
         advertising_stock_limit: ADVERTISING_STOCK_LIMIT,
     })
+}
+
+fn remaining_credits(limit: i32, used: i32, reserved: i32) -> Result<i32, DatabaseError> {
+    if limit < 0 || used < 0 || reserved < 0 {
+        return Err(DatabaseError::QueryFailed);
+    }
+    // Old reservations can exceed today's allocation. The spendable amount
+    // stops at zero, even if the two individual counts would overflow i32.
+    Ok(limit.saturating_sub(used).saturating_sub(reserved).max(0))
 }
 
 pub(super) async fn reserve(
@@ -111,7 +115,7 @@ pub(super) async fn reserve(
         .bind(match_id)
         .bind(user_id)
         .bind(source)
-        .bind(start_of_utc_week(now))
+        .bind(start_of_utc_week(now).ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?)
         .execute(connection)
         .await
         .map_err(map_sqlx_error)?;
@@ -128,7 +132,7 @@ pub(super) async fn debit(
     if source == "premium" {
         return Ok(());
     }
-    let week = start_of_utc_week(now);
+    let week = start_of_utc_week(now).ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?;
     sqlx::query(
         "INSERT INTO continuation_usage(user_id,week_start,used_count,free_used_count)
          VALUES($1,$2,1,0)
@@ -186,10 +190,23 @@ pub(crate) async fn grant_advertising_credit(
             OR (continuation_wallet.week_start=$2 AND continuation_wallet.advertising_credits<$3)",
     )
     .bind(user_id)
-    .bind(start_of_utc_week(now))
+    .bind(start_of_utc_week(now).ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?)
     .bind(ADVERTISING_STOCK_LIMIT)
     .execute(connection)
     .await
     .map_err(map_sqlx_error)?;
     Ok(result.rows_affected() == 1)
+}
+
+#[cfg(test)]
+#[test]
+fn credit_balances_reject_corrupt_rows_and_never_wrap() {
+    for values in [(-1, 0, 0), (2, -1, 0), (2, 0, -1)] {
+        assert_eq!(
+            remaining_credits(values.0, values.1, values.2),
+            Err(DatabaseError::QueryFailed)
+        );
+    }
+    assert_eq!(remaining_credits(2, i32::MAX, i32::MAX), Ok(0));
+    assert_eq!(remaining_credits(2, 0, 1), Ok(1));
 }

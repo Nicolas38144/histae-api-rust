@@ -114,7 +114,8 @@ impl AccountDeletionService {
         &self,
         actor: crate::identity::AccountActor,
     ) -> Result<IssuedDeletionToken, AccountDeletionError> {
-        let token_id = Uuid::new_v4();
+        let token_id =
+            crate::shared::id::v4().map_err(|_| AccountDeletionError::RandomUnavailable)?;
         let mut secret = [0_u8; 32];
         getrandom::fill(&mut secret).map_err(|_| AccountDeletionError::RandomUnavailable)?;
         let confirmation_token = format!(
@@ -178,8 +179,7 @@ fn parse_deletion_token(value: &str) -> Option<Uuid> {
         return None;
     }
     let (id, secret) = value.split_once(':')?;
-    if value[id.len() + 1..].contains(':')
-        || secret.len() != 43
+    if secret.len() != 43
         || !secret
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))

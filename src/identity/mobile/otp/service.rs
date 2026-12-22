@@ -6,7 +6,7 @@ use crate::{
     infra::crypto::hmac_sha256,
 };
 use std::{fmt, sync::Arc, time::Duration};
-use uuid::{Builder, Uuid};
+use uuid::Uuid;
 const DELIVERY_SETTLEMENT_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -138,7 +138,7 @@ impl OtpService {
         let code = generate_otp()?;
         let phone_hash = hmac_sha256(&phone, &self.hash_key).map_err(|_| OtpError::Internal)?;
         let otp_hash = self.code_hash(&code)?;
-        let delivery_id = random_uuid_v4()?;
+        let delivery_id = crate::shared::id::v4().map_err(|_| OtpError::Internal)?;
         let settlement = self
             .provider_timeout
             .checked_add(DELIVERY_SETTLEMENT_GRACE)
@@ -259,8 +259,8 @@ fn normalize_phone(input: &str) -> Option<String> {
     let bytes = normalized.as_bytes();
     if bytes.len() == 12
         && bytes.starts_with(b"+33")
-        && matches!(bytes[3], b'1'..=b'9')
-        && bytes[4..].iter().all(u8::is_ascii_digit)
+        && matches!(bytes.get(3), Some(b'1'..=b'9'))
+        && bytes.iter().skip(4).all(u8::is_ascii_digit)
     {
         Some(normalized)
     } else {
@@ -291,10 +291,4 @@ fn generate_otp() -> Result<String, OtpError> {
             return Ok(format!("{:06}", value % RANGE));
         }
     }
-}
-
-fn random_uuid_v4() -> Result<Uuid, OtpError> {
-    let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| OtpError::Internal)?;
-    Ok(Builder::from_random_bytes(bytes).into_uuid())
 }

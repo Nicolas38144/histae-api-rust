@@ -141,12 +141,13 @@ impl DiscoveryLocation {
         now: DateTime<Utc>,
         consent: bool,
         policy: LocationPolicy,
-    ) -> Self {
+    ) -> Option<Self> {
         use DiscoveryLocationStatus::*;
         if consent && let Some(updated_at) = updated_at.filter(|at| *at <= now) {
-            let fresh_until = updated_at + TimeDelta::seconds(policy.freshness.as_secs() as i64);
+            let fresh_until =
+                updated_at.checked_add_signed(TimeDelta::from_std(policy.freshness).ok()?)?;
             let discovery_until =
-                updated_at + TimeDelta::seconds(policy.discovery.as_secs() as i64);
+                updated_at.checked_add_signed(TimeDelta::from_std(policy.discovery).ok()?)?;
             let status = if now >= discovery_until {
                 Expired
             } else if now >= fresh_until {
@@ -154,17 +155,17 @@ impl DiscoveryLocation {
             } else {
                 Recent
             };
-            return Self {
+            return Some(Self {
                 status,
                 fresh_until: Some(fresh_until),
                 discovery_until: Some(discovery_until),
-            };
+            });
         }
-        Self {
+        Some(Self {
             status: if consent { Missing } else { ConsentRequired },
             fresh_until: None,
             discovery_until: None,
-        }
+        })
     }
 
     fn usable(self) -> bool {
@@ -236,6 +237,15 @@ pub struct RecordedSwipe {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn unrepresentable_location_deadline_is_not_a_valid_location() {
+        let now = DateTime::<Utc>::MAX_UTC;
+        assert!(
+            DiscoveryLocation::from_observation(Some(now), now, true, LocationPolicy::default())
+                .is_none()
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -261,18 +271,22 @@ mod tests {
                 updated_at + age,
                 true,
                 policy,
-            );
+            )
+            .expect("valid observation deadline");
             assert_eq!(location.status, expected);
             assert_eq!(location.usable(), usable);
             assert_eq!(location.fresh_until, Some(updated_at + hour));
             assert_eq!(location.discovery_until, Some(updated_at + day));
         }
         let revoked =
-            DiscoveryLocation::from_observation(Some(updated_at), updated_at, false, policy);
+            DiscoveryLocation::from_observation(Some(updated_at), updated_at, false, policy)
+                .expect("valid observation deadline");
         assert_eq!(revoked.status, ConsentRequired);
         assert_eq!(revoked.discovery_until, None);
         assert_eq!(
-            DiscoveryLocation::from_observation(None, updated_at, true, policy).status,
+            DiscoveryLocation::from_observation(None, updated_at, true, policy)
+                .expect("valid observation deadline")
+                .status,
             Missing
         );
     }
@@ -292,7 +306,8 @@ mod tests {
                 now,
                 true,
                 LocationPolicy::default(),
-            ),
+            )
+            .expect("valid observation deadline"),
         }
     }
 
@@ -311,7 +326,8 @@ mod tests {
                 Utc::now(),
                 false,
                 LocationPolicy::default(),
-            ),
+            )
+            .expect("valid observation deadline"),
         };
         assert_eq!(
             row.required_actions(),

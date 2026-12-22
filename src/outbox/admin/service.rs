@@ -193,11 +193,9 @@ fn valid_cursor_timestamp(value: &str) -> bool {
         return false;
     };
     date.len() == 19
-        && suffix.ends_with('Z')
-        && (suffix.len() == 4 || suffix.len() == 7)
-        && suffix[..suffix.len() - 1]
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
+        && suffix.strip_suffix('Z').is_some_and(|fraction| {
+            matches!(fraction.len(), 3 | 6) && fraction.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 #[cfg(test)]

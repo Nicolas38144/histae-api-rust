@@ -8,7 +8,6 @@ use crate::{
     config::SecretString,
     infra::postgres::{Database, map_sqlx_error},
 };
-use uuid::Uuid;
 
 pub async fn import(
     database: &Database,
@@ -26,7 +25,7 @@ pub async fn import(
     let mut hints = Vec::with_capacity(count);
     let mut dates = Vec::with_capacity(count);
     for number in numbers {
-        ids.push(Uuid::new_v4());
+        ids.push(crate::shared::id::v4().map_err(|_| PolicyError::Unavailable)?);
         hashes.push(number.key.hash);
         hints.push(number.key.hint);
         dates.push(number.last_seen_at);

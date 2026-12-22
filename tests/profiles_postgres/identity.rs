@@ -45,7 +45,11 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             birthdate,
             sex,
             bio: Some("A biography that stays editable".to_owned()),
-            bio_moderation: Some(TextModerator.analyze("A biography that stays editable")),
+            bio_moderation: Some(
+                TextModerator
+                    .analyze("A biography that stays editable")
+                    .expect("valid moderation rules"),
+            ),
         };
         for _ in 0..2 {
             assert_eq!(
@@ -315,7 +319,7 @@ async fn concurrent_initial_profiles_choose_one_identity_without_partial_overwri
             birthdate: chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date"),
             sex: Some(Sex::Female),
             bio: Some(name.to_owned()),
-            bio_moderation: Some(TextModerator.analyze(name)),
+            bio_moderation: Some(TextModerator.analyze(name).expect("valid moderation rules")),
         };
         let (first, second) = tokio::join!(
             repository.upsert_profile(match_actor::actor(user), input("Alice")),
@@ -724,7 +728,11 @@ async fn first_sex_entry_is_atomic_and_withdrawal_never_unlocks_it()
                     actor,
                     ProfilePatch::Biography(Biography {
                         value: Some("Synthetic biography".into()),
-                        moderation: Some(TextModerator.analyze("Synthetic biography")),
+                        moderation: Some(
+                            TextModerator
+                                .analyze("Synthetic biography")
+                                .expect("valid moderation rules")
+                        ),
                     })
                 )
                 .await?,

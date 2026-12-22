@@ -617,6 +617,7 @@ async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error:
                 status_interval: Duration::from_secs(60),
             },
         )
+        .expect("worker identifier")
     };
     // These are separate commits. Expiration/revocation returns the account to
     // its original rights before its next heartbeat. Only the loss token differs.

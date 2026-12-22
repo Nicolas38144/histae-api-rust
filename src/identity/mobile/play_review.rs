@@ -63,7 +63,7 @@ impl PlayReviewAccess {
         }
         let phone = self.config.phone_number.expose_secret();
         Ok(NewReviewAccount {
-            user_id: Uuid::new_v4(),
+            user_id: crate::shared::id::v4().map_err(|_| OtpError::Internal)?,
             phone_hash: hmac_sha256(phone, &self.hash_key).map_err(|_| OtpError::Internal)?,
             encrypted_phone: encrypt_phone(phone, &self.encryption_key)
                 .map_err(|_| OtpError::Internal)?,
