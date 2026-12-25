@@ -10,7 +10,7 @@ x-monitoring-logging: &monitoring-logging
 services:
   # Séries temporelles persistantes ; limiter aussi la rétention sur disque.
   prometheus:
-    image: prom/prometheus:v3.14.0
+    image: prom/prometheus:v3.17.0
     logging: *monitoring-logging
     restart: unless-stopped
     command:
