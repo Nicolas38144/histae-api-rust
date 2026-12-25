@@ -8,6 +8,6 @@
   "scripts": { "start": "node src/server.mjs", "test": "node --test" },
   "dependencies": {
     "@apple/app-store-server-library": "3.1.0",
-    "google-auth-library": "11.3.1"
+    "google-auth-library": "11.4.1"
   }
 }
