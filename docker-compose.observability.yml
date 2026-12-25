@@ -80,7 +80,7 @@ services:
 
   # Dashboard privé, authentification obligatoire et mot de passe monté comme secret.
   grafana:
-    image: grafana/grafana:13.2.1
+    image: grafana/grafana:13.4.1
     logging: *monitoring-logging
     restart: unless-stopped
     environment:
