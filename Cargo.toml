@@ -34,7 +34,7 @@ imagesize = "0.14.0"
 dotenvy = "0.15.7"
 futures-util = "0.3.31"
 getrandom = "0.3.4"
-hmac = "0.12.1"
+hmac = "0.13.0"
 ipnet = "2.11.0"
 jsonwebtoken = { version = "10.4.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 log = "0.4.28"
