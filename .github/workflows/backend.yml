@@ -1,88 +1,142 @@
 name: Backend
-on: [push, pull_request, workflow_dispatch]
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * 1'
+
 permissions:
   contents: read
+
 concurrency:
-  group: backend-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
+
 jobs:
   backend:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_BUILD_JOBS: 2
+
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: '22'
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
       - name: Check tracked secrets and build context
         run: |
           if git ls-files | grep -E '(^|/)(\.env|\.secrets/|.*\.(key|pem)$)'; then exit 1; fi
           if git grep -IlE '^-{5}BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-{5}'; then exit 1; fi
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.28.2
+          package_json_file: tools/photo-codec/package.json
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: tools/photo-codec/pnpm-lock.yaml
+
+      - name: Cache npm
+        uses: actions/cache@v5
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/store-verifier/package-lock.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Toolchain and locked dependencies
         run: |
           rustup show active-toolchain
-          npm install --global pnpm@10.28.2
           pnpm --dir tools/photo-codec install --frozen-lockfile
           npm --prefix services/store-verifier ci --ignore-scripts
-          npm --prefix services/store-verifier test
+
+      - name: Dependency advisories
+        run: |
+          npm --prefix services/store-verifier audit --audit-level=high
+          pnpm --dir tools/photo-codec audit --audit-level=high
+
+      - name: Store verifier tests
+        run: npm --prefix services/store-verifier test
+
       - name: Baseline HTTP contract
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@v5
         with:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           path: .contract-base
           persist-credentials: false
           sparse-checkout: docs/api/openapi.json
           sparse-checkout-cone-mode: false
+
       - name: Check generated OpenAPI and fixtures
         run: |
           python3 scripts/openapi-contract.py --against .contract-base/docs/api/openapi.json
           python3 -m unittest discover -s tests -p test_openapi_contract.py
-      - name: Rust and local HTTP contracts
+
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Rust compilation checks
         run: |
-          cargo fmt --all -- --check
           cargo check --locked --all-targets
           cargo check --locked --all-targets --no-default-features
-          cargo clippy --locked --all-targets --all-features -- -D warnings
-          # Keep the integration and unit tests free to assert. Audit all shipped entry points.
-          CLIPPY_CONF_DIR="$PWD/.github/production" cargo clippy --locked --workspace --lib --bins --all-features -- -D warnings \
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Strict production Clippy
+        env:
+          CLIPPY_CONF_DIR: ${{ github.workspace }}/.github/production
+        run: |
+          cargo clippy --locked --workspace --lib --bins --all-features -- -D warnings \
             -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic \
             -D clippy::unreachable -D clippy::todo -D clippy::unimplemented \
             -D clippy::indexing_slicing -D clippy::arithmetic_side_effects -D clippy::string_slice \
             -D clippy::panic_in_result_fn -D clippy::unwrap_in_result -D clippy::integer_division \
             -D clippy::panicking_unwrap -D clippy::fallible_impl_from -D clippy::exit \
-            -D clippy::print_stdout -D clippy::print_stderr
-          cargo test --locked --all-targets
+            -D clippy::print_stdout -D clippy::print_stderr \
+            -D clippy::disallowed_macros -D clippy::disallowed_methods
+
+      - name: Rust tests
+        run: cargo test --locked --all-targets
+
       - name: PostgreSQL and PostGIS
         run: |
           docker build -t histae-postgres:18.7-postgis3.7.0 docker/postgres
           cargo build --locked --bin db-migrate
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --verify-discovery-location-upgrade --test outbox_postgres
+
       - name: Compose, Prometheus, Valkey and RustFS
         run: bash scripts/verify-local-services.sh
+
       - name: Build runtime images
         run: |
           docker build -t histae-api:ci .
           docker build -t histae-store-verifier:ci services/store-verifier
           HISTAE_API_IMAGE=histae-api:ci bash scripts/verify-postgres-roles.sh
+
       - name: Rehearse adoption after a logical PostgreSQL restore
         run: |
           bash scripts/verify-migration-copy.sh --fixture \
             "$(docker image inspect -f '{{.Id}}' histae-postgres:18.7-postgis3.7.0)" \
             "$(docker image inspect -f '{{.Id}}' histae-api:ci)"
-      - name: Locked dependency advisories
-        run: |
-          npm --prefix services/store-verifier audit --omit=dev --audit-level=high
-          pnpm --dir tools/photo-codec audit --prod --audit-level=high

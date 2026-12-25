@@ -1,25 +1,33 @@
 name: Pinned release contracts
+
 on:
   workflow_dispatch:
     inputs:
       app_revision:
         description: Flutter commit SHA (40 hex characters)
         required: true
+        type: string
       dashboard_revision:
         description: Dashboard commit SHA (40 hex characters)
         required: true
+        type: string
       site_revision:
         description: Site commit SHA (40 hex characters)
         required: true
+        type: string
+
 permissions:
   contents: read
+
 jobs:
   contracts:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_BUILD_JOBS: 2
+
     steps:
       - name: Require immutable revisions
         env:
@@ -30,34 +38,57 @@ jobs:
           for ref in "$APP_REV" "$DASHBOARD_REV" "$SITE_REV"; do
             [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || exit 1
           done
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - uses: actions/checkout@v5
         with:
           path: release/histae-api-rust
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/histae-app
           ref: ${{ inputs.app_revision }}
           path: release/histae-app
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/histae-dashboard
           ref: ${{ inputs.dashboard_revision }}
           path: release/histae-dashboard
           persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/histae-site
           ref: ${{ inputs.site_revision }}
           path: release/histae-site
           persist-credentials: false
+
       - name: Check shared fixtures and legal reader routes
         working-directory: release/histae-api-rust
         run: python3 scripts/openapi-contract.py --workspace ..
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+
+      - name: Cache Cargo
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('release/histae-api-rust/rust-toolchain.toml', 'release/histae-api-rust/Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: release/histae-dashboard/package.json
+
+      - uses: actions/setup-node@v6
         with:
           node-version: '24'
+          cache: pnpm
+          cache-dependency-path: release/histae-dashboard/pnpm-lock.yaml
+
       - name: Legal publication, withdrawals and identity on isolated PostgreSQL
         working-directory: release/histae-api-rust
         run: |
@@ -65,16 +96,22 @@ jobs:
           cargo build --locked --bin db-migrate
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --test profiles_postgres
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --verify-discovery-location-upgrade --test outbox_postgres
+
       - name: Dashboard wire contract
         working-directory: release/histae-dashboard
         run: |
-          npm install --global "$(node -p "require('./package.json').packageManager.split('+')[0]")"
           pnpm install --frozen-lockfile
           pnpm exec vitest run tests/unit/shared-contract.spec.ts
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version: '3.47.8'
+          cache: true
+          pub-cache: true
+          pub-cache-key: flutter-pub-:os:-:arch:-:hash:
+          pub-cache-path: ${{ runner.temp }}/pub-cache
+
       - name: Flutter wire contract
         working-directory: release/histae-app
         run: |

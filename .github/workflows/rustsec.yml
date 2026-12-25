@@ -1,24 +1,51 @@
 name: RustSec
+
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   schedule:
     - cron: '37 5 * * *'
+
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
   audit:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+
+    env:
+      AUDIT_TOOLCHAIN: '1.99.0'
+      AUDIT_VERSION: '0.23.0'
+
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Install locked cargo-audit outside the application toolchain
+
+      - name: Cache cargo-audit
+        id: audit-cache
+        uses: actions/cache@v5
+        with:
+          path: ${{ runner.temp }}/audit
+          key: cargo-audit-${{ runner.os }}-${{ runner.arch }}-${{ env.AUDIT_TOOLCHAIN }}-${{ env.AUDIT_VERSION }}
+
+      - name: Install locked cargo-audit
+        if: steps.audit-cache.outputs.cache-hit != 'true'
         run: |
-          rustup toolchain install 1.99.0 --profile minimal
-          cargo +1.99.0 install --locked --version 0.23.0 --root "$RUNNER_TEMP/audit" cargo-audit
-          echo "$RUNNER_TEMP/audit/bin" >> "$GITHUB_PATH"
+          rustup toolchain install "$AUDIT_TOOLCHAIN" --profile minimal
+          cargo +"$AUDIT_TOOLCHAIN" install --locked \
+            --version "$AUDIT_VERSION" \
+            --root "$RUNNER_TEMP/audit" cargo-audit
+
+      - name: Configure cargo-audit
+        run: echo "$RUNNER_TEMP/audit/bin" >> "$GITHUB_PATH"
+
       - name: Check Cargo.lock and verify inactive SQLx drivers
         run: bash scripts/audit-rust.sh
