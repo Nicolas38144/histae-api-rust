@@ -513,7 +513,7 @@ async fn insert_session(
     token: &NewRefreshToken,
     review_cycle_hash: Option<&str>,
 ) -> Result<MobileSessionIdentity, DatabaseError> {
-    let session_id = crate::shared::id::v4().map_err(|_| DatabaseError::IdentifierUnavailable)?;
+    let session_id = crate::shared::id::v4()?;
     let inserted = sqlx::query(
         "INSERT INTO refresh_token_family
          (id, user_id, created_at, last_refreshed_at, expires_at, review_cycle_hash)

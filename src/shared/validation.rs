@@ -1,7 +1,11 @@
 use serde::{Deserialize, Deserializer, de::Error as _};
 use uuid::{Uuid, Variant};
 
-pub(crate) fn decode_hex_key(value: &str) -> Option<[u8; 32]> {
+/// Configuration and runtime must interpret the same 32 raw bytes or 64 hex digits.
+pub(crate) fn phone_key(value: &str) -> Option<[u8; 32]> {
+    if value.len() == 32 {
+        return value.as_bytes().try_into().ok();
+    }
     if value.len() != 64 || !value.bytes().all(|c| c.is_ascii_hexdigit()) {
         return None;
     }
@@ -12,17 +16,26 @@ pub(crate) fn decode_hex_key(value: &str) -> Option<[u8; 32]> {
     Some(key)
 }
 
+pub(crate) fn is_versioned_uuid(value: Uuid) -> bool {
+    (1..=8).contains(&value.get_version_num()) && value.get_variant() == Variant::RFC4122
+}
+
 /// The textual shape accepted by validator.js `isUUID(value, 'all')`.
 pub fn uuid_all(value: Uuid) -> bool {
-    value.is_nil()
-        || value == Uuid::max()
-        || ((1..=8).contains(&value.get_version_num()) && value.get_variant() == Variant::RFC4122)
+    value.is_nil() || value == Uuid::max() || is_versioned_uuid(value)
+}
+
+pub(crate) fn hyphenated_uuid(value: &str) -> Option<Uuid> {
+    // uuid also accepts compact, braced and URN formats. Only the standard
+    // hyphenated spelling has exactly 36 bytes.
+    if value.len() != 36 {
+        return None;
+    }
+    Uuid::parse_str(value).ok()
 }
 
 pub fn canonical_uuid(value: &str) -> Option<Uuid> {
-    let parsed = Uuid::parse_str(value).ok()?;
-    (parsed.hyphenated().to_string().eq_ignore_ascii_case(value) && uuid_all(parsed))
-        .then_some(parsed)
+    hyphenated_uuid(value).filter(|id| uuid_all(*id))
 }
 
 pub fn deserialize_uuid<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {
@@ -81,15 +94,16 @@ pub fn deserialize_query_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Resu
 mod tests {
     use super::*;
     #[test]
-    fn key_decoding_rejects_malformed_and_non_ascii_input() {
-        assert_eq!(decode_hex_key(&"aF".repeat(32)), Some([0xaf; 32]));
+    fn phone_keys_accept_raw_bytes_or_ascii_hex_only() {
+        assert_eq!(phone_key(&"x".repeat(32)), Some([b'x'; 32]));
+        assert_eq!(phone_key(&"aF".repeat(32)), Some([0xaf; 32]));
         for value in [
             String::new(),
             "a".repeat(63),
             "gg".repeat(32),
             "é".repeat(32),
         ] {
-            assert!(decode_hex_key(&value).is_none());
+            assert!(phone_key(&value).is_none());
         }
     }
 

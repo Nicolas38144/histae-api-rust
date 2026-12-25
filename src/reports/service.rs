@@ -1,9 +1,9 @@
+use crate::shared::cursor;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use uuid::{Uuid, Variant};
+use chrono::Utc;
+use serde::Serialize;
+use uuid::Uuid;
 
 use super::domain::{PageCursor, PublicReport, ReportReason, ReportRecord, ReportStatus};
 use super::store::ReportStore;
@@ -80,8 +80,7 @@ impl ReportService {
             }
         }
         let report = ReportRecord {
-            id: crate::shared::id::v4()
-                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
+            id: crate::shared::id::v4().map_err(DatabaseError::from)?,
             reporter_id,
             reported_id: input.reported_user_id,
             match_id: input.match_id,
@@ -124,15 +123,8 @@ impl ReportService {
                 cursor,
             )
             .await?;
-        let has_more = rows.len() > limit as usize;
-        let next_cursor = if has_more {
-            rows.get(..limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.report.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, limit, |row| (&row.cursor_at, row.report.id))
+            .map_err(|_| ReportError::InvalidCursor)?;
         Ok(ReportPage {
             items: rows
                 .into_iter()
@@ -164,12 +156,6 @@ impl ReportService {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, ReportError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -177,46 +163,8 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, ReportError>
     if value.encode_utf16().count() > 512 {
         return Err(ReportError::InvalidRequest);
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| ReportError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| ReportError::InvalidCursor)?;
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| ReportError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at)
-        || cursor.id.len() != 36
-        || id.hyphenated().to_string() != cursor.id.to_ascii_lowercase()
-        || !(1..=8).contains(&id.get_version_num())
-        || id.get_variant() != Variant::RFC4122
-    {
-        return Err(ReportError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| ReportError::InvalidCursor)?
-        .with_timezone(&Utc);
+    let (at, id) = cursor::decode_page(value).ok_or(ReportError::InvalidCursor)?;
     Ok(Some(PageCursor { at, id }))
-}
-
-fn encode_cursor(at: &str, id: Uuid) -> Result<String, ReportError> {
-    serde_json::to_vec(&CursorWire {
-        at: at.to_owned(),
-        id: id.hyphenated().to_string(),
-    })
-    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-    .map_err(|_| ReportError::InvalidCursor)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
 }
 
 #[cfg(test)]
@@ -366,7 +314,7 @@ mod tests {
     fn report_cursor_round_trip_keeps_microseconds_and_generated_ids() {
         let id = Uuid::new_v4();
         let encoded =
-            encode_cursor("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
+            cursor::encode("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
         let decoded = decode_cursor(Some(&encoded))
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());

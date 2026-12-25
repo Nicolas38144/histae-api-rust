@@ -4,13 +4,12 @@ use super::{
 };
 use crate::identity::admin_role::AdminRole;
 use crate::moderation::domain::PageCursor;
+use crate::shared::cursor;
 use crate::shared::{
     clock::Clock,
     text::{FREE_TEXT_MAX_CHARS, javascript_trim},
 };
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
+use chrono::TimeDelta;
 use std::sync::Arc;
 use uuid::Uuid;
 #[derive(Clone)]
@@ -54,20 +53,13 @@ impl AdminPhotoService {
                 cursor,
             )
             .await?;
-        let has_more = rows.len() > limit as usize;
         let photos = rows
             .iter()
             .take(limit as usize)
             .map(|row| row.item.clone())
             .collect();
-        let next_cursor = if has_more {
-            rows.get(..limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.item.photo_id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, limit, |row| (&row.cursor_at, row.item.photo_id))
+            .map_err(|_| AdminPhotoError::InvalidCursor)?;
         Ok(AdminPhotoPage {
             photos,
             next_cursor,
@@ -115,12 +107,6 @@ fn normalize_admin_reason(value: &str) -> Result<String, AdminPhotoError> {
     Ok(reason)
 }
 
-#[derive(Deserialize, Serialize)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, AdminPhotoError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -128,49 +114,8 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, AdminPhotoEr
     if value.encode_utf16().count() > 512 {
         return Err(AdminPhotoError::InvalidRequest);
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| AdminPhotoError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| AdminPhotoError::InvalidCursor)?;
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| AdminPhotoError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at)
-        || !canonical_uuid(&cursor.id, id)
-        || !(1..=8).contains(&id.get_version_num())
-        || id.get_variant() != uuid::Variant::RFC4122
-    {
-        return Err(AdminPhotoError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| AdminPhotoError::InvalidCursor)?
-        .with_timezone(&Utc);
+    let (at, id) = cursor::decode_page(value).ok_or(AdminPhotoError::InvalidCursor)?;
     Ok(Some(PageCursor { at, id }))
-}
-
-fn encode_cursor(at: &str, id: Uuid) -> Result<String, AdminPhotoError> {
-    serde_json::to_vec(&CursorWire {
-        at: at.to_owned(),
-        id: id.hyphenated().to_string(),
-    })
-    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-    .map_err(|_| AdminPhotoError::InvalidCursor)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
-}
-
-fn canonical_uuid(value: &str, parsed: Uuid) -> bool {
-    parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
 }
 
 #[cfg(test)]

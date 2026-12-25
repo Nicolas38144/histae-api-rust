@@ -97,15 +97,9 @@ struct EventPath {
 
 impl EventPath {
     fn id(&self) -> Option<Uuid> {
-        let parsed = Uuid::parse_str(&self.id).ok()?;
-        (matches!(parsed.get_version_num(), 4 | 7)
-            && parsed.get_variant() == Variant::RFC4122
-            && self.id.len() == 36
-            && parsed
-                .hyphenated()
-                .to_string()
-                .eq_ignore_ascii_case(&self.id))
-        .then_some(parsed)
+        crate::shared::validation::hyphenated_uuid(&self.id).filter(|id| {
+            matches!(id.get_version_num(), 4 | 7) && id.get_variant() == Variant::RFC4122
+        })
     }
 }
 
