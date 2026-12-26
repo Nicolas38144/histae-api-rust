@@ -33,8 +33,8 @@ chrono = { version = "0.4.42", features = ["serde"] }
 imagesize = "0.14.0"
 dotenvy = "0.15.7"
 futures-util = "0.3.31"
+hmac = "0.13.0"
 getrandom = "0.4.3"
-hmac = "0.12.1"
 ipnet = "2.11.0"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 log = "0.4.28"
