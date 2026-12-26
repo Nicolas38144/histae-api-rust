@@ -2,7 +2,7 @@ use std::fmt;
 
 use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as _, Mac};
 use sha2::Sha256;
 
 use crate::config::SecretString;
@@ -65,8 +65,7 @@ pub fn encrypt_phone_with_nonce(
 
 pub fn hmac_sha256(value: &str, key: &SecretString) -> Result<String, CryptoError> {
     let key = parse_phone_key(key)?;
-    let mut hmac =
-        <Hmac<Sha256> as Mac>::new_from_slice(&key).map_err(|_| CryptoError::InvalidKey)?;
+    let mut hmac = Hmac::<Sha256>::new_from_slice(&key).map_err(|_| CryptoError::InvalidKey)?;
     hmac.update(value.as_bytes());
     Ok(hex_lower(&hmac.finalize().into_bytes()))
 }

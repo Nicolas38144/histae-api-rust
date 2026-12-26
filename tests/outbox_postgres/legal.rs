@@ -303,7 +303,7 @@ async fn public_edition(app: &Router, path: &str, expected: StatusCode) -> Resul
 }
 
 async fn verify_initial_editions(db: &Database) -> Result<()> {
-    use sha2::{Digest, Sha256};
+    use histae_api_rust::infra::crypto::sha256_hex;
 
     // Keep anonymous reads separate from the editor fixture's rate limit.
     let app = router(db, legal());
@@ -321,7 +321,7 @@ async fn verify_initial_editions(db: &Database) -> Result<()> {
                 actual,
                 json!({
                     "slug": slug, "language": language, "version": version,
-                    "markdown": markdown, "sha256": format!("{:x}", Sha256::digest(markdown.as_bytes())),
+                    "markdown": markdown, "sha256": sha256_hex(markdown.as_bytes()),
                 })
             );
         }

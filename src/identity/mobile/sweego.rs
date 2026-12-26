@@ -10,7 +10,7 @@ use crate::shared::validation::{hyphenated_uuid, is_versioned_uuid};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt as _;
-use hmac::{Hmac, Mac as _};
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use reqwest::redirect::Policy;
 use serde::Serialize;
 use serde_json::Value;

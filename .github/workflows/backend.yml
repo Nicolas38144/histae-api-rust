@@ -36,12 +36,11 @@ jobs:
 
       - uses: pnpm/action-setup@v6
         with:
-          version: 10.28.2
           package_json_file: tools/photo-codec/package.json
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '22'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: tools/photo-codec/pnpm-lock.yaml
 
@@ -66,6 +65,7 @@ jobs:
       - name: Toolchain and locked dependencies
         run: |
           rustup show active-toolchain
+          cargo metadata --format-version 1 --locked > /dev/null
           pnpm --dir tools/photo-codec install --frozen-lockfile
           npm --prefix services/store-verifier ci --ignore-scripts
 
@@ -133,6 +133,7 @@ jobs:
         run: |
           docker build -t histae-api:ci .
           docker build -t histae-store-verifier:ci services/store-verifier
+          docker run --rm --network none histae-store-verifier:ci node --test
           HISTAE_API_IMAGE=histae-api:ci bash scripts/verify-postgres-roles.sh
 
       - name: Rehearse adoption after a logical PostgreSQL restore

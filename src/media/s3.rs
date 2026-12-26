@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as _, Mac};
 use reqwest::{Client, Method, StatusCode};
 use sha2::{Digest, Sha256};
 use tokio::time::{Instant, timeout_at};

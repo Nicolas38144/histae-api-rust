@@ -76,7 +76,7 @@ pub(super) struct Edition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sha2::{Digest, Sha256};
+    use crate::infra::crypto::sha256_hex;
     use std::collections::{BTreeMap, HashSet};
 
     #[derive(serde::Deserialize)]
@@ -104,9 +104,9 @@ mod tests {
             let version = &document.version;
             for language in Language::ALL {
                 let lang = language.as_str();
-                let digest = Sha256::digest(document.translations[lang].as_bytes());
+                let digest = sha256_hex(document.translations[lang].as_bytes());
                 let url = format!("https://www.histae.com/{lang}/legal/{slug}/{version}/");
-                let row = format!("('{name}', '{version}', '{lang}', '{url}', '{digest:x}')");
+                let row = format!("('{name}', '{version}', '{lang}', '{url}', '{digest}')");
                 assert!(
                     archive.contains(&row),
                     "missing translation for {slug}/{lang}"

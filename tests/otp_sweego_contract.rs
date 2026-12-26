@@ -45,7 +45,7 @@ use histae_api_rust::outbox::{
     types::{OutboxEvent, OutboxEventType, OutboxStatus},
     worker::OutboxHandler,
 };
-use hmac::{Hmac, Mac as _};
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use tower::ServiceExt as _;

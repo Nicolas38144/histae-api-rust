@@ -180,6 +180,8 @@ impl TokenService {
         }
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some(self.config.active_kid.clone());
+        let key = EncodingKey::from_secret(self.config.secret.expose_secret().as_bytes())
+            .map_err(|_| TokenError::SigningFailed)?;
         encode(
             &header,
             &AccessClaims {
@@ -191,7 +193,7 @@ impl TokenService {
                 aud: ACCESS_TOKEN_AUDIENCE,
                 iss: ACCESS_TOKEN_ISSUER,
             },
-            &EncodingKey::from_secret(self.config.secret.expose_secret().as_bytes()),
+            &key,
         )
         .map_err(|_| TokenError::SigningFailed)
     }
@@ -207,6 +209,8 @@ impl TokenService {
             .verification_keys
             .get(&kid)
             .ok_or(TokenError::InvalidAccessToken)?;
+        let key = DecodingKey::from_secret(key.expose_secret().as_bytes())
+            .map_err(|_| TokenError::InvalidAccessToken)?;
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_audience(&[ACCESS_TOKEN_AUDIENCE]);
         validation.set_issuer(&[ACCESS_TOKEN_ISSUER]);
@@ -216,13 +220,9 @@ impl TokenService {
         // jsonwebtoken rounds fractional nbf values and uses its own clock.
         validation.validate_exp = false;
         validation.validate_nbf = false;
-        let claims = decode::<AccessClaimsOwned>(
-            token,
-            &DecodingKey::from_secret(key.expose_secret().as_bytes()),
-            &validation,
-        )
-        .map_err(|_| TokenError::InvalidAccessToken)?
-        .claims;
+        let claims = decode::<AccessClaimsOwned>(token, &key, &validation)
+            .map_err(|_| TokenError::InvalidAccessToken)?
+            .claims;
         let now = u64::try_from(self.clock.now().timestamp())
             .map_err(|_| TokenError::InvalidAccessToken)?;
         if claims.typ != ACCESS_TOKEN_TYPE
@@ -277,7 +277,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::time::Duration;
 
-    use hmac::{Hmac, Mac as _};
+    use hmac::{Hmac, KeyInit as _, Mac as _};
     use sha2::Sha256;
 
     use crate::config::SecretString;
@@ -293,6 +293,29 @@ mod tests {
             access_ttl: Duration::from_secs(900),
             refresh_ttl: Duration::from_secs(3_600),
         }
+    }
+
+    #[test]
+    fn empty_jwt_keys_are_rejected_without_issuing_or_accepting_a_token() {
+        let user = Uuid::new_v4();
+        let session = Uuid::new_v4();
+        let token = TokenService::new(config())
+            .access_token(user, session)
+            .unwrap();
+        let mut invalid = config();
+        invalid.secret = SecretString::new(String::new());
+        invalid
+            .verification_keys
+            .insert(invalid.active_kid.clone(), invalid.secret.clone());
+        let service = TokenService::new(invalid);
+        assert_eq!(
+            service.access_token(user, session),
+            Err(TokenError::SigningFailed)
+        );
+        assert_eq!(
+            service.verify_access_token(&token),
+            Err(TokenError::InvalidAccessToken)
+        );
     }
 
     #[test]
@@ -319,7 +342,8 @@ mod tests {
             let token = encode(
                 &header,
                 &claims,
-                &EncodingKey::from_secret(config().secret.expose_secret().as_bytes()),
+                &EncodingKey::from_secret(config().secret.expose_secret().as_bytes())
+                    .expect("test signing key"),
             )
             .expect("sign");
             assert_eq!(service.verify_access_token(&token).is_ok(), accepted);
@@ -340,7 +364,8 @@ mod tests {
             encode(
                 &header,
                 claims,
-                &EncodingKey::from_secret(config().secret.expose_secret().as_bytes()),
+                &EncodingKey::from_secret(config().secret.expose_secret().as_bytes())
+                    .expect("test signing key"),
             )
             .expect("sign fixture")
         };
@@ -401,7 +426,8 @@ mod tests {
             let token = encode(
                 &header,
                 &claims,
-                &EncodingKey::from_secret(config().secret.expose_secret().as_bytes()),
+                &EncodingKey::from_secret(config().secret.expose_secret().as_bytes())
+                    .expect("test signing key"),
             )
             .expect("sign");
             assert_eq!(service.verify_access_token(&token).is_ok(), accepted);

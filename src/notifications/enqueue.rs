@@ -1,6 +1,6 @@
 use std::sync::OnceLock;
 
-use sha2::{Digest as _, Sha256};
+use crate::infra::crypto::sha256_hex;
 use sqlx::PgConnection;
 use sqlx::types::Json;
 use uuid::Uuid;
@@ -50,7 +50,7 @@ fn prepare_notification(
     let user_id = user_id.hyphenated().to_string();
     let source = [intent.notification_type(), source_id, user_id.as_str()];
     let serialized = serde_json::to_vec(&source).map_err(|_| DatabaseError::QueryFailed)?;
-    let deduplication_key = format!("{:x}", Sha256::digest(serialized));
+    let deduplication_key = sha256_hex(&serialized);
     Ok(PreparedNotification {
         notification_id: crate::shared::id::v7()?,
         deduplication_key,
@@ -133,7 +133,7 @@ mod tests {
         let javascript_shape = format!(r#"["new_match","{source_id}","{}"]"#, user_id.hyphenated());
         assert_eq!(
             first.deduplication_key,
-            format!("{:x}", Sha256::digest(javascript_shape.as_bytes()))
+            sha256_hex(javascript_shape.as_bytes())
         );
         assert_eq!(first.deduplication_key, second.deduplication_key);
         assert_ne!(first.notification_id, second.notification_id);

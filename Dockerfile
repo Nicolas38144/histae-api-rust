@@ -2,9 +2,9 @@
 FROM node:26.15.1-bookworm-slim AS codec
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
-RUN corepack enable
 WORKDIR /build/tools/photo-codec
 COPY tools/photo-codec/package.json tools/photo-codec/pnpm-lock.yaml ./
+RUN npm install --global --ignore-scripts "$(node -p "require('./package.json').packageManager")"
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --prod --frozen-lockfile
 
 FROM rust:1.100-bookworm AS builder

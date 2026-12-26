@@ -3,7 +3,7 @@ use std::sync::Arc;
 use aes_gcm::Aes256Gcm;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit as _, Mac};
 use sha2::Sha256;
 use uuid::{Uuid, Variant};
 
@@ -32,9 +32,8 @@ impl FeedCursorCodec {
             return Err(DiscoveryError::Unavailable);
         }
         // Domain separation: never use the JWT signing key directly for encryption.
-        let mut derivation =
-            <Hmac<Sha256> as Mac>::new_from_slice(secret.expose_secret().as_bytes())
-                .map_err(|_| DiscoveryError::Unavailable)?;
+        let mut derivation = Hmac::<Sha256>::new_from_slice(secret.expose_secret().as_bytes())
+            .map_err(|_| DiscoveryError::Unavailable)?;
         derivation.update(KEY_CONTEXT);
         let key = derivation.finalize().into_bytes();
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| DiscoveryError::Unavailable)?;

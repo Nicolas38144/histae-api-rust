@@ -4,6 +4,7 @@ use super::{
     ssv::Callback,
     store::{RewardFuture, RewardStore},
 };
+use crate::infra::crypto::sha256_hex;
 use crate::{
     config::AdvertisingConfig,
     identity::pg_guards::lock_eligible_accounts,
@@ -14,7 +15,6 @@ use crate::{
     },
 };
 use chrono::{DateTime, TimeDelta, Utc};
-use sha2::{Digest, Sha256};
 use sqlx::Row;
 use uuid::Uuid;
 
@@ -280,10 +280,7 @@ async fn complete_on(
     {
         return Err(invalid_reward("admob_ad_unit_mismatch"));
     }
-    let hash = format!(
-        "{:x}",
-        Sha256::digest(callback.transaction_id.to_ascii_lowercase().as_bytes())
-    );
+    let hash = sha256_hex(callback.transaction_id.to_ascii_lowercase().as_bytes());
     if let Some(existing) = row
         .try_get::<Option<String>, _>("transaction_hash")
         .map_err(map_sqlx_error)?

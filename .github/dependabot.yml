@@ -56,6 +56,10 @@ updates:
       - /services/store-verifier
     schedule:
       interval: weekly
+    # A PostgreSQL major upgrade needs matching PostGIS packages and a data migration.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directory: /

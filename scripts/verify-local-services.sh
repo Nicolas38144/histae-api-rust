@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 valkey_image=$(awk '/image: valkey\// {print $2; exit}' compose.dev.yaml)
 storage_image=$(awk '/image: &image rustfs\// {print $3; exit}' docker-compose.rustfs.yml)
+prometheus_image=$(awk '/image: prom\/prometheus:/ {print $2; exit}' docker-compose.observability.yml)
+alertmanager_image=$(awk '/image: prom\/alertmanager:/ {print $2; exit}' docker-compose.observability.yml)
 work=$(mktemp -d)
 valkey=
 storage=
@@ -26,11 +28,13 @@ done
 printf 'test-only' > "$work/metrics"
 docker run --rm -v "$work/metrics:/run/secrets/histae_metrics_token:ro" \
   -v "$PWD/observability/prometheus:/etc/prometheus:ro" \
-  --entrypoint promtool prom/prometheus:v3.14.0 check config \
+  --entrypoint promtool "$prometheus_image" check config \
   /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.container.yml \
   /etc/prometheus/prometheus.dev.yml /etc/prometheus/prometheus.production.yml
 docker run --rm -v "$PWD/observability/prometheus:/rules:ro" -w /rules \
-  --entrypoint promtool prom/prometheus:v3.14.0 test rules alerts.test.yml
+  --entrypoint promtool "$prometheus_image" test rules alerts.test.yml
+docker run --rm -v "$PWD/observability/alertmanager:/etc/alertmanager:ro" \
+  --entrypoint amtool "$alertmanager_image" check-config /etc/alertmanager/alertmanager.yml
 valkey=$(docker run --rm -d -p 127.0.0.1::6379 "$valkey_image")
 HISTAE_TEST_VALKEY_ADDR=$(docker port "$valkey" 6379/tcp)
 export HISTAE_TEST_VALKEY_ADDR HISTAE_TEST_VALKEY_PASSWORD='' HISTAE_TEST_VALKEY_ISOLATED=true
