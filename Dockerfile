@@ -7,7 +7,7 @@ WORKDIR /build/tools/photo-codec
 COPY tools/photo-codec/package.json tools/photo-codec/pnpm-lock.yaml ./
 RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --prod --frozen-lockfile
 
-FROM rust:1.88-bookworm AS builder
+FROM rust:1.100-bookworm AS builder
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential perl nasm pkg-config \
     && rm -rf /var/lib/apt/lists/*
