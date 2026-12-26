@@ -65,3 +65,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Compose defaults for local builds are not Docker Hub repositories.
+    # The docker ecosystem above still tracks their base images.
+    ignore:
+      - dependency-name: histae-api-rust
+      - dependency-name: histae-postgres
+      - dependency-name: histae-store-verifier

@@ -6,7 +6,8 @@ use std::time::Duration;
 use futures_util::StreamExt;
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{
-    Client, ConnectionAddr, ConnectionInfo, ProtocolVersion, RedisConnectionInfo, TlsCertificates,
+    Client, ConnectionAddr, IntoConnectionInfo, ProtocolVersion, RedisConnectionInfo,
+    TlsCertificates,
 };
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -79,12 +80,12 @@ impl RedisService {
         }
         let client = build_client(config)?;
         let manager_config = ConnectionManagerConfig::new()
-            .set_factor(100)
-            .set_exponent_base(2)
-            .set_max_delay(2_000)
+            .set_min_delay(Duration::from_millis(100))
+            .set_exponent_base(2.0)
+            .set_max_delay(Duration::from_secs(2))
             .set_number_of_retries(5)
-            .set_connection_timeout(config.connect_timeout)
-            .set_response_timeout(config.command_timeout);
+            .set_connection_timeout(Some(config.connect_timeout))
+            .set_response_timeout(Some(config.command_timeout));
         let manager = time::timeout(
             config.connect_timeout,
             ConnectionManager::new_with_config(client.clone(), manager_config),
@@ -288,25 +289,27 @@ async fn command_with_timeout<T>(
 
 fn build_client(config: &RedisConfig) -> Result<Client, RedisError> {
     let (host, port) = parse_address(&config.address)?;
-    let connection_info = ConnectionInfo {
-        addr: if config.tls {
-            ConnectionAddr::TcpTls {
-                host,
-                port,
-                insecure: false,
-                tls_params: None,
-            }
-        } else {
-            ConnectionAddr::Tcp(host, port)
-        },
-        redis: RedisConnectionInfo {
-            db: i64::from(config.db),
-            username: None,
-            password: (!config.password.expose_secret().is_empty())
-                .then(|| config.password.expose_secret().to_owned()),
-            protocol: ProtocolVersion::RESP2,
-        },
+    let address = if config.tls {
+        ConnectionAddr::TcpTls {
+            host,
+            port,
+            insecure: false,
+            tls_params: None,
+        }
+    } else {
+        ConnectionAddr::Tcp(host, port)
     };
+    let mut settings = RedisConnectionInfo::default()
+        .set_db(i64::from(config.db))
+        .set_protocol(ProtocolVersion::RESP2);
+    let password = config.password.expose_secret();
+    if !password.is_empty() {
+        settings = settings.set_password(password);
+    }
+    let connection_info = address
+        .into_connection_info()
+        .map_err(|_| RedisError::InvalidConfiguration)?
+        .set_redis_settings(settings);
 
     if config.tls {
         let root_cert = config
@@ -346,6 +349,35 @@ fn parse_address(address: &str) -> Result<(String, u16), RedisError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::SecretString;
+
+    #[test]
+    fn valkey_client_keeps_verified_tls_and_resp2_authentication() {
+        let config = RedisConfig {
+            address: "valkey:6379".to_owned(),
+            password: SecretString::new("test@password:/?#".to_owned()),
+            db: 7,
+            tls: true,
+            connect_timeout: Duration::from_secs(2),
+            command_timeout: Duration::from_secs(1),
+            root_certificate: None,
+        };
+        let client = build_client(&config).expect("build TLS client without connecting");
+        let info = client.get_connection_info();
+        assert!(matches!(
+            info.addr(),
+            ConnectionAddr::TcpTls {
+                host,
+                port: 6379,
+                insecure: false,
+                ..
+            } if host == "valkey"
+        ));
+        let settings = info.redis_settings();
+        assert_eq!(settings.db(), 7);
+        assert_eq!(settings.protocol(), ProtocolVersion::RESP2);
+        assert_eq!(settings.password(), Some("test@password:/?#"));
+    }
 
     #[test]
     fn parses_the_validated_host_and_port_without_accepting_partial_values() {
