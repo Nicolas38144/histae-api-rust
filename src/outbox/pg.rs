@@ -31,10 +31,7 @@ impl PgOutboxRepository {
              VALUES ($1, $2, $3, $4)
              ON CONFLICT (event_type, aggregate_id) DO NOTHING",
         )
-        .bind(
-            crate::shared::id::v7()
-                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
-        )
+        .bind(crate::shared::id::v7()?)
         .bind(event.event_type.as_str())
         .bind(event.aggregate_id)
         .bind(Json(Value::Object(event.payload.clone())))
@@ -58,10 +55,7 @@ impl PgOutboxRepository {
                  last_error_code = NULL, processed_at = NULL, dead_lettered_at = NULL,
                  resolved_at = NULL, resolved_by = NULL, resolution_reason = NULL",
         )
-        .bind(
-            crate::shared::id::v7()
-                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
-        )
+        .bind(crate::shared::id::v7()?)
         .bind(event.event_type.as_str())
         .bind(event.aggregate_id)
         .bind(Json(Value::Object(event.payload.clone())))

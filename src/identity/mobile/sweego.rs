@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::shared::validation::{hyphenated_uuid, is_versioned_uuid};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt as _;
@@ -15,7 +16,7 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::Sha256;
 use subtle::ConstantTimeEq as _;
-use uuid::{Uuid, Variant};
+use uuid::Uuid;
 
 use crate::config::{SecretString, SmsConfig, SmsProvider};
 
@@ -606,7 +607,8 @@ pub fn parse_event(
         || !object
             .get("event_id")
             .and_then(Value::as_str)
-            .is_some_and(valid_uuid_all)
+            .and_then(hyphenated_uuid)
+            .is_some_and(is_versioned_uuid)
         || object.get("campaign_id").and_then(Value::as_str).is_none()
         || !object
             .get("swg_uid")
@@ -630,16 +632,16 @@ pub fn parse_event(
         .get("campaign_id")
         .and_then(Value::as_str)
         .ok_or(SweegoWebhookError::InvalidEvent)?;
-    let delivery_id = Uuid::parse_str(campaign).ok().filter(|id| {
-        canonical_uuid(campaign, *id)
-            && id.get_version_num() == 4
-            && id.get_variant() == Variant::RFC4122
-    });
-    if test_mode || sender != sender_id || delivery_id.is_none() {
+    if test_mode || sender != sender_id {
         return Ok(None);
     }
+    let Some(delivery_id) =
+        hyphenated_uuid(campaign).filter(|id| id.get_version_num() == 4 && is_versioned_uuid(*id))
+    else {
+        return Ok(None);
+    };
     Ok(Some(SmsDeliveryEvent {
-        delivery_id: delivery_id.ok_or(SweegoWebhookError::InvalidEvent)?,
+        delivery_id,
         message_id: object
             .get("swg_uid")
             .and_then(Value::as_str)
@@ -651,18 +653,6 @@ pub fn parse_event(
             .map(str::to_owned),
         kind,
     }))
-}
-
-fn valid_uuid_all(value: &str) -> bool {
-    Uuid::parse_str(value).is_ok_and(|id| {
-        canonical_uuid(value, id)
-            && (1..=8).contains(&id.get_version_num())
-            && id.get_variant() == Variant::RFC4122
-    })
-}
-
-fn canonical_uuid(value: &str, id: Uuid) -> bool {
-    value.len() == 36 && id.hyphenated().to_string().eq_ignore_ascii_case(value)
 }
 
 const STRING_FIELDS: &[&str] = &[

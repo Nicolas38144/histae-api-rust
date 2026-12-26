@@ -161,7 +161,7 @@ async fn enqueue_locked(
         .challenge_bound
         .then(crate::shared::id::v4)
         .transpose()
-        .map_err(|_| DatabaseError::IdentifierUnavailable)?;
+        .map_err(DatabaseError::from)?;
     insert_request(connection, &request, now, outbox.is_some(), challenge_id).await?;
     if let Some(outbox) = outbox {
         outbox

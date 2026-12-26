@@ -1,10 +1,8 @@
+use crate::shared::cursor;
 use std::fmt;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize};
-use uuid::{Uuid, Variant};
+use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountRole {
@@ -79,61 +77,23 @@ impl fmt::Display for DomainError {
 
 impl std::error::Error for DomainError {}
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 pub fn decode_cursor(value: Option<&str>) -> Result<Option<SessionCursor>, DomainError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| DomainError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| DomainError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at) {
-        return Err(DomainError::InvalidCursor);
-    }
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| DomainError::InvalidCursor)?;
-    let version = id.get_version_num();
-    if !(1..=8).contains(&version) || id.get_variant() != Variant::RFC4122 {
-        return Err(DomainError::InvalidCursor);
-    }
-    Ok(Some(SessionCursor { at: cursor.at, id }))
+    let cursor = cursor::decode_strict(value).ok_or(DomainError::InvalidCursor)?;
+    Ok(Some(SessionCursor {
+        at: cursor.original_at,
+        id: cursor.id,
+    }))
 }
 
 pub fn encode_cursor(cursor: &SessionCursor) -> Result<String, DomainError> {
-    let bytes = serde_json::to_vec(&CursorWire {
-        at: cursor.at.clone(),
-        id: cursor.id.hyphenated().to_string(),
-    })
-    .map_err(|_| DomainError::InvalidCursor)?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+    cursor::encode(&cursor.at, cursor.id).map_err(|_| DomainError::InvalidCursor)
 }
 
 pub fn wire_timestamp(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    if fraction.len() < 3
-        || fraction.len() > 6
-        || !fraction.bytes().all(|byte| byte.is_ascii_digit())
-        || date.len() != 19
-    {
-        return false;
-    }
-    DateTime::parse_from_rfc3339(value).is_ok()
 }
 
 #[cfg(test)]

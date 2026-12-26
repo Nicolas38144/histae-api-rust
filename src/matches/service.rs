@@ -1,10 +1,10 @@
+use crate::shared::cursor;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
+use chrono::TimeDelta;
+use serde::Serialize;
 use uuid::{Uuid, Variant, Version};
 
 use super::domain::{
@@ -186,15 +186,8 @@ impl MatchService {
                 cursor,
             )
             .await?;
-        let has_more = rows.len() > limit as usize;
-        let next_cursor = if has_more {
-            rows.get(..limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.record.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, limit, |row| (&row.cursor_at, row.record.id))
+            .map_err(|_| MatchError::InvalidCursor)?;
         let mut items = Vec::with_capacity((limit as usize).min(rows.len()));
         let now = self.clock.now();
         for mut row in rows.into_iter().take(limit as usize) {
@@ -345,15 +338,8 @@ impl MatchService {
                 return Err(message_command_error(reason));
             }
         };
-        let has_more = rows.len() > limit as usize;
-        let next_cursor = if has_more {
-            rows.get(..limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.message.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, limit, |row| (&row.cursor_at, row.message.id))
+            .map_err(|_| MatchError::InvalidCursor)?;
         let items = rows
             .into_iter()
             .take(limit as usize)
@@ -490,12 +476,6 @@ fn message_command_error(reason: MatchAvailabilityFailure) -> MatchError {
     }
 }
 
-#[derive(Deserialize, Serialize)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, MatchError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -503,49 +483,8 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, MatchError> 
     if value.encode_utf16().count() > 512 {
         return Err(MatchError::InvalidRequest);
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| MatchError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| MatchError::InvalidCursor)?;
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| MatchError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at)
-        || !canonical_uuid(&cursor.id, id)
-        || !(1..=8).contains(&id.get_version_num())
-        || id.get_variant() != Variant::RFC4122
-    {
-        return Err(MatchError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| MatchError::InvalidCursor)?
-        .with_timezone(&Utc);
+    let (at, id) = cursor::decode_page(value).ok_or(MatchError::InvalidCursor)?;
     Ok(Some(PageCursor { at, id }))
-}
-
-fn encode_cursor(at: &str, id: Uuid) -> Result<String, MatchError> {
-    serde_json::to_vec(&CursorWire {
-        at: at.to_owned(),
-        id: id.hyphenated().to_string(),
-    })
-    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-    .map_err(|_| MatchError::InvalidCursor)
-}
-
-fn canonical_uuid(value: &str, parsed: Uuid) -> bool {
-    parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
 }
 
 #[cfg(test)]
@@ -556,7 +495,7 @@ mod tests {
     fn cursor_round_trip_keeps_microseconds_and_generated_ids() {
         let id = Uuid::new_v4();
         let encoded =
-            encode_cursor("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
+            cursor::encode("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
         let decoded = decode_cursor(Some(&encoded))
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());

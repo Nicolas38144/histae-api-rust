@@ -335,10 +335,7 @@ pub(crate) async fn enqueue_account_erasure(
          VALUES ($1, 'account.erase', $2)
          ON CONFLICT (event_type, aggregate_id) DO NOTHING",
     )
-    .bind(
-        crate::shared::id::v7()
-            .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
-    )
+    .bind(crate::shared::id::v7()?)
     .bind(request_id)
     .execute(&mut *connection)
     .await

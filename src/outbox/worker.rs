@@ -180,7 +180,7 @@ impl OutboxWorker {
             dispatcher,
             tracker,
             config,
-            worker_id: crate::shared::id::v4().map_err(|_| DatabaseError::IdentifierUnavailable)?,
+            worker_id: crate::shared::id::v4()?,
             last_purge_at: None,
             last_status_at: None,
         })
@@ -233,40 +233,17 @@ impl OutboxWorker {
             .collect::<Vec<_>>()
             .await;
 
-        let mut first_error = None;
+        // Drain the entire batch above before propagating a failure. Returning
+        // early on the stream would cancel other already claimed events.
         for outcome in outcomes {
-            match outcome {
-                Ok(ProcessResult::Completed) => {
-                    result.completed = result
-                        .completed
-                        .checked_add(1)
-                        .ok_or(DatabaseError::QueryFailed)?
-                }
-                Ok(ProcessResult::Deferred) => {
-                    result.deferred = result
-                        .deferred
-                        .checked_add(1)
-                        .ok_or(DatabaseError::QueryFailed)?
-                }
-                Ok(ProcessResult::Retried) => {
-                    result.retried = result
-                        .retried
-                        .checked_add(1)
-                        .ok_or(DatabaseError::QueryFailed)?
-                }
-                Ok(ProcessResult::DeadLettered) => {
-                    result.dead_lettered = result
-                        .dead_lettered
-                        .checked_add(1)
-                        .ok_or(DatabaseError::QueryFailed)?
-                }
-                Ok(ProcessResult::NoChange) => {}
-                Err(error) if first_error.is_none() => first_error = Some(error),
-                Err(_) => {}
-            }
-        }
-        if let Some(error) = first_error {
-            return Err(error);
+            let counter = match outcome? {
+                ProcessResult::Completed => &mut result.completed,
+                ProcessResult::Deferred => &mut result.deferred,
+                ProcessResult::Retried => &mut result.retried,
+                ProcessResult::DeadLettered => &mut result.dead_lettered,
+                ProcessResult::NoChange => continue,
+            };
+            *counter = counter.checked_add(1).ok_or(DatabaseError::QueryFailed)?;
         }
 
         if self.purge_is_due(now)? {
@@ -534,7 +511,7 @@ mod tests {
         renew: AtomicBool,
         complete: AtomicBool,
         complete_fails: AtomicBool,
-        retry: Mutex<RetryResult>,
+        retry: Mutex<Result<RetryResult, DatabaseError>>,
         purge: Mutex<VecDeque<u64>>,
         claim_calls: AtomicUsize,
         complete_calls: AtomicUsize,
@@ -550,7 +527,7 @@ mod tests {
                 renew: AtomicBool::new(true),
                 complete: AtomicBool::new(true),
                 complete_fails: AtomicBool::new(false),
-                retry: Mutex::new(RetryResult::Pending),
+                retry: Mutex::new(Ok(RetryResult::Pending)),
                 purge: Mutex::new(VecDeque::from([0])),
                 claim_calls: AtomicUsize::new(0),
                 complete_calls: AtomicUsize::new(0),
@@ -614,7 +591,7 @@ mod tests {
                 self.retry
                     .lock()
                     .map(|retry| *retry)
-                    .map_err(|_| DatabaseError::QueryFailed)
+                    .map_err(|_| DatabaseError::QueryFailed)?
             })
         }
 
@@ -785,7 +762,6 @@ mod tests {
         let photo = Arc::new(CountingHandler::default());
         let push = Arc::new(CountingHandler::default());
         let erasure = Arc::new(CountingHandler::default());
-        let subscription = Arc::new(CountingHandler::default());
         let customer = Arc::new(CountingHandler::default());
         let dispatcher = OutboxEventDispatcher::new(photo.clone(), push.clone(), erasure.clone())
             .with_store_billing(customer.clone());
@@ -799,7 +775,6 @@ mod tests {
         assert_eq!(photo.calls.load(Ordering::SeqCst), 0);
         assert_eq!(push.calls.load(Ordering::SeqCst), 0);
         assert_eq!(erasure.calls.load(Ordering::SeqCst), 0);
-        assert_eq!(subscription.calls.load(Ordering::SeqCst), 0);
 
         known.event_type = OutboxEventType::Unsupported("future.effect".to_owned());
         assert_eq!(
@@ -873,6 +848,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_failed_reschedule_does_not_cancel_other_claimed_events() {
+        let store = Arc::new(FakeStore::new(vec![event(), event()]));
+        *store.retry.lock().unwrap() = Err(DatabaseError::ConnectionFailed);
+        let dispatcher = Arc::new(FakeDispatcher::new(FakeDispatch::TransientFailure));
+        let mut settings = config();
+        settings.handler_concurrency = 1;
+        let result = worker(store.clone(), dispatcher.clone(), settings)
+            .run_once(Utc::now())
+            .await;
+        assert!(matches!(result, Err(DatabaseError::ConnectionFailed)));
+        assert_eq!(dispatcher.calls.load(Ordering::SeqCst), 2);
+        assert_eq!(store.reschedule_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
     async fn distinguishes_transient_retry_from_immediate_dead_letter() {
         let transient_store = Arc::new(FakeStore::new(vec![event()]));
         let transient = worker(
@@ -897,7 +887,7 @@ mod tests {
         *permanent_store
             .retry
             .lock()
-            .expect("test mutex should be healthy") = RetryResult::DeadLetter;
+            .expect("test mutex should be healthy") = Ok(RetryResult::DeadLetter);
         let permanent = worker(
             permanent_store.clone(),
             Arc::new(FakeDispatcher::new(FakeDispatch::PermanentFailure)),

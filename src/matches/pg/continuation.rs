@@ -1,7 +1,7 @@
 use crate::matches::store::MatchActor;
 use crate::{
     identity::pg_guards::lock_eligible_accounts,
-    infra::postgres::map_sqlx_error,
+    infra::postgres::{DatabaseError, map_sqlx_error},
     matches::{
         domain::{ContinuationResult, MatchCommandResult, MatchStatus, start_of_utc_week},
         store::MatchStoreError,
@@ -286,7 +286,7 @@ async fn notify_waiting(
             connection,
             recipient,
             &crate::shared::id::v4()
-                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?
+                .map_err(DatabaseError::from)?
                 .to_string(),
             &NotificationIntent::ContinuationRequested { match_id, actor_id },
         )

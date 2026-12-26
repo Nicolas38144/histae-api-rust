@@ -88,7 +88,8 @@ impl AdministrationStore for PgAdministrationStore {
         cursor: Option<PageCursor>,
     ) -> AdministrationStoreFuture<'_, Vec<AdminUserRow>> {
         Box::pin(async move {
-            let searched_id = canonical_uuid(&search);
+            let searched_id = crate::shared::validation::hyphenated_uuid(&search)
+                .filter(|id| (1..=5).contains(&id.get_version_num()));
             let mut query = QueryBuilder::<Postgres>::new(
                 "WITH page AS MATERIALIZED (
                    SELECT account.user_id, account.role, account.is_banned, account.banned_at,
@@ -215,7 +216,7 @@ impl AdministrationStore for PgAdministrationStore {
                             .try_get::<Option<DateTime<Utc>>, _>("presence_updated_at")
                             .map_err(map_sqlx_error)?
                             .map(|updated_at| {
-                                Ok(AdminPresence {
+                                Ok::<_, DatabaseError>(AdminPresence {
                                     is_location_fresh: account
                                         .try_get("is_location_fresh")
                                         .map_err(map_sqlx_error)?,
@@ -577,14 +578,6 @@ async fn record_audit(
     .await
     .map_err(map_sqlx_error)?;
     Ok(())
-}
-
-fn canonical_uuid(value: &str) -> Option<Uuid> {
-    let id = Uuid::parse_str(value).ok()?;
-    (value.len() == 36
-        && id.hyphenated().to_string().eq_ignore_ascii_case(value)
-        && (1..=5).contains(&id.get_version_num()))
-    .then_some(id)
 }
 
 const DETAIL_USER_SQL: &str = r#"

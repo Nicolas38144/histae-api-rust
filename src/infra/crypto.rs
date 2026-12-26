@@ -36,7 +36,7 @@ impl fmt::Display for CryptoError {
 impl std::error::Error for CryptoError {}
 
 pub fn parse_phone_key(value: &SecretString) -> Result<[u8; AES_KEY_BYTES], CryptoError> {
-    parse_phone_key_bytes(value.expose_secret())
+    crate::shared::validation::phone_key(value.expose_secret()).ok_or(CryptoError::InvalidKey)
 }
 
 pub fn encrypt_phone(phone: &str, key: &SecretString) -> Result<Vec<u8>, CryptoError> {
@@ -134,16 +134,6 @@ pub fn open_secret(
         )
         .map_err(|_| CryptoError::EncryptionFailed)?;
     String::from_utf8(bytes).map_err(|_| CryptoError::EncryptionFailed)
-}
-
-fn parse_phone_key_bytes(value: &str) -> Result<[u8; AES_KEY_BYTES], CryptoError> {
-    if value.len() == AES_KEY_BYTES * 2 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return crate::shared::validation::decode_hex_key(value).ok_or(CryptoError::InvalidKey);
-    }
-    value
-        .as_bytes()
-        .try_into()
-        .map_err(|_| CryptoError::InvalidKey)
 }
 
 pub(crate) fn hex_lower(bytes: &[u8]) -> String {

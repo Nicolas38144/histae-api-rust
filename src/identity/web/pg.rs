@@ -66,8 +66,7 @@ impl WebAccountRepository {
         phone_hash: &str,
         language: &str,
     ) -> Result<Option<WebChallenge>, DatabaseError> {
-        let id = crate::shared::id::v4()
-            .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?;
+        let id = crate::shared::id::v4()?;
         let mut tx = self.database.pool().begin().await.map_err(map_sqlx_error)?;
         let row = sqlx::query_as::<_, (Uuid, DateTime<Utc>)>(CREATE_CHALLENGE_SQL)
             .bind(id)

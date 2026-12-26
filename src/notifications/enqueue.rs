@@ -52,8 +52,7 @@ fn prepare_notification(
     let serialized = serde_json::to_vec(&source).map_err(|_| DatabaseError::QueryFailed)?;
     let deduplication_key = format!("{:x}", Sha256::digest(serialized));
     Ok(PreparedNotification {
-        notification_id: crate::shared::id::v7()
-            .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
+        notification_id: crate::shared::id::v7()?,
         deduplication_key,
     })
 }

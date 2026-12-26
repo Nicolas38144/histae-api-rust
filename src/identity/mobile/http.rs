@@ -1,4 +1,5 @@
 use crate::localization::http::Locale;
+use crate::shared::validation::uuid_all;
 use axum::body::Bytes;
 use axum::extract::{Extension, FromRequestParts};
 use axum::http::request::Parts;
@@ -592,7 +593,7 @@ struct LogoutBody {
 
 impl ApiDto for LogoutBody {
     fn is_valid(&self) -> bool {
-        self.refresh_token.chars().count() <= 128 && self.device_id.is_none_or(valid_uuid_all)
+        self.refresh_token.chars().count() <= 128 && self.device_id.is_none_or(uuid_all)
     }
 }
 
@@ -732,10 +733,6 @@ async fn session_rate_limit(state: &MobileAuthState, user_id: Uuid) -> Result<()
             "session_rate_limit_exceeded",
         )
         .await
-}
-
-fn valid_uuid_all(value: Uuid) -> bool {
-    crate::shared::validation::uuid_all(value)
 }
 
 fn api_error(error: MobileAuthError) -> ApiError {

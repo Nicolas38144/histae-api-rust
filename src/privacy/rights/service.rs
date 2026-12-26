@@ -1,13 +1,13 @@
 use crate::identity::mobile::MobileActor;
+use crate::shared::cursor;
 use crate::shared::text::FREE_TEXT_MAX_CHARS;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize};
-use uuid::{Uuid, Variant};
+use serde::Serialize;
+use uuid::Uuid;
 
 use super::domain::{
     DataRequestStatus, DataRequestTransition, DataRequestType, normalized_request_text,
@@ -330,18 +330,8 @@ where
     Public: From<Row>,
     Cursor: Fn(&Row) -> (&str, Uuid),
 {
-    let has_more = rows.len() > limit as usize;
-    let next_cursor = if has_more {
-        rows.get(..limit as usize)
-            .and_then(|page| page.last())
-            .map(|row| {
-                let (at, id) = cursor(row);
-                encode_cursor(at, id)
-            })
-            .transpose()?
-    } else {
-        None
-    };
+    let next_cursor =
+        cursor::next(&rows, limit, cursor).map_err(|_| DataRightsError::InvalidCursor)?;
     Ok(Page {
         items: rows
             .into_iter()
@@ -364,56 +354,15 @@ fn validate_pagination(
     Ok(())
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, DataRightsError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let decoded = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| DataRightsError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&decoded).map_err(|_| DataRightsError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at) {
-        return Err(DataRightsError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| DataRightsError::InvalidCursor)?
-        .with_timezone(&Utc);
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| DataRightsError::InvalidCursor)?;
-    if !(1..=8).contains(&id.get_version_num()) || id.get_variant() != Variant::RFC4122 {
-        return Err(DataRightsError::InvalidCursor);
-    }
-    Ok(Some(PageCursor { at, id }))
-}
-
-fn encode_cursor(at: &str, id: Uuid) -> Result<String, DataRightsError> {
-    let payload = CursorWire {
-        at: at.to_owned(),
-        id: id.hyphenated().to_string(),
-    };
-    serde_json::to_vec(&payload)
-        .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-        .map_err(|_| DataRightsError::InvalidCursor)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
+    let cursor = cursor::decode_strict(value).ok_or(DataRightsError::InvalidCursor)?;
+    Ok(Some(PageCursor {
+        at: cursor.at,
+        id: cursor.id,
+    }))
 }
 
 fn wire_timestamp(value: DateTime<Utc>) -> String {
@@ -662,7 +611,7 @@ mod tests {
     fn cursor_round_trip_preserves_microseconds_and_generated_ids() {
         let id = Uuid::new_v4();
         let encoded =
-            encode_cursor("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
+            cursor::encode("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
         let decoded = decode_cursor(Some(&encoded))
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());

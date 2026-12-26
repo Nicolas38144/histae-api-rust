@@ -460,6 +460,8 @@ mod tests {
             "not-a-uuid:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             format!("{wrong_version}:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             format!("{jti}:short"),
+            format!("{jti}:{}:A", "A".repeat(41)),
+            format!("{jti}:{}é", "A".repeat(41)),
             format!(
                 "{}:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
                 jti.simple()

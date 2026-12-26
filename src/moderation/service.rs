@@ -1,12 +1,11 @@
+use crate::shared::cursor;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use unicode_normalization::UnicodeNormalization as _;
-use uuid::{Uuid, Variant};
+use uuid::Uuid;
 
 use super::domain::{
     ModerationCase, ModerationContentType, ModerationDetail, ModerationReviewInput,
@@ -94,20 +93,13 @@ impl ModerationService {
                 cursor,
             )
             .await?;
-        let has_more = rows.len() > limit as usize;
         let items = rows
             .iter()
             .take(limit as usize)
             .map(|row| row.to_case())
             .collect();
-        let next_cursor = if has_more {
-            rows.get(..limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, limit, |row| (&row.cursor_at, row.id))
+            .map_err(|_| ModerationError::InvalidCursor)?;
         Ok(Page { items, next_cursor })
     }
 
@@ -173,12 +165,6 @@ pub fn normalize_moderation_reason(value: &str) -> Result<String, ModerationErro
     Ok(reason)
 }
 
-#[derive(Deserialize, Serialize)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, ModerationError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -186,53 +172,13 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, ModerationEr
     if value.encode_utf16().count() > 512 {
         return Err(ModerationError::InvalidRequest);
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| ModerationError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| ModerationError::InvalidCursor)?;
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| ModerationError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at)
-        || !canonical_uuid(&cursor.id, id)
-        || !(1..=8).contains(&id.get_version_num())
-        || id.get_variant() != Variant::RFC4122
-    {
-        return Err(ModerationError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| ModerationError::InvalidCursor)?
-        .with_timezone(&Utc);
+    let (at, id) = cursor::decode_page(value).ok_or(ModerationError::InvalidCursor)?;
     Ok(Some(PageCursor { at, id }))
-}
-
-fn encode_cursor(at: &str, id: Uuid) -> Result<String, ModerationError> {
-    serde_json::to_vec(&CursorWire {
-        at: at.to_owned(),
-        id: id.hyphenated().to_string(),
-    })
-    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-    .map_err(|_| ModerationError::InvalidCursor)
-}
-
-fn canonical_uuid(value: &str, parsed: Uuid) -> bool {
-    parsed.hyphenated().to_string().eq_ignore_ascii_case(value)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use chrono::Utc;
     use std::sync::Mutex;
 
     use super::*;
@@ -259,7 +205,7 @@ mod tests {
     fn cursor_round_trip_preserves_microseconds_and_generated_uuids() {
         let id = Uuid::new_v4();
         let at = "2030-01-01T00:00:00.123456Z";
-        let encoded = encode_cursor(at, id).unwrap_or_else(|_| unreachable!());
+        let encoded = cursor::encode(at, id).unwrap_or_else(|_| unreachable!());
         let decoded = decode_cursor(Some(&encoded))
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());

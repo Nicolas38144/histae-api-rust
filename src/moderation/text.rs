@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -147,23 +147,27 @@ impl TextModerator {
     ) -> Result<AutomatedModerationDecision, &'static regex::Error> {
         let rules = RULES.as_ref()?;
         let normalized = normalize_for_rules(value);
-        let words = rules
-            .words
-            .find_iter(&normalized)
-            .map(|word| word.as_str())
-            .collect::<Vec<_>>();
-        let word_set = words.iter().copied().collect::<HashSet<_>>();
+        let mut words = HashMap::new();
+        for word in rules.words.find_iter(&normalized) {
+            let count = words.entry(word.as_str()).or_insert(0_u8);
+            // Only the threshold matters. Keep scanning for other reasons.
+            *count = count.saturating_add(1);
+        }
+        let contains_any = |terms: &[&str]| terms.iter().any(|term| words.contains_key(term));
         let mut reasons = Vec::new();
-        if looks_like_spam(&normalized, &words, &word_set, &rules.spam_action) {
+        if words.values().any(|&count| count >= 5)
+            || has_repeated_character_run(&normalized, 8)
+            || (contains_any(SPAM_TERMS) && rules.spam_action.is_match(&normalized))
+        {
             reasons.push(ModerationReason::Spam);
         }
-        if contains_any(&word_set, INSULTS) {
+        if contains_any(INSULTS) {
             reasons.push(ModerationReason::Insult);
         }
         if rules.contact.iter().any(|r| r.is_match(&normalized)) {
             reasons.push(ModerationReason::PersonalContact);
         }
-        if contains_any(&word_set, SEXUAL_TERMS) {
+        if contains_any(SEXUAL_TERMS) {
             reasons.push(ModerationReason::SexualContent);
         }
         Ok(AutomatedModerationDecision {
@@ -184,29 +188,6 @@ fn normalize_for_rules(value: &str) -> String {
         .filter(|value| !is_combining_mark(*value))
         .flat_map(char::to_lowercase)
         .collect()
-}
-
-fn contains_any(words: &HashSet<&str>, candidates: &[&str]) -> bool {
-    candidates.iter().any(|candidate| words.contains(candidate))
-}
-
-fn looks_like_spam(
-    value: &str,
-    words: &[&str],
-    word_set: &HashSet<&str>,
-    spam_action: &Regex,
-) -> bool {
-    let mut counts = HashMap::new();
-    for word in words {
-        let count = counts.entry(*word).or_insert(0_u8);
-        // Only the threshold matters. Stop before any count exceeds five.
-        *count = count.saturating_add(1);
-        if *count >= 5 {
-            return true;
-        }
-    }
-    has_repeated_character_run(value, 8)
-        || (contains_any(word_set, SPAM_TERMS) && spam_action.is_match(value))
 }
 
 fn has_repeated_character_run(value: &str, minimum: usize) -> bool {
@@ -305,6 +286,21 @@ mod tests {
                     .status,
                 ModerationStatus::Approved,
                 "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_words_trigger_spam_at_five_without_hiding_later_reasons() {
+        let four = "café Cafe CAFÉ cafe";
+        assert!(TextModerator.analyze(four).unwrap().reasons.is_empty());
+        for text in [
+            format!("{four} cafe crétin"),
+            format!("{} crétin", "cafe ".repeat(256)),
+        ] {
+            assert_eq!(
+                TextModerator.analyze(&text).unwrap().reasons,
+                vec![ModerationReason::Spam, ModerationReason::Insult]
             );
         }
     }
