@@ -31,7 +31,7 @@ jobs:
 
       - name: Cache cargo-audit
         id: audit-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/audit
           key: cargo-audit-${{ runner.os }}-${{ runner.arch }}-${{ env.AUDIT_TOOLCHAIN }}-${{ env.AUDIT_VERSION }}
