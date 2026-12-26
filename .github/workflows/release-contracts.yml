@@ -39,26 +39,26 @@ jobs:
             [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || exit 1
           done
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           path: release/histae-api-rust
           persist-credentials: false
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/histae-app
           ref: ${{ inputs.app_revision }}
           path: release/histae-app
           persist-credentials: false
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/histae-dashboard
           ref: ${{ inputs.dashboard_revision }}
           path: release/histae-dashboard
           persist-credentials: false
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           repository: ${{ github.repository_owner }}/histae-site
           ref: ${{ inputs.site_revision }}
