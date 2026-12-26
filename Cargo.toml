@@ -30,7 +30,7 @@ axum = { version = "0.8.6", features = ["multipart"] }
 aes-gcm = "0.10.3"
 base64 = "0.22.1"
 chrono = { version = "0.4.42", features = ["serde"] }
-imagesize = "0.14.0"
+imagesize = "0.15.0"
 dotenvy = "0.15.7"
 futures-util = "0.3.31"
 getrandom = "0.4.3"
