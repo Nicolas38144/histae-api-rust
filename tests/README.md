@@ -22,6 +22,17 @@ L’inventaire des routes ne remplace pas les tests de permissions ou de répons
 Les mesures de performance sont décrites dans [Performance SQL](../docs/database/sql-performance.md)
 et [Test de charge](../docs/testing/load-testing.md).
 
+## GitHub Actions
+
+Le [workflow Backend](../.github/workflows/backend.yml) vérifie d’abord les secrets suivis par Git
+et le contrat OpenAPI. Trois tâches s’exécutent ensuite en parallèle. `quality` contrôle le code Rust,
+`tests` exécute les suites de tests et `runtime` construit les images et vérifie les rôles et la restauration.
+Le contrôle final `backend` exige la réussite des quatre tâches précédentes.
+
+Seuls les push sur `main` alimentent le cache des dépendances Rust compilées du job `tests`.
+Cargo recompile le code du projet et exécute les tests à chaque passage. Le lancement
+hebdomadaire vérifie aussi la compilation sans ce cache.
+
 ## Contrôles sans stockages externes
 
 ```bash

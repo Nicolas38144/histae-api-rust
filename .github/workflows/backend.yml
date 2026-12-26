@@ -15,17 +15,16 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
-  backend:
+  preflight:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-
-    env:
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_BUILD_JOBS: 2
-
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - &checkout
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -33,49 +32,6 @@ jobs:
         run: |
           if git ls-files | grep -E '(^|/)(\.env|\.secrets/|.*\.(key|pem)$)'; then exit 1; fi
           if git grep -IlE '^-{5}BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-{5}'; then exit 1; fi
-
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: tools/photo-codec/package.json
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: pnpm
-          cache-dependency-path: tools/photo-codec/pnpm-lock.yaml
-
-      - name: Cache npm
-        uses: actions/cache@v6
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/store-verifier/package-lock.json') }}
-          restore-keys: |
-            npm-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Cache Cargo
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            cargo-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Toolchain and locked dependencies
-        run: |
-          rustup show active-toolchain
-          cargo metadata --format-version 1 --locked > /dev/null
-          pnpm --dir tools/photo-codec install --frozen-lockfile
-          npm --prefix services/store-verifier ci --ignore-scripts
-
-      - name: Dependency advisories
-        run: |
-          npm --prefix services/store-verifier audit --audit-level=high
-          pnpm --dir tools/photo-codec audit --audit-level=high
-
-      - name: Store verifier tests
-        run: npm --prefix services/store-verifier test
 
       - name: Baseline HTTP contract
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
@@ -91,6 +47,23 @@ jobs:
         run: |
           python3 scripts/openapi-contract.py --against .contract-base/docs/api/openapi.json
           python3 -m unittest discover -s tests -p test_openapi_contract.py
+
+  quality:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+
+      - name: Restore Cargo sources
+        uses: actions/cache/restore@v6
+        with: &cargo-sources
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Rust formatting
         run: cargo fmt --all -- --check
@@ -116,18 +89,94 @@ jobs:
             -D clippy::print_stdout -D clippy::print_stderr \
             -D clippy::disallowed_macros -D clippy::disallowed_methods
 
+  tests:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: tools/photo-codec/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: pnpm
+          cache-dependency-path: tools/photo-codec/pnpm-lock.yaml
+
+      - name: Cache npm
+        uses: actions/cache@v6
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('services/store-verifier/package-lock.json') }}
+          restore-keys: |
+            npm-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Cache Cargo sources
+        uses: actions/cache@v6
+        with: *cargo-sources
+
+      # Keep the weekly run independent of compiled artifacts.
+      - name: Restore compiled Rust dependencies
+        if: github.event_name != 'schedule'
+        id: rust-deps
+        uses: actions/cache/restore@v6
+        with:
+          path: target/debug
+          key: rust-deps-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}
+
+      - name: Toolchain and locked dependencies
+        run: |
+          rustup show active-toolchain
+          cargo metadata --format-version 1 --locked > /dev/null
+          pnpm --dir tools/photo-codec install --frozen-lockfile
+          npm --prefix services/store-verifier ci --ignore-scripts
+
+      - name: Dependency advisories
+        run: |
+          npm --prefix services/store-verifier audit --audit-level=high
+          pnpm --dir tools/photo-codec audit --audit-level=high
+
+      - name: Store verifier tests
+        run: npm --prefix services/store-verifier test
+
       - name: Rust tests
         run: cargo test --locked --all-targets
 
+      - &build-postgres
+        name: Build PostgreSQL with PostGIS
+        run: docker build -t histae-postgres:18.7-postgis3.7.0 docker/postgres
+
       - name: PostgreSQL and PostGIS
         run: |
-          docker build -t histae-postgres:18.7-postgis3.7.0 docker/postgres
           cargo build --locked --bin db-migrate
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --verify-discovery-location-upgrade --test outbox_postgres
 
       - name: Compose, Prometheus, Valkey and RustFS
         run: bash scripts/verify-local-services.sh
+
+      # Only main populates the cache. Always rebuild the application and its tests.
+      - name: Remove workspace artifacts before caching
+        if: &save-deps github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.rust-deps.outputs.cache-hit != 'true'
+        run: cargo clean --locked --package histae-api-rust
+
+      - name: Save compiled Rust dependencies
+        if: *save-deps
+        uses: actions/cache/save@v6
+        with:
+          path: target/debug
+          key: ${{ steps.rust-deps.outputs.cache-primary-key }}
+
+  runtime:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *build-postgres
 
       - name: Build runtime images
         run: |
@@ -141,3 +190,17 @@ jobs:
           bash scripts/verify-migration-copy.sh --fixture \
             "$(docker image inspect -f '{{.Id}}' histae-postgres:18.7-postgis3.7.0)" \
             "$(docker image inspect -f '{{.Id}}' histae-api:ci)"
+
+  # Preserve the existing required check, including when a prerequisite is skipped.
+  backend:
+    needs: [preflight, quality, tests, runtime]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every backend job to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Backend job results: $RESULTS"
+          [[ "$RESULTS" == "success success success success" ]]
