@@ -1,4 +1,4 @@
-FROM postgres:18.7-bookworm
+FROM postgres:19.0-bookworm
 
 # Keep the rebuild compatible with PostgreSQL 18.7's C headers. The live PGDG
 # index drops older revisions, so use the signed historical index for this pin.
