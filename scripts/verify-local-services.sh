@@ -3,7 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 valkey_image=$(awk '/image: valkey\// {print $2; exit}' compose.dev.yaml)
-storage_image=$(awk '/image: &image rustfs\// {print $3; exit}' docker-compose.rustfs.yml)
+storage_image=$(awk '$1 == "image:" && $2 ~ /^rustfs\/rustfs:/ {print $2}' docker-compose.rustfs.yml)
+if [[ ! $storage_image =~ ^rustfs/rustfs:[^[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
+  echo 'Expected one literal, digest-pinned RustFS image for Dependabot.' >&2
+  exit 1
+fi
+for service in rustfs rustfs-init; do
+  resolved=$(docker compose --env-file /dev/null -f docker-compose.rustfs.yml config --images "$service")
+  if [[ $resolved != "$storage_image" ]]; then
+    echo "$service must use the shared RustFS image." >&2
+    exit 1
+  fi
+done
 prometheus_image=$(awk '/image: prom\/prometheus:/ {print $2; exit}' docker-compose.observability.yml)
 alertmanager_image=$(awk '/image: prom\/alertmanager:/ {print $2; exit}' docker-compose.observability.yml)
 work=$(mktemp -d)
