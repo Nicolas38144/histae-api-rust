@@ -155,13 +155,7 @@ struct MatchPath {
 
 impl MatchPath {
     fn id(&self) -> Option<Uuid> {
-        let parsed = Uuid::parse_str(&self.id).ok()?;
-        (parsed
-            .hyphenated()
-            .to_string()
-            .eq_ignore_ascii_case(&self.id)
-            && crate::shared::validation::uuid_all(parsed))
-        .then_some(parsed)
+        canonical_uuid(&self.id)
     }
 }
 

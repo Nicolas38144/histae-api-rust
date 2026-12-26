@@ -369,7 +369,7 @@ fn valid_profile_photo_key(value: &str) -> bool {
         && extension.eq_ignore_ascii_case("webp")
         && [owner, photo]
             .into_iter()
-            .all(|part| part.len() == 36 && Uuid::parse_str(part).is_ok())
+            .all(|part| crate::shared::validation::hyphenated_uuid(part).is_some())
 }
 
 #[cfg(test)]

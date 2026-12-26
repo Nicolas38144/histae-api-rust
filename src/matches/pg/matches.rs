@@ -406,7 +406,7 @@ fn map_user_match_row(row: sqlx::postgres::PgRow) -> Result<UserMatchRow, Databa
     let last_message_id: Option<Uuid> = row.try_get("last_message_id").map_err(map_sqlx_error)?;
     let last_message = last_message_id
         .map(|id| {
-            Ok(LastMessageRow {
+            Ok::<_, DatabaseError>(LastMessageRow {
                 id,
                 sender_id: row
                     .try_get("last_message_sender_id")

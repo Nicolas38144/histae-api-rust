@@ -115,8 +115,7 @@ impl CatalogService {
         translations: TranslationPatch,
     ) -> Result<Trait, CatalogError> {
         let trait_value = Trait {
-            id: crate::shared::id::v4()
-                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
+            id: crate::shared::id::v4().map_err(DatabaseError::from)?,
             name: normalize_trait(&name)?,
         };
         let translations = normalize_translations(translations, Some(&trait_value.name), false)?;
@@ -226,8 +225,7 @@ impl CatalogService {
     ) -> Result<AdminProfileQuestion, CatalogError> {
         let input = normalize_question(input)?;
         let translations = normalize_translations(translations, Some(&input.prompt), true)?;
-        let id = crate::shared::id::v4()
-            .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?;
+        let id = crate::shared::id::v4().map_err(DatabaseError::from)?;
         let code = format!("custom_{}", id.simple());
         match self
             .store

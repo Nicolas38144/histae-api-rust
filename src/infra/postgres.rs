@@ -38,6 +38,12 @@ pub enum DatabaseError {
     LegalDocumentConflict,
 }
 
+impl From<crate::shared::id::IdUnavailable> for DatabaseError {
+    fn from(_: crate::shared::id::IdUnavailable) -> Self {
+        Self::IdentifierUnavailable
+    }
+}
+
 impl DatabaseError {
     pub fn safe_code(self) -> &'static str {
         match self {

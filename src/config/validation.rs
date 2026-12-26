@@ -85,17 +85,8 @@ pub(super) fn boolean(
     }
 }
 
-pub(super) fn phone_key_bytes(value: &str, name: &'static str) -> Result<Vec<u8>, ConfigError> {
-    if value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return crate::shared::validation::decode_hex_key(value)
-            .map(Vec::from)
-            .ok_or_else(|| ConfigError::invalid(name));
-    }
-    if value.len() == 32 {
-        Ok(value.as_bytes().to_vec())
-    } else {
-        Err(ConfigError::invalid(name))
-    }
+pub(super) fn phone_key_bytes(value: &str, name: &'static str) -> Result<[u8; 32], ConfigError> {
+    crate::shared::validation::phone_key(value).ok_or_else(|| ConfigError::invalid(name))
 }
 
 pub(super) fn jwt_keys(

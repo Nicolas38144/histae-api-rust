@@ -1,10 +1,9 @@
+use crate::shared::cursor;
 use crate::shared::text::FREE_TEXT_MAX_CHARS;
 use std::sync::Arc;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
-use uuid::{Uuid, Variant};
+use serde::Serialize;
+use uuid::Uuid;
 
 use super::domain::{
     AdminMatch, AdminUser, AdminUserDetail, AdminUserRole, AdminUserStatus, BanResult,
@@ -107,15 +106,8 @@ impl AdministrationService {
                 cursor,
             )
             .await?;
-        let has_more = rows.len() > limit as usize;
-        let next_cursor = if has_more {
-            rows.get(..limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, limit, |row| (&row.cursor_at, row.id))
+            .map_err(|_| AdministrationError::InvalidCursor)?;
         Ok(Page {
             items: rows
                 .into_iter()
@@ -300,15 +292,8 @@ impl AdministrationService {
             )
             .await?
             .ok_or(AdministrationError::AccountNotFound)?;
-        let has_more = rows.len() > request.limit as usize;
-        let next_cursor = if has_more {
-            rows.get(..request.limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.item.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, request.limit, |row| (&row.cursor_at, row.item.id))
+            .map_err(|_| AdministrationError::InvalidCursor)?;
         let now = self.clock.now();
         Ok(Page {
             items: rows
@@ -349,15 +334,8 @@ impl AdministrationService {
             )
             .await?
             .ok_or(AdministrationError::MatchNotFound)?;
-        let has_more = rows.len() > request.limit as usize;
-        let next_cursor = if has_more {
-            rows.get(..request.limit as usize)
-                .and_then(|page| page.last())
-                .map(|row| encode_cursor(&row.cursor_at, row.item.id))
-                .transpose()?
-        } else {
-            None
-        };
+        let next_cursor = cursor::next(&rows, request.limit, |row| (&row.cursor_at, row.item.id))
+            .map_err(|_| AdministrationError::InvalidCursor)?;
         Ok(Page {
             items: rows
                 .into_iter()
@@ -389,12 +367,6 @@ fn validate_pagination(
     Ok(())
 }
 
-#[derive(Deserialize, Serialize)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, AdministrationError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
@@ -402,53 +374,15 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, Administrati
     if validator_js_length(value) > 512 {
         return Err(AdministrationError::InvalidRequest);
     }
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| AdministrationError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| AdministrationError::InvalidCursor)?;
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| AdministrationError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at)
-        || cursor.id.len() != 36
-        || id.hyphenated().to_string() != cursor.id.to_ascii_lowercase()
-        || !(1..=8).contains(&id.get_version_num())
-        || id.get_variant() != Variant::RFC4122
-    {
-        return Err(AdministrationError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| AdministrationError::InvalidCursor)?
-        .with_timezone(&Utc);
+    let (at, id) = cursor::decode_page(value).ok_or(AdministrationError::InvalidCursor)?;
     Ok(Some(PageCursor { at, id }))
-}
-
-fn encode_cursor(at: &str, id: Uuid) -> Result<String, AdministrationError> {
-    serde_json::to_vec(&CursorWire {
-        at: at.to_owned(),
-        id: id.hyphenated().to_string(),
-    })
-    .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
-    .map_err(|_| AdministrationError::InvalidCursor)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::{NaiveDate, TimeZone as _};
+    use chrono::{DateTime, NaiveDate, TimeZone as _, Utc};
 
     use super::*;
     use crate::administration::domain::{
@@ -942,7 +876,7 @@ mod tests {
     fn admin_cursor_round_trip_uses_generated_identifiers() {
         let id = Uuid::new_v4();
         let encoded =
-            encode_cursor("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
+            cursor::encode("2030-01-01T00:00:00.123456Z", id).unwrap_or_else(|_| unreachable!());
         let decoded = decode_cursor(Some(&encoded))
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());

@@ -444,7 +444,7 @@ async fn insert_answers(
         .zip(1_usize..)
         .map(|(answer, index)| {
             let position = i16::try_from(index).map_err(|_| DatabaseError::QueryFailed)?;
-            let id = crate::shared::id::v4().map_err(|_| DatabaseError::IdentifierUnavailable)?;
+            let id = crate::shared::id::v4()?;
             Ok((id, position, answer))
         })
         .collect::<Result<Vec<_>, DatabaseError>>()?;

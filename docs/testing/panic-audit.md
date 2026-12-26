@@ -1,6 +1,6 @@
 # Audit des sources de panic du backend
 
-Référence initiale `eb0fb14`. Analyse du paquet Rust, de sa bibliothèque, de ses huit binaires et de leurs tests avec Rust 1.88.0 et Clippy 0.1.88. Le dépôt contient après intervention 289 fichiers Rust sous `src` et 61 sous `tests`. Aucun changement de schéma, de dépendance, de fichier de verrouillage ou de contrat HTTP intentionnel.
+L’audit compare `eb0fb14` à `933bb18`. Il couvre la bibliothèque Rust, ses huit binaires et leurs tests avec Rust 1.88.0 et Clippy 0.1.88. Les décomptes de l’audit portent sur les 289 fichiers Rust sous `src` et les 61 sous `tests` de la version corrigée. Les vérifications du refactoring ultérieur sont présentées séparément.
 
 ## Résultat et méthode de comptage
 
@@ -56,7 +56,7 @@ Les indexations syntaxiques de tests sont comptées à part, 1 186 avant et 1 18
 
 Les nouveaux scénarios vérifient les données WebAuthn/CBOR tronquées, les clés non ASCII, les signatures de fichiers HEIF incomplètes, les durées extrêmes, les crédits et compteurs invalides, une date hors limite, le modulo sans fenêtre, les minuteries SSE invalides, les UUID v7, la configuration CORS, les arguments système et le démarrage. Les suites existantes exercent notamment les pannes de livraison, de session, d’accès aux données, de transport HTTP et de reprise des tâches.
 
-## Commandes et résultats
+## Vérifications de l’audit initial
 
 | Vérification locale | Résultat |
 |---|---|
@@ -73,6 +73,31 @@ Les nouveaux scénarios vérifient les données WebAuthn/CBOR tronquées, les cl
 Les suites par configuration se recouvrent. Leurs totaux ne s’additionnent pas. Les tests de données utilisent des rôles et services différents. Ils ont été lancés séparément par les scripts du dépôt pour éviter tout accès à une instance existante. Les six tests HTTP initialement bloqués par le bac à sable ont réussi avec les écouteurs locaux autorisés.
 
 La vérification PostgreSQL a utilisé `--native-migrator target/debug/db-migrate --native-maintenance target/debug/maintenance --verify-discovery-location-upgrade`. La double exécution des migrations, la conservation de la localisation, la séparation des rôles et la maintenance ont réussi. Lors de la première exécution, le scénario de publication juridique de `outbox_postgres` a reçu un HTTP 401 après un saut d’environ quatre heures dans les horodatages, au-delà de la durée maximale de la session de test. L’expiration est une hypothèse cohérente avec les horodatages. Les quatre suites `outbox_postgres`, `postgres_compatibility`, `sms_safety_postgres` et `media_integration` ont réussi sur une base neuve. La relance intégrale a ensuite validé les 26 suites dans leur ordre initial. Aucun délai ni contrôle d’authentification n’a été assoupli. Le test S3 filtré par le script PostgreSQL a été exécuté séparément sur RustFS.
+
+## Vérifications après refactoring
+
+Le module `src/shared/cursor.rs` conserve le format JSON encodé en base64url sans remplissage. Les limites de longueur et les erreurs HTTP restent gérées par chaque domaine.
+
+| Curseurs | UUID | Champs JSON supplémentaires | Décimales des secondes en UTC |
+|---|---|---|---|
+| Administration, photos, matchs, modération et signalements | Avec tirets, versions 1 à 8, variante RFC 4122 | Acceptés | 3 à 6 |
+| Événements administrateur, sessions mobiles et droits RGPD | Formats reconnus par `Uuid::parse_str`, versions 1 à 8, variante RFC 4122 | Refusés | 3 à 6 |
+| Événements en échec de l’outbox | Avec tirets, toutes versions | Acceptés | 3 ou 6 |
+
+Une comparaison ponctuelle hors dépôt avec `eb0fb14` a donné les mêmes résultats sur 3 966 entrées pour chacun des neuf décodeurs, 65 536 séquences Unicode pour le calcul des longueurs, 639 entrées de clé de téléphone et 3 200 décisions de modération. Les 170 opérations OpenAPI sont restées identiques.
+
+La comparaison de 2 048 représentations d’UUID et de 61 440 jetons de renouvellement synthétiques a confirmé les mêmes décisions de validation. Pour les 32 jetons acceptés, l’identifiant et les octets transmis à la fonction de hachage étaient identiques. Ce contrôle différentiel porte sur l’analyse du jeton. Les tests Rust du dépôt vérifient le hachage.
+
+Les tests permanents couvrent notamment les limites de page, les champs en double, la précision des dates, les formes d’UUID, les séparateurs dans les jetons de renouvellement, le seuil de répétition des mots et la conservation des motifs suivants. Ils vérifient aussi les compteurs des files et le traitement complet d’un lot lorsqu’une reprogrammation échoue.
+
+| Contrôle après refactoring | Résultat |
+|---|---|
+| Formatage, compilation dans les trois configurations et Clippy, y compris les règles de production | Réussis sans avertissement |
+| `cargo test --locked --workspace` | 412 réussis, aucun échec ni test ignoré |
+| Bibliothèque et binaires avec `--all-features` puis `--no-default-features` | 272 et 237 réussis, avec recouvrement des suites |
+| PostgreSQL et PostGIS temporaires, mêmes options que l’audit | 119 réussis sur 26 suites, double migration et maintenance validées |
+| Services locaux | 4 tests Valkey et 1 test RustFS réussis, Compose et Prometheus validés |
+| Contrat OpenAPI comparé à `eb0fb14` | 170 opérations typées, 10 tests réussis |
 
 ## Préconditions et risques résiduels
 
@@ -92,7 +117,7 @@ Il ne reste aucune exception explicite aux interdictions Clippy en production. L
 | `src/http/router.rs:155` | `build_router` | La liste de tower-http rejette le joker. HttpState vérifie les origines avant la construction, sans ouvrir l’accès à tous les domaines. |
 | `src/identity/admin/webauthn.rs:243` | `start_authentication` | Si l’initialisation de l’aléa système échoue, rand peut paniquer dans webauthn-rs-core. Cette bibliothèque lie le challenge à son état opaque et ne propose pas d’injection d’un générateur faillible. Les erreurs exposées par la bibliothèque sont propagées. |
 | `src/identity/admin/webauthn.rs:226` | `start_registration` | Si l’initialisation de l’aléa système échoue, rand peut paniquer dans webauthn-rs-core. Cette bibliothèque lie le challenge à son état opaque et ne propose pas d’injection d’un générateur faillible. Les erreurs exposées par la bibliothèque sont propagées. |
-| `src/infra/postgres.rs:279` | `connect_pool` | Point commun des pools. SQLx 0.8.6 peut dépasser la plage Chrono lors du décodage binaire de TIMESTAMP infini ou corrompu, avant le retour au dépôt. Aucun décodeur de remplacement configurable par pool. L’API utilise des dates typées finies. Les imports SQL externes doivent respecter cette plage. |
+| `src/infra/postgres.rs:285` | `connect_pool` | Point commun des pools. SQLx 0.8.6 peut dépasser la plage Chrono lors du décodage binaire de TIMESTAMP infini ou corrompu, avant le retour au dépôt. Aucun décodeur de remplacement configurable par pool. L’API utilise des dates typées finies. Les imports SQL externes doivent respecter cette plage. |
 | `src/infra/postgres_locks.rs:287` | `start` | Tokio exige un runtime actif pour la propriété du verrou PostgreSQL. Appel effectué dans le service initialisé. Aucun lancement depuis le constructeur synchrone du processus. |
 | `src/infra/postgres_locks.rs:285` | `start` | Une capacité nulle ou excessive serait refusée. La file bornée utilise une taille fixe de 1 pour libérer le verrou. |
 | `src/infra/redis.rs:196` | `subscribe` | Tokio exige un runtime actif pour la lecture de la souscription Valkey. Appel effectué dans le service initialisé. Aucun lancement depuis le constructeur synchrone du processus. |

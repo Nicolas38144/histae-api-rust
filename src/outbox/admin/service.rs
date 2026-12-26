@@ -1,11 +1,10 @@
 use super::{domain::*, store::OutboxAdminStore};
+use crate::shared::cursor;
 use crate::{
     infra::postgres::DatabaseError,
     shared::text::{FREE_TEXT_MAX_CHARS, javascript_trim},
 };
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize};
 use std::{fmt, sync::Arc};
 use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
@@ -147,31 +146,11 @@ fn normalize_reason(value: &str) -> Result<String, OutboxAdminError> {
     Ok(normalized)
 }
 
-#[derive(Deserialize, Serialize)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 fn decode_cursor(value: Option<&str>) -> Result<Option<DeadLetterCursor>, OutboxAdminError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let decoded = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| OutboxAdminError::InvalidCursor)?;
-    let wire: CursorWire =
-        serde_json::from_slice(&decoded).map_err(|_| OutboxAdminError::InvalidCursor)?;
-    let at = DateTime::parse_from_rfc3339(&wire.at)
-        .map_err(|_| OutboxAdminError::InvalidCursor)?
-        .with_timezone(&Utc);
-    if !valid_cursor_timestamp(&wire.at) {
-        return Err(OutboxAdminError::InvalidCursor);
-    }
-    let id = Uuid::parse_str(&wire.id).map_err(|_| OutboxAdminError::InvalidCursor)?;
-    if wire.id.len() != 36 || id.hyphenated().to_string() != wire.id.to_ascii_lowercase() {
-        return Err(OutboxAdminError::InvalidCursor);
-    }
+    let (at, id) = cursor::decode_dead_letter(value).ok_or(OutboxAdminError::InvalidCursor)?;
     Ok(Some(DeadLetterCursor { at, id }))
 }
 
@@ -180,22 +159,7 @@ fn encode_cursor(at: &str, id: Uuid) -> Result<String, OutboxAdminError> {
         .map_err(|_| OutboxAdminError::InvalidCursor)?
         .with_timezone(&Utc)
         .to_rfc3339_opts(SecondsFormat::Millis, true);
-    let encoded = serde_json::to_vec(&CursorWire {
-        at: timestamp,
-        id: id.hyphenated().to_string(),
-    })
-    .map_err(|_| OutboxAdminError::InvalidCursor)?;
-    Ok(URL_SAFE_NO_PAD.encode(encoded))
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, suffix)) = value.split_once('.') else {
-        return false;
-    };
-    date.len() == 19
-        && suffix.strip_suffix('Z').is_some_and(|fraction| {
-            matches!(fraction.len(), 3 | 6) && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        })
+    cursor::encode(&timestamp, id).map_err(|_| OutboxAdminError::InvalidCursor)
 }
 
 #[cfg(test)]

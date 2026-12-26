@@ -1,9 +1,8 @@
+use crate::shared::cursor;
 use std::fmt;
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::{Deserialize, Serialize};
-use uuid::{Uuid, Variant};
+use uuid::Uuid;
 
 pub use crate::identity::admin_role::AdminRole;
 
@@ -131,58 +130,22 @@ impl fmt::Display for AdminDomainError {
 
 impl std::error::Error for AdminDomainError {}
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct CursorWire {
-    at: String,
-    id: String,
-}
-
 pub fn decode_cursor(value: Option<&str>) -> Result<Option<EventCursor>, AdminDomainError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    let bytes = URL_SAFE_NO_PAD
-        .decode(value)
-        .map_err(|_| AdminDomainError::InvalidCursor)?;
-    let cursor: CursorWire =
-        serde_json::from_slice(&bytes).map_err(|_| AdminDomainError::InvalidCursor)?;
-    if !valid_cursor_timestamp(&cursor.at) {
-        return Err(AdminDomainError::InvalidCursor);
-    }
-    let at = DateTime::parse_from_rfc3339(&cursor.at)
-        .map_err(|_| AdminDomainError::InvalidCursor)?
-        .with_timezone(&Utc);
-    let id = Uuid::parse_str(&cursor.id).map_err(|_| AdminDomainError::InvalidCursor)?;
-    if !(1..=8).contains(&id.get_version_num()) || id.get_variant() != Variant::RFC4122 {
-        return Err(AdminDomainError::InvalidCursor);
-    }
-    Ok(Some(EventCursor { at, id }))
+    let cursor = cursor::decode_strict(value).ok_or(AdminDomainError::InvalidCursor)?;
+    Ok(Some(EventCursor {
+        at: cursor.at,
+        id: cursor.id,
+    }))
 }
 
 pub fn encode_cursor(cursor: &EventCursor) -> Result<String, AdminDomainError> {
-    let payload = CursorWire {
-        at: wire_timestamp(cursor.at),
-        id: cursor.id.hyphenated().to_string(),
-    };
-    serde_json::to_vec(&payload)
-        .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+    cursor::encode(&wire_timestamp(cursor.at), cursor.id)
         .map_err(|_| AdminDomainError::InvalidCursor)
 }
 
 pub fn wire_timestamp(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-fn valid_cursor_timestamp(value: &str) -> bool {
-    let Some((date, fraction)) = value
-        .strip_suffix('Z')
-        .and_then(|value| value.rsplit_once('.'))
-    else {
-        return false;
-    };
-    (3..=6).contains(&fraction.len())
-        && fraction.bytes().all(|byte| byte.is_ascii_digit())
-        && date.len() == 19
-        && DateTime::parse_from_rfc3339(value).is_ok()
 }

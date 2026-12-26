@@ -10,7 +10,7 @@ use super::domain::{
     FeedProfileAnswer, RecordedSwipe, SWIPE_RETENTION_DAYS, SwipeDecision, SwipeRecord,
 };
 use crate::config::LocationPolicy;
-use crate::infra::postgres::{Database, map_sqlx_error};
+use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use crate::infra::postgres_locks::{AccountActivityPool, ActivityLease};
 use crate::profiles::domain::Sex;
 
@@ -91,7 +91,7 @@ impl DiscoveryRepository for PgDiscoveryRepository {
             .fetch_optional(&mut *connection)
             .await
             .map_err(map_sqlx_error)?
-            .ok_or_else(|| crate::infra::postgres::DatabaseError::AccountUnavailable.into())
+            .ok_or_else(|| DatabaseError::AccountUnavailable.into())
         })
     }
 
@@ -337,8 +337,7 @@ async fn swipe_on(
         row
     } else {
         let row = MatchRecord {
-            id: crate::shared::id::v4()
-                .map_err(|_| crate::infra::postgres::DatabaseError::IdentifierUnavailable)?,
+            id: crate::shared::id::v4().map_err(DatabaseError::from)?,
             user1_id: actor_id.min(target_id),
             user2_id: actor_id.max(target_id),
             status: MatchStatus::Active,

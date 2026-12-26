@@ -7,6 +7,7 @@ use crate::shared::text::javascript_trim;
 #[cfg(feature = "webauthn-probe")]
 use std::fmt;
 
+use crate::shared::validation::uuid_all;
 use axum::extract::Extension;
 use axum::http::StatusCode;
 use axum::routing::{delete, get};
@@ -203,7 +204,7 @@ impl ApiDto for UserTraitBody {
     const ERROR_MESSAGE: &'static str = "The user trait request body is invalid.";
 
     fn is_valid(&self) -> bool {
-        valid_uuid_all(self.trait_id)
+        uuid_all(self.trait_id)
     }
 }
 
@@ -232,7 +233,7 @@ impl ApiDto for UserTraitPath {
     const ERROR_MESSAGE: &'static str = "The trait ID must be a valid UUID.";
 
     fn is_valid(&self) -> bool {
-        valid_uuid_all(self.trait_id)
+        uuid_all(self.trait_id)
     }
 }
 
@@ -345,7 +346,7 @@ impl ApiDto for IdPath {
     const ERROR_MESSAGE: &'static str = "The trait ID must be a valid UUID.";
 
     fn is_valid(&self) -> bool {
-        valid_uuid_all(self.id)
+        uuid_all(self.id)
     }
 }
 
@@ -455,8 +456,7 @@ impl ApiDto for ReplaceAnswersBody {
     fn is_valid(&self) -> bool {
         self.answers.len() <= 3
             && self.answers.iter().all(|answer| {
-                valid_uuid_all(answer.question_id)
-                    && valid_answer_length(javascript_trim(&answer.answer))
+                uuid_all(answer.question_id) && valid_answer_length(javascript_trim(&answer.answer))
             })
     }
 }
@@ -774,7 +774,7 @@ impl ApiDto for QuestionIdPath {
     const ERROR_MESSAGE: &'static str = "The profile question ID must be a valid UUID.";
 
     fn is_valid(&self) -> bool {
-        valid_uuid_all(self.id)
+        uuid_all(self.id)
     }
 }
 
@@ -824,10 +824,6 @@ async fn delete_question(
         .map_err(catalog_error)?;
     locale.invalidate().await;
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn valid_uuid_all(value: Uuid) -> bool {
-    crate::shared::validation::uuid_all(value)
 }
 
 fn catalog_error(error: CatalogError) -> ApiError {

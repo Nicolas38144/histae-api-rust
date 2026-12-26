@@ -312,45 +312,23 @@ fn accumulate_queue(
     if count < 0 {
         return Err(DatabaseError::QueryFailed);
     }
-    match status {
-        "pending" => {
-            queue.pending = queue
-                .pending
-                .checked_add(count)
-                .ok_or(DatabaseError::QueryFailed)?;
-            if let Some(at) = oldest_pending {
-                queue.oldest_pending_at = Some(
-                    queue
-                        .oldest_pending_at
-                        .map_or(at, |current| current.min(at)),
-                );
-            }
-        }
-        "processing" => {
-            queue.processing = queue
-                .processing
-                .checked_add(count)
-                .ok_or(DatabaseError::QueryFailed)?
-        }
-        "completed" => {
-            queue.completed = queue
-                .completed
-                .checked_add(count)
-                .ok_or(DatabaseError::QueryFailed)?
-        }
-        "dead_letter" => {
-            queue.dead_letter = queue
-                .dead_letter
-                .checked_add(count)
-                .ok_or(DatabaseError::QueryFailed)?
-        }
-        "discarded" => {
-            queue.discarded = queue
-                .discarded
-                .checked_add(count)
-                .ok_or(DatabaseError::QueryFailed)?
-        }
+    let counter = match status {
+        "pending" => &mut queue.pending,
+        "processing" => &mut queue.processing,
+        "completed" => &mut queue.completed,
+        "dead_letter" => &mut queue.dead_letter,
+        "discarded" => &mut queue.discarded,
         _ => return Err(DatabaseError::QueryFailed),
+    };
+    *counter = counter
+        .checked_add(count)
+        .ok_or(DatabaseError::QueryFailed)?;
+    if let ("pending", Some(at)) = (status, oldest_pending) {
+        queue.oldest_pending_at = Some(
+            queue
+                .oldest_pending_at
+                .map_or(at, |current| current.min(at)),
+        );
     }
     Ok(())
 }
@@ -483,6 +461,41 @@ mod tests {
         assert_eq!(queue.pending, i64::MAX);
         assert!(queue.oldest_pending_at.is_none());
         assert_eq!(queue.completed, 0);
+    }
+
+    #[test]
+    fn queue_totals_keep_the_oldest_pending_timestamp_only() {
+        let mut queue = empty_queue();
+        let now = Utc::now();
+        let older = now - chrono::Duration::minutes(1);
+        for at in [now, older, now] {
+            accumulate_queue(&mut queue, "pending", 2, Some(at)).unwrap();
+        }
+        for (status, count) in [
+            ("processing", 1),
+            ("completed", 2),
+            ("dead_letter", 3),
+            ("discarded", 4),
+        ] {
+            accumulate_queue(
+                &mut queue,
+                status,
+                count,
+                Some(older - chrono::Duration::days(1)),
+            )
+            .unwrap();
+        }
+        assert_eq!(queue.oldest_pending_at, Some(older));
+        assert_eq!(
+            (
+                queue.pending,
+                queue.processing,
+                queue.completed,
+                queue.dead_letter,
+                queue.discarded
+            ),
+            (6, 1, 2, 3, 4)
+        );
     }
 
     fn empty_queue() -> QueueSnapshot {
