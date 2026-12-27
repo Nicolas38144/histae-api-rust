@@ -54,6 +54,18 @@ Le job `tests` utilise le cache PostgreSQL en lecture seule. Pour l’API, le Do
 les dépendances en mode `release` avant de copier `src/` et `db/`. Une modification de ces
 répertoires relance la compilation de l’API et de ses outils à partir des dépendances en cache.
 
+## Fusion automatique des PR Dependabot
+
+Le [workflow de fusion](../.github/workflows/dependabot-auto-merge.yml) attend la réussite de **Backend et RustSec**.
+Il accepte une PR vers `main` avec un seul commit vérifié de Dependabot si toutes les mises à jour
+sont mineures ou correctives. Une mise à jour majeure, Docker, Docker Compose ou de type indéterminé
+laisse toute la PR en attente de validation manuelle.
+
+Les tâches attendues, les contrôles et les statuts publiés doivent réussir sur le même commit.
+Adapter `workflows` et `EXPECTED` lors d’un changement de nom dans la CI. Si un contrôle externe se
+termine tardivement, relancer le workflow de fusion. GitHub doit autoriser la fusion par squash et
+l’écriture du workflow. Les revues obligatoires restent applicables. Aucune approbation automatique.
+
 ## Contrôles sans stockages externes
 
 ```bash

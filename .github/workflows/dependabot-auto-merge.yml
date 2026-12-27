@@ -1,0 +1,153 @@
+name: Dependabot auto-merge
+
+on:
+  workflow_run:
+    workflows: ["Backend","RustSec"]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-merge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  classify:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.policy.outputs.number }}
+    steps:
+      # No checkout or PR artifacts. Read only the single signed Dependabot commit.
+      - name: Ensure the system Python can read YAML
+        run: /usr/bin/python3 -c 'import yaml' || sudo apt-get install -y python3-yaml
+      - name: Check every dependency in the update
+        id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: /usr/bin/python3 {0}
+        run: |
+          import json, os, re, subprocess
+          from urllib.parse import urlencode
+          import yaml
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          with open(os.environ["GITHUB_EVENT_PATH"]) as event:
+              run = json.load(event)["workflow_run"]
+
+          def get(path):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}"]))
+
+          def require(condition, reason):
+              if not condition:
+                  print(f"Manual review: {reason}")
+                  raise SystemExit(0)
+
+          branch = run["head_branch"]
+          # Allowlist Dependabot branch ecosystems. Docker and Docker Compose stay manual.
+          require(branch.split("/")[1] in ["cargo","npm_and_yarn","github_actions"], "unsupported ecosystem")
+          query = urlencode({"head": repo.split("/")[0] + ":" + branch, "base": "main", "state": "open"})
+          matches = get("pulls?" + query)
+          require(len(matches) == 1, "no unique open PR to main")
+          number = matches[0]["number"]
+          pr = get(f"pulls/{number}")
+          require(pr["user"]["login"] == "dependabot[bot]" and pr["commits"] == 1
+                  and pr["head"]["repo"]["full_name"] == repo and pr["head"]["ref"] == branch
+                  and pr["head"]["sha"] == run["head_sha"] and pr["base"]["ref"] == "main"
+                  and not pr["draft"] and pr["state"] == "open", "ineligible or outdated PR")
+
+          commit = get("commits/" + run["head_sha"])
+          require((commit["author"] or {}).get("login") == "dependabot[bot]"
+                  and commit["commit"]["verification"]["verified"], "unverified commit")
+          message = commit["commit"]["message"]
+          blocks = re.findall(r"^---\n(updated-dependencies:\n.*?)^\.\.\.$", message, re.M | re.S)
+          require(len(blocks) == 1, "missing or ambiguous metadata")
+          updates = yaml.safe_load(blocks[0])["updated-dependencies"]
+          allowed = {"version-update:semver-minor", "version-update:semver-patch"}
+          require(isinstance(updates, list) and updates, "no updates")
+          for item in updates:
+              if item.get("update-type") in allowed:
+                  continue
+              # Some single indirect updates omit update-type. Accept only an
+              # unambiguous stable version pair in the signed Dependabot message.
+              require(len(updates) == 1 and "update-type" not in item
+                      and item.get("dependency-type") == "indirect", "major or unclassified update")
+              versions = re.findall(r"^Bumps .+ from (\d+\.\d+\.\d+) to (\d+\.\d+\.\d+)\.$", message, re.M)
+              require(len(versions) == 1 and versions[0][1] == item.get("dependency-version"),
+                      "unknown versions")
+              old, new = (tuple(map(int, v.split("."))) for v in versions[0])
+              require(old[0] == new[0] and new > old, "not a minor or patch update")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"number={number}", file=output)
+
+  merge:
+    needs: classify
+    if: needs.classify.outputs.number != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+      checks: read
+      statuses: read
+    steps:
+      - name: Require successful checks and squash the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.classify.outputs.number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          EXPECTED: '["preflight","quality","tests","runtime","backend","audit"]'
+        shell: /usr/bin/python3 {0}
+        run: |
+          import json, os, subprocess, time
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          sha = os.environ["SHA"]
+          number = os.environ["PR"]
+          expected = set(json.loads(os.environ["EXPECTED"]))
+
+          def api(path, *args):
+              return json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/{path}", *args]))
+
+          # Each CI completion triggers a run. Allow a short delay for checks to settle.
+          for attempt in range(7):
+              result = api(f"commits/{sha}/check-runs?filter=latest&per_page=100")
+              checks = result["check_runs"]
+              names = {c["name"] for c in checks if c["app"]["slug"] == "github-actions"}
+              if not expected <= names or result["total_count"] != len(checks):
+                  print("Missing CI checks. Leaving the PR open.")
+                  raise SystemExit(0)
+              if any(c["status"] == "completed" and c["conclusion"] != "success" for c in checks):
+                  print("A check failed or was skipped. Leaving the PR open.")
+                  raise SystemExit(0)
+              status = api(f"commits/{sha}/status")
+              if all(c["status"] == "completed" for c in checks) and (
+                  status["total_count"] == 0 or status["state"] == "success"
+              ):
+                  break
+              if status["state"] == "failure":
+                  raise SystemExit(0)
+              time.sleep(10)
+          else:
+              print("Checks still pending. Re-run after all checks pass.")
+              raise SystemExit(0)
+
+          pr = api(f"pulls/{number}")
+          if (pr["state"] != "open" or pr["draft"] or pr["base"]["ref"] != "main"
+                  or pr["head"]["sha"] != sha or pr["commits"] != 1
+                  or pr["user"]["login"] != "dependabot[bot]"):
+              raise SystemExit(0)
+
+          # GitHub enforces branch rules and rejects a different head atomically.
+          result = api(f"pulls/{number}/merge", "--method", "PUT",
+                       "-f", f"sha={sha}", "-f", "merge_method=squash")
+          if not result["merged"]:
+              raise SystemExit("GitHub refused the merge")
