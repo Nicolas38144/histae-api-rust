@@ -62,20 +62,6 @@ et `location_consentLanguage`. Les valeurs sont vides à l’import. Consulter
 [les exemples](../docs/api/mobile-transition.md) pour le retrait, les conflits
 et la pagination de la liste des blocages.
 
-La requête administrative `PATCH /api/admin/legal/documents` publie réellement.
-Sur une pile jetable, lire `GET /api/admin/legal/documents`, renseigner
-`legalReviewReference` et charger la version courante dans
-`terms_of_service_acceptanceVersion` et choisir une valeur inédite pour
-`newLegalDocumentVersion`, vide à l’import. Pour une première publication, remplacer la valeur de `expected_version` par `null` sans guillemets. Fournir l’origine autorisée et le
-cookie d’une session superadmin récente. Relire après le 204 ou un conflit.
-Ne jamais inclure cette requête dans une exécution globale en production.
-
-Pour corriger uniquement la référence, utiliser `PATCH /api/admin/legal/documents/review-reference`.
-Reporter la version et la référence courante du GET dans `terms_of_service_acceptanceVersion`
-et `currentLegalReviewReference`. Si celle-ci est nulle, remplacer la valeur de
-`expected_review_reference` par `null` sans guillemets. Renseigner la nouvelle
-valeur dans `legalReviewReference`. Cette écriture réelle est journalisée.
-
 ### OTP et idempotence
 
 La collection utilise `{{$guid}}` pour une nouvelle intention d’envoi et transmet `challenge_bound: true`.
@@ -102,6 +88,28 @@ Les actions sensibles peuvent demander une connexion WebAuthn récente.
 
 Les requêtes d’options/verify sont documentées pour intégrer WebAuthn ; Postman seul ne remplace pas
 la cérémonie du navigateur. Un JWT mobile ne donne aucun droit sur `/api/admin`.
+
+### Vérifier ou publier un document légal
+
+Pour une vérification en lecture seule avec une session superadmin, contrôler les quatre entrées
+de `documents` et les six fiches de `overview` dans `GET /api/admin/legal/documents`.
+Lire ensuite `GET /api/admin/legal/documents/history?slug=terms-of-use&section=editions`.
+Conserver le même slug et la même section pendant la pagination.
+Voir les [historiques](../docs/api/admin-permissions.md#historiques-des-documents-légaux).
+
+La requête administrative `PATCH /api/admin/legal/documents` publie réellement.
+Sur une pile jetable, lire `GET /api/admin/legal/documents`, renseigner
+`legalReviewReference` et charger la version courante dans
+`terms_of_service_acceptanceVersion` et choisir dans `publishable_versions` de la fiche correspondante une édition encore disponible pour
+`newLegalDocumentVersion`, vide à l’import. Pour une première publication, remplacer la valeur de `expected_version` par `null` sans guillemets. Fournir l’origine autorisée et le
+cookie d’une session superadmin récente. Relire après le 204 ou un conflit.
+Ne jamais inclure cette requête dans une exécution globale en production.
+
+Pour corriger uniquement la référence, utiliser `PATCH /api/admin/legal/documents/review-reference`.
+Reporter la version et la référence courante du GET dans `terms_of_service_acceptanceVersion`
+et `currentLegalReviewReference`. Si celle-ci est nulle, remplacer la valeur de
+`expected_review_reference` par `null` sans guillemets. Renseigner la nouvelle
+valeur dans `legalReviewReference`. Cette écriture réelle est journalisée.
 
 ## Photos, webhooks et effets réels
 

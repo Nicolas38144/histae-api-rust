@@ -5,6 +5,21 @@
 Exécuter les commandes depuis la racine du dépôt. Utiliser des données fictives et une cible de
 développement isolée. Les suites d’intégration modifient des données ; ne pas les diriger vers la production.
 
+## Contrats partagés par les quatre projets
+
+```bash
+python3 scripts/openapi-contract.py
+python3 -m unittest discover -s tests -p test_openapi_contract.py
+python3 scripts/openapi-contract.py --workspace ..
+```
+
+Les deux premières commandes contrôlent le contrat dans le dépôt API. La dernière suppose que les
+quatre dépôts sont voisins. Elle vérifie notamment les valeurs du lecteur juridique du site et les
+jeux de données communs au dashboard et à Flutter. Ces contrôles ne démarrent aucune application.
+
+Pour les documents légaux, compléter par les scénarios [PostgreSQL isolés](#postgresql-isolé)
+de [tests/outbox_postgres/legal.rs](outbox_postgres/legal.rs) et la [recette des clients](../docs/deployment/integration.md#vérifier-la-livraison).
+
 ## Suites
 
 | Niveau | Emplacement | Vérifie |

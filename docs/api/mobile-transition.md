@@ -1,16 +1,24 @@
-# Transition Flutter et API
+# Intégrer Flutter à l’API
 
-Le code de histae-app `d2b25f7` fige les choix à partir des documents affichés.
-Après sauvegarde, `ConsentDecision.confirmedBy` vérifie le type, l’accord,
-`document_confirmed`, la version acceptée et la langue acceptée. Un retrait
-attend `granted: false`. Pour savoir si l’accord reste valable, comparer
-aussi sa version à celle désormais exigée. Le contrat JSON reste inchangé
-avec la migration 006. Voir [le contrat HTTP](http-contract.md).
+[Contrat HTTP](http-contract.md) · [Langues](internationalization.md) · [Déploiement coordonné](../deployment/integration.md)
 
-Les anciennes révisions `3658264` et `7f6b806` envoyaient uniquement type et
-choix et lisaient les blocages en une seule fois. La révision `7f6b806` et
-la révision récente déclarent toutes deux 1.0.20+20. Identifier le code
-effectivement distribué avant toute activation du mode strict.
+## Lire le texte proposé
+
+1. Avant l’inscription, lire `GET /api/legal/documents`. Une fois connecté, utiliser
+   `GET /api/users/me/consents` pour connaître aussi les décisions antérieures. Les deux
+   politiques informatives du site n’ajoutent aucune case à cocher.
+2. Pour une édition avec `document_sha256`, reprendre le slug du lien, la version requise
+   et la langue proposée. Appeler `GET /api/public/legal` avec `slug`, `version` et `language`.
+   Vérifier ces trois valeurs et comparer le SHA-256 du Markdown UTF-8 à celui de la réponse
+   et à celui du catalogue. En cas d’écart, proposer de recharger la même édition.
+3. Pour une ancienne version sans empreinte, ouvrir `document_url`. Conserver l’identifiant
+   fourni par le catalogue pour la décision, même si le site affiche un autre identifiant de contenu.
+4. L’ouverture du texte ne soumet aucun choix. Figer les choix avec les valeurs affichées,
+   puis relire l’état après écriture. Un retrait seul peut réussir avec un corps vide.
+
+Les versions distribuées avant la prise en charge des preuves explicites pouvaient envoyer
+seulement le type et le choix. Vérifier les capacités des builds encore installés avant tout
+changement de mode strict. La version commerciale seule ne suffit pas à les identifier.
 
 ## Recette de compatibilité
 
@@ -26,7 +34,7 @@ effectivement distribué avant toute activation du mode strict.
    la nouvelle version au moment de l’envoi.
 3. Reprendre le même en-tête de langue. Envoyer dans `PUT /api/users/me/consents`
    la version affichée sous `document_version` et sa traduction. Exemple fictif
-   avec un retrait indépendant.
+   avec un retrait dans le même lot. Cet exemple utilise un identifiant historique.
 
 ```json
 {
@@ -85,7 +93,7 @@ mêlé à un accord refusé est annulé avec le lot. Pour exercer le retrait
 indépendamment, envoyer uniquement celui-ci. Une décision historique identique
 ne dégrade pas la preuve explicite en place.
 
-**Adaptation Flutter pour 009.** Sur `PUT /api/users/me/consents`, traiter 204 avant tout décodage JSON. Le retrait seul est enregistré et les effacements sont effectués. Invalider les champs locaux concernés, puis relire `GET /api/users/me/consents` au retour du catalogue. Ne pas rejouer le lot pour obtenir un 200. Un 200 conserve la réponse complète. Le retrait utilise l’édition de la preuve active, sans créer de preuve si elle manque. La réacceptation ne recrée aucune donnée effacée.
+**Retrait sans corps de réponse.** Sur `PUT /api/users/me/consents`, traiter 204 avant tout décodage JSON. Le retrait seul est enregistré et les effacements sont effectués. Invalider les champs locaux concernés, puis relire `GET /api/users/me/consents` au retour du catalogue. Ne pas rejouer le lot pour obtenir un 200. Un 200 conserve la réponse complète. Le retrait utilise l’édition de la preuve active, sans créer de preuve si elle manque. La réacceptation ne recrée aucune donnée effacée.
 
 Les premières publications sont strictes depuis 009. Pour chaque nouvel accord, fournir `document_version` et `document_language` du texte présenté. Les modes et accords existants restent valides à édition inchangée. Un profil en retard sur au moins un document obligatoire sort de la découverte. Dans un match conservé, accepter un sexe nul si le consentement sensible manque ou devient obsolète.
 
@@ -200,6 +208,9 @@ data: {"occurred_at":"2026-01-01T00:00:01.000Z"}
 ```
 
 ## Ordre de livraison
+
+Pour une mise à jour des textes déjà gérés, utiliser le [catalogue](../database/legal-catalog.md).
+La séquence suivante concerne un changement de contrat qui touche des clients encore distribués.
 
 1. Préparer l’application pour les deux formes de réponse, les nouvelles
    erreurs et la reprise SSE. Tester avec l’ancienne et la nouvelle API.

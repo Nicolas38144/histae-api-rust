@@ -13,6 +13,11 @@
 | [query_indexes.rs](../../src/infra/query_indexes.rs) | Réparation des index manquants ou invalides |
 | [drop_postgres.sql](../../db/drop_postgres.sql) | Suppression manuelle du schéma de test |
 
+Les évolutions 003 à 013 sont ordonnées par le migrateur. Pour les textes et les décisions,
+les [tables juridiques](database-usage.md) et le [guide du catalogue](legal-catalog.md) détaillent le
+rôle des éditions, des preuves et des historiques. Sur une installation existante, contrôler le registre
+avant de choisir la [procédure de reprise](adoption.md).
+
 ### Identifiants des événements
 
 Les messages, notifications et événements outbox utilisent des UUID v7 par défaut. Les références de

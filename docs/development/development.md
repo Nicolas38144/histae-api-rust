@@ -37,7 +37,17 @@ avant de recréer les services, en adaptant les fichiers Compose à DEV.
 Sur base vierge, publier les quatre documents dans le dashboard avant les premiers
 accords et avant le chargement des utilisateurs synthétiques.
 
-Voir [Postman](../../postman/README.md) pour explorer les requêtes.
+### Raccorder les clients
+
+```bash
+curl -fsS http://127.0.0.1:8080/health/ready
+curl -fsS -H 'Accept-Language: fr' http://127.0.0.1:8080/api/legal/documents | jq '.documents | length'
+```
+
+Le premier appel vérifie la disponibilité technique. Le second doit renvoyer `4` après les premières
+publications. En cas de `503 legal_documents_unavailable`, vérifier le [catalogue](../database/legal-catalog.md)
+avant de relancer une inscription. Voir [Postman](../../postman/README.md) pour explorer les requêtes
+et les [repères par client](../deployment/integration.md#repères-par-client) pour choisir les origines.
 
 Si Sweego est activé pour un essai d’OTP, exécuter au préalable le
 [premier import des numéros publics](../features/phone-blocklist.md#installation-et-mise-à-jour).

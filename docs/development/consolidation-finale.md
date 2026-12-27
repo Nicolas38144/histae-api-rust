@@ -1,5 +1,9 @@
 # Consolidation finale Histae — 19 décembre 2026
 
+> **Bilan historique.** Les constats, commandes et résultats ci-dessous concernent cette campagne.
+> Pour une livraison actuelle, consulter les [procédures en vigueur](../README.md),
+> les [tests](../../tests/README.md) et les [contrôles de déploiement](../deployment/integration.md).
+
 Rapport des modifications réalisées et de la recette avant production. Les contrôles locaux utilisent des données synthétiques. Aucun déploiement, aucune migration de production et aucune commande Git n'ont été exécutés.
 
 ## 1. État de départ

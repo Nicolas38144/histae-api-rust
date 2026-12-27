@@ -12,11 +12,17 @@ L’API écoute par défaut sur `http://127.0.0.1:8080`.
 
 | Besoin | Point d’entrée |
 | --- | --- |
+| Raccorder le mobile, le dashboard et le site | [Intégration et ordre de livraison](docs/deployment/integration.md) |
+| Publier les textes avant les premières inscriptions | [Catalogue juridique](docs/database/legal-catalog.md) |
 | Configurer l’API et ses dépendances | [Configuration](docs/development/configuration.md) |
 | Intégrer un client HTTP | [Contrat HTTP](docs/api/http-contract.md) et [collections Postman](postman/README.md) |
 | Modifier ou tester le backend | [Architecture](docs/development/architecture.md) et [tests](tests/README.md) |
 | Déployer et maintenir la pile | [Déploiement](docs/deployment/container-deployment.md) et [exploitation](docs/operations/operations.md) |
 | Gérer ou restaurer PostgreSQL | [Schéma et sauvegardes](docs/database/database.md) |
+
+Une fois la pile démarrée, vérifier `curl -fsS http://127.0.0.1:8080/health/ready`.
+Sur une installation neuve, la disponibilité technique peut précéder l’ouverture des inscriptions.
+Vérifier séparément que `GET /api/legal/documents` fournit les quatre documents nécessaires.
 
 L’[index documentaire](docs/README.md) donne accès aux guides de domaine et aux runbooks.
 

@@ -1,5 +1,8 @@
 # Déploiement Docker
 
+Pour une [livraison coordonnée](integration.md), choisir d’abord les composants concernés.
+Ce guide détaille les fichiers Compose, les prérequis réseau et la reprise de l’API.
+
 | Fichiers Compose | Usage |
 | --- | --- |
 | `compose.yaml` + `compose.dev.yaml` | Développement. API et dépendances publiées sur loopback, outils de supervision privés. |
@@ -135,9 +138,13 @@ livraison réelle avant de s’appuyer sur les données ou fournisseurs de produ
 
 Pour une base existante, [vérifier la version de départ](../database/legal-catalog.md)
 avant le déploiement. À partir de 012, les éditions et leurs traductions se gèrent
-dans le dashboard. Un redéploiement ne nécessite aucune republication.
+dans le dashboard. Déployer l’API avec la migration 013 avant l’écran des six fiches.
+Un redéploiement ne nécessite aucune republication.
 
 ## Renommer le service Compose en Valkey
+
+> Cette transition ne s’applique qu’aux piles qui ont encore un service Compose `redis`.
+> Si le service porte déjà le nom `valkey`, passer à la [validation](#validation-de-la-livraison).
 
 Depuis la racine du dépôt à jour sur l’hôte de production, utiliser les mêmes fichiers Compose et
 le même nom de projet que la pile existante. L’exemple inclut la supervision. Le conteneur

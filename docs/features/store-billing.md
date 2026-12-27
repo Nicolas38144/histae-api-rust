@@ -2,10 +2,23 @@
 
 [Index](../README.md) · [Contrat HTTP](../api/http-contract.md#abonnement) · [Catalogue](../api/http-contract.md#connexion-mobile-et-catalogue)
 
-Les droits Premium sont rattachés au compte Histae. Les offres mensuelle et annuelle donnent
-les mêmes fonctionnalités. Le catalogue Histae décrit les fonctionnalités ; **les prix proposés dans l’app
-viennent du SDK du store**, dans la devise de l’utilisateur. Le catalogue Histae reste indicatif.
-Les offres configurées sont récurrentes, sans essai.
+## Lire le catalogue
+
+`GET /api/plans` expose deux ensembles de droits dans `plans` et trois offres dans `offers`.
+Le champ `plan_code` relie une offre à ses fonctionnalités.
+
+| Offre | Droits | Tarif indicatif du catalogue |
+| --- | --- | --- |
+| `free` | `free` | Gratuit |
+| `premium_monthly` | `premium` | 5 € par mois |
+| `premium_annual` | `premium` | 48 € par an |
+
+Les deux offres payantes sont récurrentes, sans essai. Le site affiche ses tarifs depuis
+`config/site.json` et le dashboard lit le catalogue API. Dans l’application, le SDK du store fournit
+le prix et la devise proposés à l’achat. Vérifier les trois surfaces lors d’un changement de tarif.
+
+Les droits Premium sont rattachés au compte Histae. Le compteur administratif `premium_unspecified`
+regroupe les accès sans période enregistrée, notamment les cadeaux. Il est réservé aux statistiques.
 
 ## Achat natif et preuve serveur
 

@@ -149,6 +149,19 @@ affiché ne donne pas un droit durable. Chaque lecture autorisée est auditée p
 dans la transaction de lecture. Un refus n'ajoute pas de journal de consultation ; un échec d'audit
 empêche le renvoi des messages. Les règles de justification habituelles s'appliquent.
 
+## Gérer les publications
+
+Pour une base neuve, suivre [la première publication](../database/legal-catalog.md#installation-vierge-et-publications-suivantes).
+Sur une base existante, ouvrir la fiche et choisir la commande selon le changement attendu.
+
+- Pour le texte, utiliser l’[éditeur de traductions](../api/http-contract.md#édition-et-lecture-des-textes-juridiques).
+- Pour une édition complète disponible en archive, utiliser la [publication depuis les archives](../api/http-contract.md#publication-des-documents-légaux).
+- Pour une erreur dans la référence interne, effectuer une [correction ciblée](../api/http-contract.md#correction-de-la-référence-juridique).
+- Pour la règle de confirmation, consulter les [conditions du mode strict](../api/admin-permissions.md#catalogue-et-mode-de-consentement).
+
+Chaque écriture exige le rôle superadmin et une authentification récente. Après un conflit ou une
+interruption, relire la fiche et son historique avant de reprendre.
+
 ## Diagnostic d’accès
 
 | Symptôme | Vérification |

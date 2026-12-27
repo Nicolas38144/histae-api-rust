@@ -6,6 +6,9 @@
 | `outbox` / `outbox-worker` | Exécute les intentions durables et leurs reprises. Service permanent. |
 | `maintenance` | Applique les échéances et rétentions et programme des réconciliations. Une passe bornée. |
 | `db-migrate` / `migrate` | Installe ou vérifie le schéma et répare les index. Une exécution. |
+| `photo-codec` | Traite les images via le socket partagé avec l’API. Service permanent. |
+| `store-verifier` | Vérifie les achats et les notifications des stores sur le réseau privé. Contrôler aussi les [parcours réels](../features/store-billing.md). |
+| `rustfs-init` | Initialise le bucket privé et l’identité applicative. Une exécution. |
 | `storage-init` | Vérifie le bucket. Voir [le bootstrap S3](../deployment/production-secrets.md#initialiser-le-bucket-privé). |
 | `phone-blocklist-sync` | Rafraîchit les observations de numéros publics. Une exécution. |
 | `admin-bootstrap` | Émet un jeton d’enrôlement. Voir [Administration](../features/administration.md). |
@@ -16,12 +19,25 @@ du déploiement. Chaque processus a ses propres connexions et mesures locales.
 
 <a id="maintenance-reguliere"></a>
 
-## Planifier la maintenance
+## Choisir la pile à inspecter
 
-Choisir les manifests du déploiement, avec les dépendances déjà démarrées.
+Depuis la racine de l’API, définir `PROD` dans le terminal utilisé pour les commandes suivantes.
+Conserver le nom du projet et les fichiers Compose réellement employés au déploiement.
 
 ```bash
 PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
+"${PROD[@]}" ps --all
+```
+
+Pour une installation avec supervision intégrée, ajouter `-f compose.production-observability.yaml`
+à la liste des fichiers. Pour un incident, passer directement au
+[diagnostic](#diagnostiquer-une-indisponibilité).
+
+## Planifier la maintenance
+
+Une fois les dépendances démarrées, cette commande lance une passe réelle.
+
+```bash
 "${PROD[@]}" --profile jobs run --rm --no-deps -T maintenance
 ```
 
@@ -86,9 +102,11 @@ notifications ou ressources autorisées selon son parcours.
 
 ## Diagnostiquer une indisponibilité
 
+[Définir `PROD`](#choisir-la-pile-à-inspecter), puis identifier le premier service en échec.
+
 ```bash
 "${PROD[@]}" ps --all
-"${PROD[@]}" logs --since=10m --tail=100 migrate storage-init api outbox-worker
+"${PROD[@]}" logs --since=10m --tail=100 migrate rustfs-init storage-init photo-codec store-verifier api outbox-worker
 ```
 
 `/health/live` teste le serveur HTTP. `/health/ready` interroge PostgreSQL, Valkey et le
@@ -100,8 +118,15 @@ facultatives suivent la configuration de l’API.
 | --- | --- |
 | `migrate` échoue | Rôle, accès TCP, certificat, schéma compatible et index. Voir [PostgreSQL](../database/database.md). |
 | `redis_connection_failed` ou quotas indisponibles | DNS privé, TLS, authentification, mémoire et délais. Valkey sert aux quotas et au relais SSE. |
+| `photo-codec` reste indisponible | Vérifier le résultat du contrôle de santé, la création du socket et son montage partagé avec l’API. Un dépassement de délai seul ne donne pas la cause. |
+| `store-verifier` ne démarre pas | Vérifier les trois [fichiers TLS](../deployment/production-secrets.md#tls-interne) et leur lisibilité dans le conteneur, même si les achats sont désactivés. |
+| `rustfs-init` échoue | Vérifier les deux secrets racine existants et la configuration du bucket avant de relancer l’initialisation. |
 | `storage-init` échoue | Nom TLS, identité, bucket existant et accès par `storage-internal`. |
 | API saine côté conteneur, requête proxy en échec | Alias edge, routage, origine et proxy approuvé. Vérifier readiness depuis les deux chemins. |
+| `migrate`, `rustfs-init` ou `storage-init` terminé | Vérifier le code de sortie. Zéro indique une tâche terminée normalement. En cas d’erreur, lire ses journaux avant de redémarrer les services dépendants. |
+| Inscription bloquée avec `legal_documents_unavailable` | Vérifier les quatre publications dans le [catalogue](../database/legal-catalog.md). Une page publique lisible ne suffit pas à établir leur disponibilité. |
+| Dashboard incapable de charger les six fiches | Vérifier la migration 013, le rôle superadmin, puis `documents` et `overview` sur la réponse administrative. |
+| Lien d’archive inaccessible | Vérifier la version `ed-…`, la langue, la réponse de `/api/public/legal` et le routage du domaine du site. |
 | Changement de `.env` sans effet | Fichier réellement interpolé, overrides et recréation du service. |
 | OTP accepté, SMS absent | Worker, `identity.otp.send` ou `identity.web_otp.send`, budgets, listes publiques et état fournisseur. |
 

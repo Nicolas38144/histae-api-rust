@@ -1,5 +1,9 @@
 # Audit des sources de panic du backend
 
+> **Bilan historique.** Les constats, commandes et résultats ci-dessous concernent cette campagne.
+> Pour une livraison actuelle, consulter les [procédures en vigueur](../README.md),
+> les [tests](../../tests/README.md) et les [contrôles de déploiement](../deployment/integration.md).
+
 L’audit compare `eb0fb14` à `933bb18`. Il couvre la bibliothèque Rust, ses huit binaires et leurs tests avec Rust 1.88.0 et Clippy 0.1.88. Les décomptes de l’audit portent sur les 289 fichiers Rust sous `src` et les 61 sous `tests` de la version corrigée. Les vérifications du refactoring ultérieur sont présentées séparément.
 
 ## Résultat et méthode de comptage

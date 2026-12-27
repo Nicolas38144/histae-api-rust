@@ -86,10 +86,14 @@ LOCATION_CONSENT_URL_EN=https://example.org/en/location
 
 Les suffixes `_ES` et `_IT` sont aussi disponibles. Ces douze variables sont facultatives, validées au démarrage (HTTPS requis en production, sans identifiants dans l’URL). La préférence linguistique ne vaut pas consentement.
 
-La version et la date sont communes aux quatre langues. Depuis 007,
-la base fournit ces deux valeurs,
-même si la date est nulle. Les URL et la langue de repli restent configurées.
-Mettre en ligne et vérifier chaque traduction avant la publication.
+PostgreSQL fournit la version commune et la date éventuelle. Les URL configurées restent utiles
+pour les identifiants historiques. Pour une édition archivée, le dashboard publie les quatre textes
+ensemble. Vérifier les traductions dans le brouillon avant publication, puis contrôler leurs liens.
+
+`Accept-Language` sélectionne la proposition dans le catalogue. Le lecteur public reçoit explicitement
+`language` dans la requête `GET /api/public/legal`. Il doit charger la langue réellement proposée
+au moment du choix, même si l’interface a changé de langue entre-temps. Voir le
+[parcours Flutter](mobile-transition.md#lire-le-texte-proposé).
 
 Une acceptation explicite porte sur une édition et sa traduction. Rejouer
 un accord identique conserve la preuve précédente. Confirmer explicitement

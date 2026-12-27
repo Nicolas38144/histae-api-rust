@@ -1,5 +1,9 @@
 # Consolidation backend
 
+> **Bilan historique.** Les constats, commandes et résultats ci-dessous concernent cette campagne.
+> Pour une livraison actuelle, consulter les [procédures en vigueur](../README.md),
+> les [tests](../../tests/README.md) et les [contrôles de déploiement](../deployment/integration.md).
+
 L’état courant, les huit chantiers et les résultats de la version 005 figurent
 dans la [seconde consolidation](#seconde-consolidation-sur-f4a23c52).
 

@@ -66,6 +66,12 @@ Les deux passerelles Caddy lisent ces fichiers. Leur UID/GID est `101:101`. Util
 `root:101` en `0640` pour la clé et `0644` pour la chaîne publique. Prévoir le
 renouvellement et le rechargement des deux passerelles.
 
+Si le certificat est copié depuis le répertoire d’un gestionnaire de certificats, son renouvellement
+ne remplace pas les copies montées. Après une émission réussie, réinstaller la chaîne et la clé,
+rétablir les permissions, puis recharger ou recréer `storage-internal` et `storage-gateway`.
+Vérifier la lecture d’un objet depuis l’API et l’ouverture d’une URL présignée depuis un client.
+Conserver les URL signées hors des journaux de diagnostic.
+
 Les deux passerelles Caddy joignent RustFS sur le réseau interne `storage-backend`.
 La passerelle publique accepte les lectures présignées de `profile-photos/`. La passerelle
 interne transmet les opérations `HEAD`, `PUT` et `DELETE` du bucket configuré.

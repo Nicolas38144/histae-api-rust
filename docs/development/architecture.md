@@ -102,13 +102,21 @@ effectués doivent rester réconciliables même pendant un ban.
 
 ## Éditions légales
 
-Depuis 007, `legal_publication` suffit pour déterminer la version et la date
-de chaque document. Seuls les liens et règles de traduction restent configurés.
-Le GET du superadmin indique les documents non publiés avec une version nulle.
-La référence est interne. Le GET public
-ne lit aucune preuve. Le GET authentifié rapproche les dernières décisions
-et les éditions gérées dans une seule requête. Pas de cache de versions dans
-le processus. Les requêtes d’identité, métriques, découverte et administration
+Le [catalogue](../database/legal-catalog.md) relie trois usages de la même base.
+
+- **Lire un texte** — `legal_document` identifie les six textes. `legal_edition` conserve
+  les éditions immuables et leurs traductions. La vue `legal_current` choisit le contenu
+  à servir. Une édition peut être consultable avant l’ouverture des inscriptions.
+- **Recueillir une décision** — `legal_publication` définit la version attendue, la date,
+  la référence privée et le mode de chacun des quatre documents concernés. Un identifiant
+  historique peut différer de la version de contenu. `user_consent` conserve la preuve liée
+  à la décision. Les deux politiques informatives ont leur propre version courante.
+- **Administrer** — `legal_draft` conserve les brouillons privés. Les fonctions de la
+  [migration 013](../../db/013_legal_dashboard.sql) renvoient la synthèse des fiches et
+  l’historique filtré par document. Elles vérifient le rôle du superadmin.
+
+Le catalogue public ne lit aucune preuve. Le GET authentifié rapproche les dernières décisions
+et les éditions gérées dans une seule requête. Les versions sont relues en base. Les requêtes d’identité, métriques, découverte et administration
 résolvent leur version SQL dans la requête existante. Les sous-requêtes
 indépendantes des candidats évitent une lecture du catalogue par profil.
 

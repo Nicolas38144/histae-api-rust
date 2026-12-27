@@ -103,6 +103,9 @@ Depuis 007, PostgreSQL est la seule source des versions, dates et références
 de validation. Depuis [012](../database/legal-content-012.md), les textes sont
 également en base. Les adresses de base servent encore aux versions historiques
 sans empreinte. Les éditions archivées possèdent une URL immuable par langue.
+Les fiches du dashboard et les historiques utilisent les lectures SQL de la migration 013.
+Aucune variable de version, de date ou d’empreinte n’est à ajouter. Voir la
+[configuration des clients](../deployment/integration.md#repères-par-client).
 
 ### TLS et variables Compose
 

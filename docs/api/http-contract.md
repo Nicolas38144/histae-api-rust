@@ -19,6 +19,7 @@ L’inventaire Axum et les deux collections Postman sont comparés aux tableaux 
   - [Temps réel](#appareils-et-temps-reel), [abonnement](#abonnement), [droits et effacement](#droits-effacement-et-surete)
 - [Administration](#administration)
   - [WebAuthn](#entree-webauthn), [sessions et passkeys](#sessions-et-passkeys)
+  - [Édition et lecture des textes juridiques](#édition-et-lecture-des-textes-juridiques)
   - [Publication des documents légaux](#publication-des-documents-légaux)
   - [Comptes et droits](#comptes-signalements-et-droits), [catalogue et modération](#catalogue-et-moderation)
   - [Exploitation et reprises](#exploitation-et-reprises)
@@ -260,6 +261,12 @@ Logout révoque la famille du Bearer et ses appareils push ; le refresh doit app
 ### Consentements
 
 Onboarding incomplet accepté.
+
+Une entrée du catalogue public ou authentifié peut aussi contenir `document_sha256`.
+Pour une édition archivée, le client doit présenter la traduction identifiée par
+`required_document_version` et `document_language`. Vérifier les octets du Markdown
+contre l’empreinte annoncée par le catalogue. Une version historique sans empreinte
+garde son URL. Voir le [parcours de lecture Flutter](mobile-transition.md#lire-le-texte-proposé).
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
@@ -746,7 +753,22 @@ Le site et le mobile lisent `GET /api/public/legal?slug=terms-of-use&language=fr
 Ajouter `version=ed-…` pour figer l'édition. Le serveur renvoie uniquement
 `slug`, `language`, `version`, `markdown` et le `sha256` hexadécimal des octets UTF-8.
 Une édition absente renvoie 404. La liste de consentement reste disponible via
-`GET /api/legal/documents` et conserve les versions historiques.
+`GET /api/legal/documents` et conserve les identifiants historiques.
+
+Pour le superadmin, `GET /api/admin/legal/documents` fournit `documents` pour les quatre
+règles de consentement et `overview` pour les six fiches de la [migration 013](../../db/013_legal_dashboard.sql).
+
+| Champ de la fiche | Interprétation |
+| --- | --- |
+| `slug`, `consent_type` | Identifiant du texte et, le cas échéant, type de consentement |
+| `active_version`, `content_version` | Version active et édition de contenu servie. Elles peuvent différer pour un identifiant historique ou avant publication |
+| `document_date`, `published_at` | Date documentaire et instant de publication. Conserver les valeurs inconnues |
+| `verified` | L’édition active correspond à l’archive vérifiée. Aucune conclusion sur les accords individuels |
+| `draft_status` | `none`, `saved`, `review` ou `stale`. Dans ce dernier cas, la base du brouillon a changé |
+| `publishable_versions` | Éditions complètes disponibles pour une publication depuis les archives. Le serveur contrôle à nouveau le choix à l’écriture |
+
+Le corps des brouillons est réservé à l’éditeur. Pour les listes paginées, voir les
+[historiques par document](admin-permissions.md#historiques-des-documents-légaux).
 
 Le superadmin ouvre `GET /api/admin/legal/content?slug=terms-of-use`. Chaque
 `PATCH /api/admin/legal/content` exige une authentification récente et transmet
@@ -791,7 +813,7 @@ Elle ne figure jamais dans les réponses publiques ou mobiles.
 | 401 | `admin_session_invalid` ou `admin_reauthentication_required`. Se réauthentifier. |
 | 403 | Origine interdite ou rôle insuffisant. |
 | 409 | `legal_document_version_conflict` si la version lue a changé. Relire avant de décider. |
-| 409 | `legal_document_version_reused` si cet identifiant a déjà servi pour ce type. Choisir un identifiant inédit. |
+| 409 | `legal_document_version_reused` si cet identifiant a déjà servi pour ce type. Relire `publishable_versions` et choisir une édition disponible. |
 
 Reprendre `required_document_version` du GET administratif comme `expected_version`.
 Après une perte de réponse, relire avant toute nouvelle tentative.

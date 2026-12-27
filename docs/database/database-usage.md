@@ -2,6 +2,10 @@
 
 [Index](../README.md) · [Schéma et migrations](database.md)
 
+Pour tracer un texte entre l’éditeur et les clients, consulter le [catalogue juridique](legal-catalog.md).
+La [migration 013](../../db/013_legal_dashboard.sql) ajoute des lectures administratives sur les tables
+existantes. La première synthétise l’état des six fiches, la seconde filtre l’historique avant pagination.
+
 Les **68 tables du socle** de `db/001_schema_postgres.sql` et les tables ajoutées par les migrations sont regroupées ci-dessous
 avec leur rôle et un point d’accès SQL dans le code.
 

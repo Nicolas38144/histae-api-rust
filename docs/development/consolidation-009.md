@@ -1,5 +1,9 @@
 # Consolidation de l’API et migration 009
 
+> **Bilan historique.** Les constats, commandes et résultats ci-dessous concernent cette campagne.
+> Pour une livraison actuelle, consulter les [procédures en vigueur](../README.md),
+> les [tests](../../tests/README.md) et les [contrôles de déploiement](../deployment/integration.md).
+
 Périmètre limité au dépôt API à partir de `19632a7`. Les éditions et preuves existantes restent intactes. Les clients dashboard et Flutter ont des adaptations distinctes. LEGAL-01 est hors périmètre.
 
 Les huit points ci-dessous sont corrigés et vérifiés sur les scénarios locaux décrits. Aucune base de production, archive réelle ni application cliente n’a été utilisée.

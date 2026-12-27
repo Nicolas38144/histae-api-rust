@@ -1,23 +1,49 @@
 # Documentation Histae API
 
-| Sujet | Guide |
+[Accueil](../README.md) · [Intégration des quatre projets](deployment/integration.md) · [Diagnostic](operations/operations.md#diagnostiquer-une-indisponibilité)
+
+Les commandes partent de la racine de `histae-api-rust`, sauf mention contraire.
+Utiliser une cible isolée pour les essais qui écrivent des données.
+
+## Installer et livrer
+
+| Objectif | Point de départ |
 | --- | --- |
-| Lancer une instance locale | [Développement](development/development.md), [configuration](development/configuration.md) |
-| Intégrer HTTP | [Contrat](api/http-contract.md), [langues](api/internationalization.md), [Postman](../postman/README.md) |
-| Fiabilité et déploiement | [Consolidation finale](development/consolidation-finale.md), [Consolidation 009](development/consolidation-009.md), [audit des 20 points](development/backend-audit.md), [adoption SQL](database/adoption.md), [textes juridiques 012](database/legal-content-012.md), [transition Flutter](api/mobile-transition.md) |
-| Comprendre le code | [Architecture](development/architecture.md), [tests](../tests/README.md) |
-| Exploiter PostgreSQL | [Schéma et restauration](database/database.md), [tables](database/database-usage.md), [rôles](database/postgres-roles.md), [performance SQL](database/sql-performance.md) |
-| Déployer et exploiter | [Docker](deployment/container-deployment.md), [secrets](deployment/production-secrets.md), [maintenance](operations/operations.md), [supervision](operations/observability.md) |
-| Mesurer la capacité | [Tests de charge](testing/load-testing.md) |
+| Premier démarrage local | [Développement](development/development.md) et [configuration](development/configuration.md) |
+| Première installation de production | [Docker et réseaux](deployment/container-deployment.md), [secrets et certificats](deployment/production-secrets.md), [rôles PostgreSQL](database/postgres-roles.md) |
+| Ouvrir les inscriptions | [Premier superadmin](features/administration.md), [catalogue et premières publications](database/legal-catalog.md) |
+| Mettre à jour une base existante | [Choisir la procédure](database/adoption.md), [cas particulier de la base 011](database/legal-content-012.md) |
+| Restaurer ou comprendre les données | [Schéma et sauvegardes](database/database.md), [tables](database/database-usage.md), [performance SQL](database/sql-performance.md) |
+| Assurer le suivi après livraison | [Maintenance et outbox](operations/operations.md), [supervision et alertes](operations/observability.md) |
 
-## Domaines et fournisseurs
+## Intégrer un client
 
-- [Administration et WebAuthn](features/administration.md), [permissions et intégration du dashboard](api/admin-permissions.md), [rotation des sessions mobiles](features/refresh-recovery.md)
-- [Protection SMS Sweego](features/sms-safety.md), [numéros publics](features/phone-blocklist.md), [accès de revue Google Play](features/google-play-review.md)
-- [Photos et localisation](features/privacy-and-photo-security.md), [notifications](features/push-notifications.md)
-- [Continuations et AdMob](features/continuation-and-rewards.md), [achats App Store et Google Play](features/store-billing.md)
+- [Contrat HTTP](api/http-contract.md) pour les entrées, les réponses et le traitement des erreurs.
+  [OpenAPI](api/openapi.json) pour les outils et [Postman](../postman/README.md) pour les parcours manuels.
+- [Flutter](api/mobile-transition.md), [langues](api/internationalization.md) et [rotation des sessions](features/refresh-recovery.md)
+  pour gérer les décisions, une reconnexion et les changements de version.
+- [Administration et WebAuthn](features/administration.md) et [droits par route](api/admin-permissions.md)
+  pour les écrans du dashboard.
+- [Lecture des textes](api/http-contract.md#édition-et-lecture-des-textes-juridiques) pour le site et le mobile.
+  Le [catalogue](database/legal-catalog.md) explique la différence entre les éditions et les décisions.
 
-Le contrat HTTP définit ce qu’un client peut observer et les conditions d’accès. Les guides
-d’architecture, de données et d’exploitation décrivent les mécanismes internes. Les commandes Bash
-s’exécutent depuis la racine du dépôt sauf indication contraire. Les valeurs d’exemple sont à remplacer
-par celles de l’environnement ciblé.
+## Fonctionnalités et fournisseurs
+
+| Domaine | Guides |
+| --- | --- |
+| Connexion | [Protection SMS Sweego](features/sms-safety.md), [numéros publics](features/phone-blocklist.md), [revue Google Play](features/google-play-review.md) |
+| Vie privée | [Photos et localisation](features/privacy-and-photo-security.md), [notifications](features/push-notifications.md) |
+| Crédits et achats | [Continuations et AdMob](features/continuation-and-rewards.md), [App Store et Google Play](features/store-billing.md), [vérificateur](../services/store-verifier/README.md) |
+
+## Modifier et vérifier le backend
+
+Lire l’[architecture](development/architecture.md), puis sélectionner les [tests](../tests/README.md)
+du domaine modifié. Pour mesurer la capacité, utiliser les [scénarios de charge](testing/load-testing.md).
+
+## Bilans historiques
+
+Les bilans décrivent les révisions et environnements de leurs campagnes. Pour une livraison actuelle,
+utiliser les procédures ci-dessus et consigner de nouveaux résultats.
+
+- [Consolidation 009](development/consolidation-009.md) et [bilan de décembre](development/consolidation-finale.md)
+- [Audit du backend](development/backend-audit.md) et [audit des sources de panic](testing/panic-audit.md)

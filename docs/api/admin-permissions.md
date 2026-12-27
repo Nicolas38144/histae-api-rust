@@ -97,7 +97,13 @@ Associer chaque requête à la génération locale de la session. Ignorer les r�
 
 ## Catalogue et mode de consentement
 
-`GET /api/admin/legal/documents` ajoute `require_explicit` par document. Une première publication est stricte. Pour basculer une édition existante, relire la version et le mode, puis envoyer `PATCH /api/admin/legal/documents/explicit-mode` avec une justification réelle de 3 à 1 000 caractères sans caractère de contrôle.
+`GET /api/admin/legal/documents` renvoie les quatre règles de consentement dans `documents` et
+les six fiches dans `overview`. Associer les règles aux fiches par `consent_type`, jamais par position.
+Les politiques informatives ont un type nul. Elles permettent la lecture, l’édition et l’historique
+des textes. Les commandes de correction de référence, de mode strict et de sélection d’archive
+concernent uniquement les quatre règles.
+
+Le champ `require_explicit` indique la règle appliquée à chaque document de consentement. Une première publication est stricte. Pour basculer une édition existante, relire la version et le mode, puis envoyer `PATCH /api/admin/legal/documents/explicit-mode` avec une justification réelle de 3 à 1 000 caractères sans caractère de contrôle.
 
 ```json
 {
@@ -111,7 +117,13 @@ Associer chaque requête à la génération locale de la session. Ignorer les r�
 
 La désactivation exige une confirmation distincte dans l’interface et `confirm_disable: true` avec un passage de true à false. Pour l’activation, omettre cette clé ou envoyer false. Une absence de changement ou une confirmation incohérente donne 400. Sur 409 `legal_document_version_conflict` ou `legal_explicit_mode_conflict`, relire et faire reconfirmer. Sur 204, rafraîchir le catalogue. Le journal privé conserve acteur, date, motif, version et modes. Aucune republication ni conversion de preuve.
 
-## Historiques juridiques pour DASH-04
+<a id="historiques-juridiques-pour-dash-04"></a>
+
+## Historiques des documents légaux
+
+Utiliser la lecture par fiche pour le dashboard. Les deux autres lectures restent disponibles pour
+les listes transversales. Les [champs de la synthèse](http-contract.md#édition-et-lecture-des-textes-juridiques)
+décrivent la situation courante.
 
 Les trois lectures sont réservées au superadmin, sans authentification récente supplémentaire. Paramètres facultatifs `limit` de 1 à 100 (20 par défaut) et `cursor`. La réponse 200 contient `items` et `next_cursor`. Transmettre la valeur opaque de `next_cursor` encodée dans la requête suivante, arrêter à null. Sur 400 `invalid_history_page`, reprendre sans curseur. Les références restent internes.
 
