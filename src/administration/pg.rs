@@ -2,8 +2,8 @@ mod conversations;
 mod identity;
 mod premium;
 
-use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{Postgres, QueryBuilder, Row as _, types::Json};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use super::domain::{
@@ -196,7 +196,7 @@ impl AdministrationStore for PgAdministrationStore {
                             .into_iter()
                             .map(|(id, name)| AdminTrait { id, name })
                             .collect();
-                        type ConsentTuple = (String, bool, String, DateTime<Utc>);
+                        type ConsentTuple = (String, bool, String, String);
                         let consents: Json<Vec<ConsentTuple>> =
                             account.try_get("consents").map_err(map_sqlx_error)?;
                         let consents = consents
@@ -208,12 +208,15 @@ impl AdministrationStore for PgAdministrationStore {
                                         .ok_or(DatabaseError::QueryFailed)?,
                                     granted,
                                     document_version,
-                                    updated_at: super::domain::wire_timestamp(updated_at),
+                                    updated_at: super::domain::wire_timestamp(
+                                        crate::shared::datetime::parse_timestamp(&updated_at)
+                                            .map_err(|_| DatabaseError::QueryFailed)?,
+                                    ),
                                 })
                             })
                             .collect::<Result<Vec<_>, DatabaseError>>()?;
                         let presence = account
-                            .try_get::<Option<DateTime<Utc>>, _>("presence_updated_at")
+                            .try_get::<Option<OffsetDateTime>, _>("presence_updated_at")
                             .map_err(map_sqlx_error)?
                             .map(|updated_at| {
                                 Ok::<_, DatabaseError>(AdminPresence {
@@ -442,7 +445,7 @@ fn map_admin_user(row: sqlx::postgres::PgRow) -> Result<AdminUserRow, DatabaseEr
         created_at: row.try_get("created_at").map_err(map_sqlx_error)?,
         firstname: row.try_get("firstname").map_err(map_sqlx_error)?,
         birthdate: row
-            .try_get::<Option<NaiveDate>, _>("birthdate")
+            .try_get::<Option<Date>, _>("birthdate")
             .map_err(map_sqlx_error)?,
         sex,
         photo_object_key: row.try_get("photo").map_err(map_sqlx_error)?,

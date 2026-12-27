@@ -1,7 +1,7 @@
 //! PostgreSQL transactions and bounded storage operations for match maintenance.
 
-use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::Acquire as _;
+use time::{OffsetDateTime, SignedDuration};
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use crate::infra::postgres_locks::MATCH_MAINTENANCE_LOCK;
@@ -20,7 +20,7 @@ impl MatchMaintenanceRepository {
 
     pub async fn run_as_leader(
         &self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         batch_size: u32,
         max_batches: u32,
     ) -> Result<Option<MatchMaintenanceResult>, DatabaseError> {
@@ -51,7 +51,7 @@ impl MatchMaintenanceRepository {
     async fn run_locked(
         &self,
         connection: &mut sqlx::PgConnection,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         batch_size: u32,
         max_batches: u32,
     ) -> Result<MatchMaintenanceResult, DatabaseError> {
@@ -81,12 +81,12 @@ impl MatchMaintenanceRepository {
 
 async fn run_batch(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     batch_size: u32,
 ) -> Result<MatchMaintenanceBatch, DatabaseError> {
     let limit = i64::from(batch_size);
     let purge_after = now
-        .checked_add_signed(TimeDelta::days(MATCH_PURGE_DAYS))
+        .checked_add(SignedDuration::days(MATCH_PURGE_DAYS))
         .ok_or(DatabaseError::QueryFailed)?;
     let reminded = super::reminders::enqueue_first_period_reminders(connection, now, limit).await?;
     let opened = open_continuation_windows(connection, now, limit).await?;
@@ -112,7 +112,7 @@ async fn run_batch(
 
 async fn open_continuation_windows(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query(
@@ -135,8 +135,8 @@ async fn open_continuation_windows(
 
 async fn expire_continuation_windows(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
-    purge_after: DateTime<Utc>,
+    now: OffsetDateTime,
+    purge_after: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query(
@@ -159,7 +159,7 @@ async fn expire_continuation_windows(
 
 async fn delete_expired_messages(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query_scalar::<_, i64>("SELECT fct_purge_expired_match_messages($1, $2)")
@@ -173,7 +173,7 @@ async fn delete_expired_messages(
 
 async fn detach_expired_reports(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query(
@@ -199,7 +199,7 @@ async fn detach_expired_reports(
 
 async fn delete_expired_notifications(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query_scalar::<_, i64>("SELECT fct_purge_expired_match_notifications($1, $2)")
@@ -213,7 +213,7 @@ async fn delete_expired_notifications(
 
 async fn purge_expired_matches(
     connection: &mut sqlx::PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query(

@@ -1,7 +1,7 @@
 //! Account and consent locks shared by transactional user actions.
 use crate::infra::postgres::{DatabaseError, map_sqlx_error};
-use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// Serialize pair creation and blocking before either transaction locks a match.
@@ -74,7 +74,7 @@ pub(crate) async fn lock_eligible_accounts(
             .try_get::<bool, _>("is_banned")
             .map_err(map_sqlx_error)?
             || account
-                .try_get::<Option<DateTime<Utc>>, _>("deleted_at")
+                .try_get::<Option<OffsetDateTime>, _>("deleted_at")
                 .map_err(map_sqlx_error)?
                 .is_some()
         {
@@ -112,8 +112,8 @@ pub(crate) async fn lock_eligible_accounts(
 pub(crate) async fn lock_session(
     connection: &mut PgConnection,
     actor: super::mobile::MobileActor,
-) -> Result<DateTime<Utc>, DatabaseError> {
-    let (expires_at, now) = sqlx::query_as::<_, (DateTime<Utc>, DateTime<Utc>)>(
+) -> Result<OffsetDateTime, DatabaseError> {
+    let (expires_at, now) = sqlx::query_as::<_, (OffsetDateTime, OffsetDateTime)>(
         "WITH family AS MATERIALIZED (
             SELECT expires_at FROM refresh_token_family
             WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL FOR SHARE
@@ -126,7 +126,7 @@ pub(crate) async fn lock_session(
     .await
     .map_err(map_sqlx_error)?
     .ok_or(DatabaseError::SessionRevoked)?;
-    if expires_at <= now || now.timestamp().unsigned_abs() >= actor.access_expires_at_seconds {
+    if expires_at <= now || now.unix_timestamp().unsigned_abs() >= actor.access_expires_at_seconds {
         return Err(DatabaseError::SessionRevoked);
     }
     Ok(now)

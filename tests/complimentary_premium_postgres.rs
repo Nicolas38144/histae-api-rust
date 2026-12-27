@@ -2,7 +2,6 @@
 #[path = "support/store_subscription.rs"]
 mod paid_store;
 
-use chrono::Utc;
 use histae_api_rust::{
     administration::{
         domain::PremiumGrantResult, pg::PgAdministrationStore, store::AdministrationStore,
@@ -13,6 +12,7 @@ use histae_api_rust::{
     infra::postgres::Database,
     matches::pg::credits::lock_wallet,
 };
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -93,7 +93,7 @@ async fn gifts_are_idempotent_audited_and_shared_by_mobile_and_admin_views() -> 
         assert_eq!(fixture.set(true).await?, PremiumGrantResult::Unchanged);
         let billing = PgBillingRepository::new(fixture.database.clone());
         let premium = billing
-            .effective_subscription_for_user(fixture.target, Utc::now())
+            .effective_subscription_for_user(fixture.target, OffsetDateTime::now_utc())
             .await?
             .expect("gift");
         assert_eq!(premium.plan, "premium");
@@ -127,7 +127,7 @@ async fn gifts_are_idempotent_audited_and_shared_by_mobile_and_admin_views() -> 
         assert_eq!(fixture.set(false).await?, PremiumGrantResult::Unchanged);
         assert!(
             billing
-                .effective_subscription_for_user(fixture.target, Utc::now())
+                .effective_subscription_for_user(fixture.target, OffsetDateTime::now_utc())
                 .await?
                 .is_none()
         );
@@ -160,18 +160,18 @@ async fn gifts_and_revocation_never_replace_or_cancel_a_paid_subscription() -> T
         let billing = PgBillingRepository::new(fixture.database.clone());
         for enabled in [true, false] {
             assert_eq!(fixture.set(enabled).await?, PremiumGrantResult::Updated);
-            let view = billing.effective_subscription_for_user(fixture.target, Utc::now()).await?.expect("paid subscription");
+            let view = billing.effective_subscription_for_user(fixture.target, OffsetDateTime::now_utc()).await?.expect("paid subscription");
             assert!(view.access_granted);
             assert_eq!(view.provider, Some(SubscriptionProvider::AppStore));
         }
         fixture.set(true).await?;
         sqlx::query("UPDATE billing_store_subscription SET status='expired',expires_at=clock_timestamp()-INTERVAL '1 day' WHERE user_id=$1")
             .bind(fixture.target).execute(fixture.database.acquire().await?.as_mut()).await?;
-        let view = billing.effective_subscription_for_user(fixture.target, Utc::now()).await?.expect("gift fallback");
+        let view = billing.effective_subscription_for_user(fixture.target, OffsetDateTime::now_utc()).await?.expect("gift fallback");
         assert!(view.access_granted);
         assert_eq!(view.provider, None);
         fixture.set(false).await?;
-        assert!(!billing.effective_subscription_for_user(fixture.target, Utc::now()).await?.expect("historical subscription").access_granted);
+        assert!(!billing.effective_subscription_for_user(fixture.target, OffsetDateTime::now_utc()).await?.expect("historical subscription").access_granted);
         let retained: bool = sqlx::query_scalar("SELECT original_id=$2 AND provider='app_store' AND status='expired' FROM billing_store_subscription WHERE user_id=$1")
             .bind(fixture.target).bind(provider_id).fetch_one(fixture.database.acquire().await?.as_mut()).await?;
         assert!(retained);

@@ -4,12 +4,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{collections::HashMap, convert::Infallible};
 
+use ::time::OffsetDateTime;
 use axum::Router;
 use axum::extract::Extension;
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::routing::get;
-use chrono::{SecondsFormat, Utc};
 use futures_util::StreamExt as _;
 use futures_util::stream::{self, BoxStream};
 use serde::{Deserialize, Serialize};
@@ -315,7 +315,7 @@ impl RealtimeService {
         kind: MobileEventType,
         data: Map<String, Value>,
     ) -> Result<(), RedisError> {
-        let occurred_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let occurred_at = crate::shared::datetime::wire_millis(OffsetDateTime::now_utc());
         let mut recipients = user_ids.to_vec();
         recipients.sort_unstable();
         recipients.dedup();
@@ -635,7 +635,7 @@ fn server_event(kind: &'static str) -> Event {
     // Callers supply only the static SSE names connected and heartbeat.
     Event::default().event(kind).data(
         serde_json::to_string(&json!({
-            "server_time": Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
+            "server_time": crate::shared::datetime::wire_millis(OffsetDateTime::now_utc())
         }))
         .unwrap_or_else(|_| "{}".to_owned()),
     )

@@ -5,7 +5,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::administration::photos::{
     AdminPhotoStore, PgAdminPhotoRepository, ReconciliationResult,
 };
@@ -18,6 +17,7 @@ use histae_api_rust::moderation::domain::{
 use histae_api_rust::moderation::pg::PgModerationRepository;
 use histae_api_rust::moderation::store::ModerationStore;
 use histae_api_rust::outbox::pg::PgOutboxRepository;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -356,7 +356,7 @@ async fn review_and_reconciliation_preserve_locks_audits_and_outbox_atomicity()
             )
         );
 
-        let old = Utc::now() - TimeDelta::hours(1);
+        let old = OffsetDateTime::now_utc() - SignedDuration::hours(1);
         sqlx::query(
             "INSERT INTO user_photo (id, user_id, object_key, status, updated_at)
              VALUES ($1, $2, $3, 'processing', $4)",
@@ -371,8 +371,8 @@ async fn review_and_reconciliation_preserve_locks_audits_and_outbox_atomicity()
             admin_photos
                 .reconcile(
                     stale_photo,
-                    Utc::now() - TimeDelta::minutes(30),
-                    Utc::now() - TimeDelta::minutes(5),
+                    OffsetDateTime::now_utc() - SignedDuration::minutes(30),
+                    OffsetDateTime::now_utc() - SignedDuration::minutes(5),
                     admin_id,
                     AdminRole::Admin,
                     "Traitement ancien".to_owned(),
@@ -409,8 +409,8 @@ async fn review_and_reconciliation_preserve_locks_audits_and_outbox_atomicity()
             admin_photos
                 .reconcile(
                     active_photo,
-                    Utc::now() - TimeDelta::minutes(30),
-                    Utc::now() - TimeDelta::minutes(5),
+                    OffsetDateTime::now_utc() - SignedDuration::minutes(30),
+                    OffsetDateTime::now_utc() - SignedDuration::minutes(5),
                     admin_id,
                     AdminRole::Admin,
                     "Worker actif".to_owned(),

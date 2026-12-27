@@ -208,13 +208,13 @@ mod tests {
     use super::*;
     use crate::billing::stores::{StoreAccount, StoreFuture, StoreNotification};
     use crate::config::SecretString;
-    use chrono::{DateTime, TimeDelta, Utc};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use time::{OffsetDateTime, SignedDuration};
 
     struct Persistence(Arc<AtomicUsize>);
     impl StorePersistence for Persistence {
-        fn observed_at(&self) -> StoreFuture<'_, DateTime<Utc>> {
-            Box::pin(async { Ok(Utc::now()) })
+        fn observed_at(&self) -> StoreFuture<'_, OffsetDateTime> {
+            Box::pin(async { Ok(OffsetDateTime::now_utc()) })
         }
         fn purchase_account(
             &self,
@@ -227,7 +227,7 @@ mod tests {
             _snapshot: StoreSnapshot,
             _reference: String,
             expected: Option<Uuid>,
-            _observed: DateTime<Utc>,
+            _observed: OffsetDateTime,
         ) -> StoreFuture<'_, Option<Uuid>> {
             self.0.fetch_add(1, Ordering::Relaxed);
             Box::pin(async move { Ok(expected) })
@@ -303,8 +303,8 @@ mod tests {
             environment: "sandbox".into(),
             billing_period: BillingPeriod::Monthly,
             status: "active".into(),
-            starts_at: Utc::now() - TimeDelta::days(1),
-            expires_at: Utc::now() + TimeDelta::days(30),
+            starts_at: OffsetDateTime::now_utc() - SignedDuration::days(1),
+            expires_at: OffsetDateTime::now_utc() + SignedDuration::days(30),
             auto_renew: true,
             acknowledgement_required: false,
             linked_reference_hash: None,

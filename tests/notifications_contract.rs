@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{TimeZone as _, Utc};
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -177,15 +176,8 @@ fn device() -> DeviceRecord {
         session_id: Some(session_id()),
         platform: DevicePlatform::Android,
         app_version: Some("1.2.3".to_owned()),
-        created_at: Utc
-            .with_ymd_and_hms(2026, 9, 27, 12, 0, 0)
-            .single()
-            .expect("date"),
-        last_used_at: Some(
-            Utc.with_ymd_and_hms(2026, 9, 27, 12, 1, 2)
-                .single()
-                .expect("date"),
-        ),
+        created_at: time::macros::datetime!(2026-09-27 12:00:00 UTC),
+        last_used_at: Some(time::macros::datetime!(2026-09-27 12:01:02 UTC)),
     }
 }
 

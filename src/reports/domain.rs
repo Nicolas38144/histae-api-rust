@@ -1,5 +1,5 @@
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -71,8 +71,8 @@ pub struct ReportRecord {
     pub reason: ReportReason,
     pub description: Option<String>,
     pub status: ReportStatus,
-    pub created_at: DateTime<Utc>,
-    pub resolved_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub resolved_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug)]
@@ -109,15 +109,13 @@ impl From<ReportRecord> for PublicReport {
             description: report.description,
             status: report.status,
             public_response: None,
-            created_at: report
-                .created_at
-                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            created_at: crate::shared::datetime::wire_millis(report.created_at),
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct PageCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
 }

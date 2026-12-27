@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use std::sync::LazyLock;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
@@ -74,7 +74,7 @@ impl AdminAuthRepository {
         user_id: Option<Uuid>,
         bootstrap_id: Option<Uuid>,
     ) -> Result<Option<ChallengeRow>, DatabaseError> {
-        let state = sqlx::query_as::<_, (Vec<u8>, Option<Uuid>, DateTime<Utc>)>(
+        let state = sqlx::query_as::<_, (Vec<u8>, Option<Uuid>, OffsetDateTime)>(
             "UPDATE admin_webauthn_challenge SET consumed_at = clock_timestamp()
              WHERE id = $1 AND purpose = $2 AND consumed_at IS NULL
                AND expires_at > clock_timestamp() AND ceremony_state IS NOT NULL
@@ -352,7 +352,7 @@ impl AdminAuthRepository {
             READ.as_str()
         };
         let mut query =
-            sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>)>(sql)
+            sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, OffsetDateTime, OffsetDateTime)>(sql)
                 .bind(token_hash.as_slice());
         if let Some(ttl) = idle_ttl_millis {
             query = query.bind(ttl);
@@ -424,9 +424,9 @@ impl AdminAuthRepository {
                 Uuid,
                 Uuid,
                 String,
-                DateTime<Utc>,
-                DateTime<Utc>,
-                DateTime<Utc>,
+                OffsetDateTime,
+                OffsetDateTime,
+                OffsetDateTime,
             ),
         >(
             "SELECT session.id, session.credential_id, credential.name,
@@ -541,7 +541,7 @@ impl AdminAuthRepository {
         cursor: Option<EventCursor>,
     ) -> Result<Vec<AuthEventRow>, DatabaseError> {
         let (at, id) = cursor.map_or((None, None), |cursor| (Some(cursor.at), Some(cursor.id)));
-        let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, Option<Uuid>, DateTime<Utc>)>(
+        let rows = sqlx::query_as::<_, (Uuid, String, Option<Uuid>, Option<Uuid>, OffsetDateTime)>(
             "SELECT id, event_type, credential_id, session_id, created_at
              FROM admin_auth_event WHERE user_id = $1
                AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))
@@ -596,7 +596,7 @@ impl AdminAuthRepository {
         user_id: Uuid,
         bootstrap_id: Uuid,
         secret_hash: [u8; 32],
-        expires_at: DateTime<Utc>,
+        expires_at: OffsetDateTime,
     ) -> Result<bool, DatabaseError> {
         self.database
             .transaction(|connection| {
@@ -646,8 +646,8 @@ type CredentialTuple = (
     Vec<String>,
     Option<Uuid>,
     String,
-    DateTime<Utc>,
-    Option<DateTime<Utc>>,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
 );
 
 fn credential_row(row: CredentialTuple) -> Result<CredentialRow, DatabaseError> {
@@ -669,7 +669,7 @@ fn credential_row(row: CredentialTuple) -> Result<CredentialRow, DatabaseError> 
 }
 
 fn active_session_row(
-    row: (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>),
+    row: (Uuid, Uuid, Uuid, String, OffsetDateTime, OffsetDateTime),
 ) -> Result<ActiveSessionRow, DatabaseError> {
     Ok(ActiveSessionRow {
         id: row.0,
@@ -713,7 +713,7 @@ async fn insert_session(
     credential_id: Uuid,
     session: NewSession,
 ) -> Result<ActiveSessionRow, DatabaseError> {
-    let row = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>)>(
+    let row = sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, OffsetDateTime, OffsetDateTime)>(
         "INSERT INTO admin_session
          (user_id, credential_id, token_hash, idle_expires_at, absolute_expires_at)
          VALUES ($1,$2,$3,$4,$5)
@@ -860,7 +860,7 @@ impl AdminAuthStore for AdminAuthRepository {
         user: Uuid,
         id: Uuid,
         hash: [u8; 32],
-        expires: DateTime<Utc>,
+        expires: OffsetDateTime,
     ) -> AdminStoreFuture<'_, bool> {
         Box::pin(self.issue_bootstrap_impl(user, id, hash, expires))
     }

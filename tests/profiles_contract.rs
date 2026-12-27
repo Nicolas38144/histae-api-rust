@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{DateTime, NaiveDate, TimeZone as _, Utc};
 use histae_api_rust::config::{
     Environment, JwtConfig, LegalConfig, LimitPolicy, SecretString, TrustProxy,
 };
@@ -34,6 +33,7 @@ use histae_api_rust::profiles::service::{
 use histae_api_rust::profiles::store::{ProfileStore, ProfileStoreFuture};
 use histae_api_rust::shared::clock::Clock;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use url::Url;
 use uuid::Uuid;
@@ -180,7 +180,6 @@ impl ProfileState {
         if self.unpublished {
             return vec![];
         }
-        use chrono::NaiveDate;
         let translations = self
             .published_terms
             .as_ref()
@@ -203,7 +202,7 @@ impl ProfileState {
                     .clone()
                     .unwrap_or_else(|| "terms-v1".into()),
                 date: if self.published_terms.is_none() {
-                    NaiveDate::from_ymd_opt(2026, 10, 26)
+                    Some(time::macros::date!(2026 - 10 - 26))
                 } else {
                     None
                 },
@@ -212,7 +211,7 @@ impl ProfileState {
                 translations: vec![],
                 kind: ConsentType::PrivacyNoticeAcknowledgement,
                 version: "privacy-v1".into(),
-                date: NaiveDate::from_ymd_opt(2026, 9, 30),
+                date: Some(time::macros::date!(2026 - 09 - 30)),
             },
             PublishedEdition {
                 translations: vec![],
@@ -224,7 +223,7 @@ impl ProfileState {
                 translations: vec![],
                 kind: ConsentType::LocationConsent,
                 version: "location-v1".into(),
-                date: NaiveDate::from_ymd_opt(2024, 2, 29),
+                date: Some(time::macros::date!(2024 - 02 - 29)),
             },
         ]
     }
@@ -328,10 +327,10 @@ impl ProfileStore for FakeProfileStore {
 }
 
 #[derive(Clone)]
-struct FixedClock(DateTime<Utc>);
+struct FixedClock(OffsetDateTime);
 
 impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> OffsetDateTime {
         self.0
     }
 }
@@ -410,11 +409,7 @@ fn localized_app(
     let service = ProfileService::new(
         Arc::new(store),
         legal(),
-        Arc::new(FixedClock(
-            Utc.with_ymd_and_hms(2026, 9, 21, 12, 0, 0)
-                .single()
-                .expect("clock"),
-        )),
+        Arc::new(FixedClock(time::macros::datetime!(2026-09-21 12:00:00 UTC))),
         Arc::new(PhotoUrls),
     );
     let readiness = Readiness::new(Arc::new(Probe), Arc::new(Probe), Arc::new(Probe));
@@ -705,10 +700,7 @@ async fn document_dates_describe_current_requirements_without_rewriting_old_cons
         granted: true,
         document_version: "terms-v0".to_owned(),
         document_language: histae_api_rust::localization::Language::Fr,
-        granted_at: Utc
-            .with_ymd_and_hms(2025, 2, 28, 12, 0, 0)
-            .single()
-            .expect("date"),
+        granted_at: time::macros::datetime!(2025-02-28 12:00:00 UTC),
     }];
     let (app, tokens) = app(store.clone(), false);
     let response = app
@@ -749,10 +741,7 @@ async fn consents_are_available_during_onboarding_and_keep_the_public_shape() {
         consent_type: ConsentType::TermsOfServiceAcceptance,
         granted: true,
         document_version: "terms-v1".to_owned(),
-        granted_at: Utc
-            .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-            .single()
-            .expect("date"),
+        granted_at: time::macros::datetime!(2030-01-01 00:00:00 UTC),
     }];
     let (app, tokens) = app(store, false);
     let response = app
@@ -844,7 +833,7 @@ async fn profile_projection_preserves_identity_when_updating_biography() {
         sex_locked: true,
         user_id: user_id(),
         firstname: "Alice".to_owned(),
-        birthdate: NaiveDate::from_ymd_opt(1995, 4, 12).expect("date"),
+        birthdate: time::macros::date!(1995 - 04 - 12),
         sex: Some(Sex::Female),
         bio: Some("Contacte-moi".to_owned()),
         photo_object_key: Some(format!(
@@ -1280,7 +1269,7 @@ async fn language_negotiation_keeps_user_content_ids_and_session_guards_intact()
         sex_locked: true,
         user_id: user_id(),
         firstname: "Alice".into(),
-        birthdate: NaiveDate::from_ymd_opt(1995, 4, 12).expect("date"),
+        birthdate: time::macros::date!(1995 - 04 - 12),
         sex: None,
         bio: Some("Mon texte personnel".into()),
         photo_object_key: None,

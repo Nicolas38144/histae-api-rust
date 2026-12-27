@@ -1,6 +1,6 @@
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::billing::domain::BillingPeriod;
@@ -157,8 +157,8 @@ pub struct ProfileQuestion {
 pub struct AdminProfileQuestionRow {
     pub question: ProfileQuestion,
     pub answer_count: i32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -182,12 +182,8 @@ impl From<AdminProfileQuestionRow> for AdminProfileQuestion {
             category: value.question.category,
             display_order: value.question.display_order,
             answer_count: value.answer_count,
-            created_at: value
-                .created_at
-                .to_rfc3339_opts(SecondsFormat::Millis, true),
-            updated_at: value
-                .updated_at
-                .to_rfc3339_opts(SecondsFormat::Millis, true),
+            created_at: crate::shared::datetime::wire_millis(value.created_at),
+            updated_at: crate::shared::datetime::wire_millis(value.updated_at),
         }
     }
 }

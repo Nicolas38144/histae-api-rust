@@ -1,9 +1,9 @@
 mod review;
 mod rotation;
 
-use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
 use subtle::ConstantTimeEq as _;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::config::SecretString;
@@ -124,7 +124,7 @@ impl MobileSessionRepository {
         limit: u32,
         cursor: Option<&SessionCursor>,
     ) -> Result<Vec<MobileSessionRow>, DatabaseError> {
-        let rows = sqlx::query_as::<_, (Uuid, DateTime<Utc>, DateTime<Utc>, DateTime<Utc>, String)>(
+        let rows = sqlx::query_as::<_, (Uuid, OffsetDateTime, OffsetDateTime, OffsetDateTime, String)>(
             "SELECT id, created_at, last_refreshed_at, expires_at,
                to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_at
              FROM refresh_token_family
@@ -381,7 +381,7 @@ struct StoredRefreshToken {
     token_hash: String,
     family_id: Uuid,
     revoked: bool,
-    rotated_at: Option<DateTime<Utc>>,
+    rotated_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Copy)]
@@ -410,7 +410,7 @@ async fn lock_token(
     owner_id: Option<Uuid>,
     recovery_hash: Option<&str>,
 ) -> Result<Option<StoredRefreshToken>, DatabaseError> {
-    let candidate = sqlx::query_as::<_, (Uuid, Uuid, String, Uuid, bool, Option<DateTime<Utc>>)>(
+    let candidate = sqlx::query_as::<_, (Uuid, Uuid, String, Uuid, bool, Option<OffsetDateTime>)>(
         "SELECT id, user_id, token_hash, family_id, revoked, rotated_at
          FROM refresh_tokens WHERE jti = $1",
     )
@@ -440,7 +440,7 @@ async fn lock_token(
     {
         return Ok(None);
     }
-    let row = sqlx::query_as::<_, (Uuid, Uuid, String, Uuid, bool, Option<DateTime<Utc>>)>(
+    let row = sqlx::query_as::<_, (Uuid, Uuid, String, Uuid, bool, Option<OffsetDateTime>)>(
         "SELECT id, user_id, token_hash, family_id, revoked, rotated_at
          FROM refresh_tokens
          WHERE id = $1 AND (expires_at > clock_timestamp() OR
@@ -481,7 +481,7 @@ async fn lock_active_account(
 }
 
 struct ActiveFamily {
-    review_expires_at: Option<DateTime<Utc>>,
+    review_expires_at: Option<OffsetDateTime>,
 }
 
 async fn active_family(
@@ -490,7 +490,7 @@ async fn active_family(
     session_id: Uuid,
     review_cycle_hash: Option<&str>,
 ) -> Result<Option<ActiveFamily>, DatabaseError> {
-    let row = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+    let row = sqlx::query_scalar::<_, Option<OffsetDateTime>>(
         "SELECT CASE WHEN account.is_review_account THEN family.expires_at END AS review_expires_at
          FROM refresh_token_family family JOIN user_account account ON account.user_id = family.user_id
          WHERE family.id = $1 AND family.user_id = $2

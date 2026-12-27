@@ -3,11 +3,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
 use getrandom::fill as random_fill;
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use unicode_normalization::UnicodeNormalization as _;
 use uuid::{Uuid, Variant, Version};
 
@@ -82,8 +82,8 @@ pub struct AuthenticatedAdmin {
     pub credential_id: Uuid,
     pub user_id: Uuid,
     pub role: AdminRole,
-    pub authenticated_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub authenticated_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug)]
@@ -139,7 +139,7 @@ pub struct AuthEventPage {
 #[derive(Clone, Debug)]
 pub struct IssuedBootstrap {
     pub token: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone)]
@@ -521,7 +521,7 @@ impl AdminAuthService {
         random_fill(&mut secret).map_err(|_| AdminAuthError::Internal)?;
         let encoded = URL_SAFE_NO_PAD.encode(secret);
         let bootstrap_id = crate::shared::id::v4().map_err(|_| AdminAuthError::Internal)?;
-        let expires_at = add_duration(Utc::now(), self.config.bootstrap_ttl)?;
+        let expires_at = add_duration(OffsetDateTime::now_utc(), self.config.bootstrap_ttl)?;
         if !self
             .store
             .issue_bootstrap(
@@ -593,7 +593,7 @@ impl AdminAuthService {
             .persisted()
             .map_err(|_| AdminAuthError::Internal)?
             .to_vec();
-        let expires_at = add_duration(Utc::now(), self.config.challenge_ttl)?;
+        let expires_at = add_duration(OffsetDateTime::now_utc(), self.config.challenge_ttl)?;
         let challenge_id = self
             .store
             .create_challenge(NewChallenge {
@@ -642,12 +642,12 @@ impl AdminAuthService {
 
     fn new_session(
         &self,
-        challenge_created_at: DateTime<Utc>,
+        challenge_created_at: OffsetDateTime,
     ) -> Result<SessionSecrets, AdminAuthError> {
         let mut secret = [0_u8; 32];
         random_fill(&mut secret).map_err(|_| AdminAuthError::Internal)?;
         let token = URL_SAFE_NO_PAD.encode(secret);
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         Ok(SessionSecrets {
             persisted: NewSession {
                 challenge_created_at,
@@ -768,10 +768,10 @@ fn digest(value: &[u8]) -> [u8; 32] {
     Sha256::digest(value).into()
 }
 
-fn add_duration(now: DateTime<Utc>, duration: Duration) -> Result<DateTime<Utc>, AdminAuthError> {
-    chrono::Duration::from_std(duration)
+fn add_duration(now: OffsetDateTime, duration: Duration) -> Result<OffsetDateTime, AdminAuthError> {
+    time::SignedDuration::try_from(duration)
         .ok()
-        .and_then(|duration| now.checked_add_signed(duration))
+        .and_then(|duration| now.checked_add(duration))
         .ok_or(AdminAuthError::Internal)
 }
 

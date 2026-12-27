@@ -10,7 +10,6 @@ use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use futures_util::FutureExt as _;
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::{migrations, postgres::Database};
@@ -18,6 +17,7 @@ use histae_api_rust::outbox::pg::PgOutboxRepository;
 use histae_api_rust::outbox::store::OutboxStore;
 use histae_api_rust::outbox::types::{ClaimWindow, NewOutboxEvent, OutboxEventType, RetryResult};
 use sqlx::Acquire;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -309,7 +309,7 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
     let repository = PgOutboxRepository::new(database.clone());
     let aggregates = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
 
-    let available_at = Utc::now() + TimeDelta::days(1);
+    let available_at = OffsetDateTime::now_utc() + SignedDuration::days(1);
     let mut connection = database.acquire().await?;
     let mut transaction = connection.begin().await?;
     for aggregate_id in aggregates {
@@ -331,10 +331,10 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
 
     let first_worker = Uuid::new_v4();
     let second_worker = Uuid::new_v4();
-    let claim_time = available_at + TimeDelta::seconds(1);
+    let claim_time = available_at + SignedDuration::seconds(1);
     let window = ClaimWindow {
         now: claim_time,
-        stale_before: claim_time - TimeDelta::minutes(5),
+        stale_before: claim_time - SignedDuration::minutes(5),
     };
     let (first, second) = tokio::join!(
         repository.claim_batch(first_worker, window, 1),
@@ -359,7 +359,7 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
             .reschedule(
                 second[0].id,
                 second_worker,
-                claim_time + TimeDelta::days(1),
+                claim_time + SignedDuration::days(1),
                 "handler_failed",
                 10,
             )
@@ -373,7 +373,7 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
         .into_iter()
         .next()
         .ok_or(FixtureError("third_claim"))?;
-    let stale_time = claim_time + TimeDelta::minutes(5);
+    let stale_time = claim_time + SignedDuration::minutes(5);
     let reclaimed = repository
         .claim_batch(
             second_worker,
@@ -467,14 +467,14 @@ async fn assert_durable_revocation(database: &Database) -> Result<(), Box<dyn st
     );
     drop(connection);
     let worker = Uuid::new_v4();
-    let now = Utc::now() + TimeDelta::seconds(1);
+    let now = OffsetDateTime::now_utc() + SignedDuration::seconds(1);
     let repository = PgOutboxRepository::new(database.clone());
     let claimed = repository
         .claim_batch(
             worker,
             ClaimWindow {
                 now,
-                stale_before: now - TimeDelta::minutes(5),
+                stale_before: now - SignedDuration::minutes(5),
             },
             50,
         )
@@ -488,13 +488,13 @@ async fn assert_durable_revocation(database: &Database) -> Result<(), Box<dyn st
     let first_worker = worker;
     let original = event;
     let worker = Uuid::new_v4();
-    let now = now + TimeDelta::minutes(6);
+    let now = now + SignedDuration::minutes(6);
     let reclaimed = repository
         .claim_batch(
             worker,
             ClaimWindow {
                 now,
-                stale_before: now - TimeDelta::minutes(5),
+                stale_before: now - SignedDuration::minutes(5),
             },
             50,
         )
@@ -646,7 +646,10 @@ async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error:
     let offline = RealtimeService::connect(RedisService::disabled()).await?;
     offline.shutdown();
     assert_eq!(
-        worker(offline.clone()).run_once(Utc::now()).await?.retried,
+        worker(offline.clone())
+            .run_once(OffsetDateTime::now_utc())
+            .await?
+            .retried,
         3
     );
     assert!(
@@ -657,7 +660,7 @@ async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error:
             .loss
             .is_none()
     );
-    let now = Utc::now() + TimeDelta::seconds(5);
+    let now = OffsetDateTime::now_utc() + SignedDuration::seconds(5);
     assert_eq!(worker(offline).run_once(now).await?.dead_lettered, 3);
     let loss = sessions.stream_revision(user, session).await?.unwrap();
     assert!(loss.loss.is_some() && !loss.premium);
@@ -703,7 +706,13 @@ async fn assert_stream_recovery(db: &Database) -> Result<(), Box<dyn std::error:
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
-    assert_eq!(recovered.run_once(Utc::now()).await?.completed, 1);
+    assert_eq!(
+        recovered
+            .run_once(OffsetDateTime::now_utc())
+            .await?
+            .completed,
+        1
+    );
     let delivered = observer.try_recv()?;
     assert_eq!(delivered.kind, MobileEventType::SubscriptionUpdated);
     assert_eq!(delivered.user_id, user.to_string());

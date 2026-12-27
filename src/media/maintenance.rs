@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 use super::domain::PhotoObject;
@@ -21,15 +21,15 @@ pub type PhotoMaintenanceFuture<'a, T> =
 pub trait PhotoMaintenanceStore: Send + Sync {
     fn purge_expired_upload_requests(
         &self,
-        before: DateTime<Utc>,
+        before: OffsetDateTime,
         limit: u32,
     ) -> PhotoMaintenanceFuture<'_, u64>;
 
     fn claim_cleanup_batch(
         &self,
-        now: DateTime<Utc>,
-        stale_before: DateTime<Utc>,
-        retry_before: DateTime<Utc>,
+        now: OffsetDateTime,
+        stale_before: OffsetDateTime,
+        retry_before: OffsetDateTime,
         limit: u32,
     ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>>;
 
@@ -93,12 +93,12 @@ impl PhotoMaintenanceService {
     async fn perform(&self) -> Result<PhotoMaintenanceRun, DatabaseError> {
         let mut totals = PhotoMaintenanceResult::default();
         for batch in 0..PHOTO_MAINTENANCE_MAX_BATCHES {
-            let now = Utc::now();
+            let now = OffsetDateTime::now_utc();
             let stale_before = now
-                .checked_sub_signed(TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES))
+                .checked_sub(SignedDuration::minutes(PHOTO_PROCESSING_STALE_MINUTES))
                 .ok_or(DatabaseError::QueryFailed)?;
             let retry_before = now
-                .checked_sub_signed(TimeDelta::minutes(PHOTO_DELETION_RETRY_MINUTES))
+                .checked_sub(SignedDuration::minutes(PHOTO_DELETION_RETRY_MINUTES))
                 .ok_or(DatabaseError::QueryFailed)?;
             let expired = self
                 .store
@@ -164,7 +164,7 @@ mod tests {
     impl PhotoMaintenanceStore for Store {
         fn purge_expired_upload_requests(
             &self,
-            _before: DateTime<Utc>,
+            _before: OffsetDateTime,
             _limit: u32,
         ) -> PhotoMaintenanceFuture<'_, u64> {
             Box::pin(async { Ok(2) })
@@ -172,9 +172,9 @@ mod tests {
 
         fn claim_cleanup_batch(
             &self,
-            _now: DateTime<Utc>,
-            _stale_before: DateTime<Utc>,
-            _retry_before: DateTime<Utc>,
+            _now: OffsetDateTime,
+            _stale_before: OffsetDateTime,
+            _retry_before: OffsetDateTime,
             _limit: u32,
         ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>> {
             Box::pin(async move {
@@ -242,7 +242,7 @@ mod tests {
             &'a self,
             _job_name: MaintenanceJobName,
             _run_id: Uuid,
-            _started_at: DateTime<Utc>,
+            _started_at: OffsetDateTime,
         ) -> MaintenanceFuture<'a> {
             Box::pin(async { Ok(()) })
         }

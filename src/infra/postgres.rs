@@ -241,7 +241,7 @@ impl Database {
     }
 }
 
-// PostgreSQL timestamps must remain finite and within Chrono's range.
+// PostgreSQL dates and timestamps must be finite and fit the time crate's calendar.
 // SQLx rejects infinity sentinels at decode time. External imports must use
 // finite timestamps too, or queries reading those rows will fail.
 pub(super) async fn connect_pool(

@@ -1,6 +1,6 @@
 use axum::{Extension, Json, Router, http::StatusCode, routing::get};
-use chrono::{DateTime, Duration, Utc};
 use serde::Deserialize;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 use super::{
@@ -55,7 +55,11 @@ impl ApiDto for MatchPath {
 #[serde(deny_unknown_fields)]
 struct MuteBody {
     muted: bool,
-    muted_until: Option<DateTime<Utc>>,
+    #[serde(
+        default,
+        deserialize_with = "crate::shared::datetime::deserialize_optional_timestamp"
+    )]
+    muted_until: Option<OffsetDateTime>,
 }
 impl ApiDto for MuteBody {
     const ERROR_CODE: &'static str = "invalid_conversation_mute";
@@ -65,8 +69,10 @@ impl ApiDto for MuteBody {
             (false, Some(_)) => false,
             (_, None) => true,
             (true, Some(until)) => {
-                let now = Utc::now();
-                until > now && until.signed_duration_since(now) <= Duration::days(31)
+                let now = OffsetDateTime::now_utc();
+                until > now
+                    && crate::shared::datetime::signed_between(until, now)
+                        <= SignedDuration::days(31)
             }
         }
     }
@@ -151,7 +157,7 @@ mod tests {
             }
             .is_valid()
         );
-        let later = Some(Utc::now() + Duration::hours(1));
+        let later = Some(OffsetDateTime::now_utc() + SignedDuration::hours(1));
         assert!(
             !MuteBody {
                 muted: false,
@@ -169,14 +175,14 @@ mod tests {
         assert!(
             !MuteBody {
                 muted: true,
-                muted_until: Some(Utc::now() - Duration::seconds(1))
+                muted_until: Some(OffsetDateTime::now_utc() - SignedDuration::seconds(1))
             }
             .is_valid()
         );
         assert!(
             !MuteBody {
                 muted: true,
-                muted_until: Some(Utc::now() + Duration::days(32))
+                muted_until: Some(OffsetDateTime::now_utc() + SignedDuration::days(32))
             }
             .is_valid()
         );

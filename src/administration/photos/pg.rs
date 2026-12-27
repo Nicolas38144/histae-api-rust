@@ -9,8 +9,8 @@ use crate::outbox::{
     pg::PgOutboxRepository,
     types::{NewOutboxEvent, OutboxEventType},
 };
-use chrono::{DateTime, Utc};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 #[derive(Clone)]
 pub struct PgAdminPhotoRepository {
@@ -28,7 +28,7 @@ impl AdminPhotoStore for PgAdminPhotoRepository {
     fn list<'a>(
         &'a self,
         filter: PhotoReconciliationFilter,
-        stale_before: DateTime<Utc>,
+        stale_before: OffsetDateTime,
         limit: u32,
         offset: u32,
         cursor: Option<PageCursor>,
@@ -84,8 +84,8 @@ impl AdminPhotoStore for PgAdminPhotoRepository {
     fn reconcile(
         &self,
         photo_id: Uuid,
-        photo_stale_before: DateTime<Utc>,
-        outbox_stale_before: DateTime<Utc>,
+        photo_stale_before: OffsetDateTime,
+        outbox_stale_before: OffsetDateTime,
         admin_id: Uuid,
         admin_role: AdminRole,
         reason: String,
@@ -95,7 +95,7 @@ impl AdminPhotoStore for PgAdminPhotoRepository {
             self.database
                 .transaction(|connection| {
                     Box::pin(async move {
-                        type Photo = (Uuid, String, DateTime<Utc>);
+                        type Photo = (Uuid, String, OffsetDateTime);
                         let photo = sqlx::query_as::<_, Photo>(
                             "SELECT user_id, status, updated_at
                              FROM user_photo WHERE id = $1 FOR UPDATE",
@@ -112,7 +112,7 @@ impl AdminPhotoStore for PgAdminPhotoRepository {
                         {
                             return Ok(ReconciliationResult::NotActionable);
                         }
-                        let event = sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
+                        let event = sqlx::query_as::<_, (String, Option<OffsetDateTime>)>(
                             "SELECT status, locked_at FROM outbox_event
                              WHERE event_type = 'photo.delete' AND aggregate_id = $1
                              FOR UPDATE",
@@ -162,11 +162,11 @@ impl AdminPhotoStore for PgAdminPhotoRepository {
 }
 
 fn map_admin_photo_row(row: &sqlx::postgres::PgRow) -> Result<AdminPhotoRow, DatabaseError> {
-    let created_at: DateTime<Utc> = row.try_get("created_at").map_err(map_sqlx_error)?;
-    let updated_at: DateTime<Utc> = row.try_get("updated_at").map_err(map_sqlx_error)?;
-    let available_at: Option<DateTime<Utc>> =
+    let created_at: OffsetDateTime = row.try_get("created_at").map_err(map_sqlx_error)?;
+    let updated_at: OffsetDateTime = row.try_get("updated_at").map_err(map_sqlx_error)?;
+    let available_at: Option<OffsetDateTime> =
         row.try_get("outbox_available_at").map_err(map_sqlx_error)?;
-    let locked_at: Option<DateTime<Utc>> =
+    let locked_at: Option<OffsetDateTime> =
         row.try_get("outbox_locked_at").map_err(map_sqlx_error)?;
     Ok(AdminPhotoRow {
         item: AdminPhotoReconciliation {

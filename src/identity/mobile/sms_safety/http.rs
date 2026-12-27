@@ -125,8 +125,8 @@ mod tests {
                 session_id: Uuid::new_v4(),
                 credential_id: Uuid::new_v4(),
                 role,
-                authenticated_at: chrono::Utc::now(),
-                expires_at: chrono::Utc::now() + chrono::TimeDelta::minutes(10),
+                authenticated_at: time::OffsetDateTime::now_utc(),
+                expires_at: time::OffsetDateTime::now_utc() + time::SignedDuration::minutes(10),
             })
         };
         let error = set_suspended(

@@ -121,7 +121,7 @@ async fn review_sessions_cannot_outlive_the_window_or_a_closed_cycle()
         user_id: Uuid::new_v4(),
         phone_hash: format!("review-{}", Uuid::new_v4()),
         encrypted_phone: vec![1, 2, 3],
-        expires_at: chrono::Utc::now() + chrono::TimeDelta::minutes(5),
+        expires_at: time::OffsetDateTime::now_utc() + time::SignedDuration::minutes(5),
         cycle_hash: SecretString::new("a".repeat(64)),
     };
     let user_id = account.user_id;
@@ -144,9 +144,9 @@ async fn review_sessions_cannot_outlive_the_window_or_a_closed_cycle()
         let recovered = auth.refresh_with_attempt(&original_refresh, Some(attempt_id)).await?;
         assert_eq!(pair.refresh_token, recovered.refresh_token);
         let bearer = tokens.verify_access_token(&pair.access_token)?;
-        assert_eq!(bearer.expires_at_seconds, u64::try_from(account.expires_at.timestamp())?);
+        assert_eq!(bearer.expires_at_seconds, u64::try_from(account.expires_at.unix_timestamp())?);
         assert!(auth.authenticate(&pair.access_token).await.is_ok());
-        assert_eq!(open.list(user_id, 1, None).await?[0].expires_at.timestamp(), account.expires_at.timestamp());
+        assert_eq!(open.list(user_id, 1, None).await?[0].expires_at.unix_timestamp(), account.expires_at.unix_timestamp());
 
         sqlx::query("UPDATE refresh_token_family SET expires_at = clock_timestamp() WHERE id = $1")
             .bind(session.session_id).execute(database.acquire().await?.as_mut()).await?;
@@ -156,7 +156,7 @@ async fn review_sessions_cannot_outlive_the_window_or_a_closed_cycle()
         assert_eq!(auth.refresh_with_attempt(&original_refresh, Some(attempt_id)).await,
             Err(MobileAuthError::InvalidRefreshToken));
         let mut past = account.clone();
-        past.expires_at = chrono::Utc::now() - chrono::TimeDelta::seconds(1);
+        past.expires_at = time::OffsetDateTime::now_utc() - time::SignedDuration::seconds(1);
         assert!(open.create_review_session(past, tokens.new_refresh_token()?).await?.is_none());
 
         let refresh = tokens.new_refresh_token()?;

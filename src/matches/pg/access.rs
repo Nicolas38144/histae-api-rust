@@ -4,8 +4,8 @@ use crate::matches::domain::{
 };
 use crate::matches::store::MatchActor;
 use crate::matches::store::MatchStoreError;
-use chrono::TimeDelta;
 use sqlx::{PgConnection, Row};
+use time::SignedDuration;
 use uuid::Uuid;
 
 use crate::identity::pg_guards::lock_session;
@@ -85,7 +85,7 @@ pub(super) async fn lock_available_match(
         sqlx::query("UPDATE match_init SET status = 'expired', purge_after = $2 WHERE id = $1")
             .bind(match_id)
             .bind(
-                now.checked_add_signed(TimeDelta::days(MATCH_PURGE_DAYS))
+                now.checked_add(SignedDuration::days(MATCH_PURGE_DAYS))
                     .ok_or(DatabaseError::QueryFailed)?,
             )
             .execute(&mut *connection)

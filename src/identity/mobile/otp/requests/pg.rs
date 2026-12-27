@@ -1,7 +1,7 @@
 use std::{sync::Arc, time::Duration};
 
-use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{
@@ -19,7 +19,7 @@ use crate::{
 
 type OtpReceiptRow = (String, Vec<u8>, bool, String, Option<Uuid>);
 
-type ExistingRequestRow = (String, bool, String, DateTime<Utc>, Option<Uuid>);
+type ExistingRequestRow = (String, bool, String, OffsetDateTime, Option<Uuid>);
 
 #[derive(Clone)]
 pub struct PgOtpRequestStore {
@@ -145,7 +145,7 @@ async fn enqueue_locked(
         .map_err(map_sqlx_error)?;
     // Read again after the phone lock: waiting for it must not extend a cooldown.
     let now = database_now(connection).await?;
-    let resend_at: Option<DateTime<Utc>> = sqlx::query_scalar(
+    let resend_at: Option<OffsetDateTime> = sqlx::query_scalar(
         "SELECT max(resend_at) FROM mobile_otp_request WHERE phone_hash=$1 AND resend_at > $2",
     )
     .bind(&request.phone_hash)
@@ -178,7 +178,7 @@ async fn enqueue_locked(
     })
 }
 
-async fn database_now(connection: &mut PgConnection) -> Result<DateTime<Utc>, DatabaseError> {
+async fn database_now(connection: &mut PgConnection) -> Result<OffsetDateTime, DatabaseError> {
     sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(connection)
         .await
@@ -188,7 +188,7 @@ async fn database_now(connection: &mut PgConnection) -> Result<DateTime<Utc>, Da
 async fn insert_request(
     connection: &mut PgConnection,
     request: &NewOtpRequest,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     send_sms: bool,
     challenge_id: Option<Uuid>,
 ) -> Result<(), DatabaseError> {
@@ -204,7 +204,7 @@ async fn insert_request(
 
 async fn purge_expired(
     connection: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<(), DatabaseError> {
     // Retain metadata for the code lifetime; erase payloads on dispatch or maintenance.
     sqlx::query("DELETE FROM mobile_otp_request WHERE id IN (SELECT id FROM mobile_otp_request WHERE expires_at <= $1 AND resend_at <= $1 ORDER BY expires_at,id LIMIT 1000 FOR UPDATE SKIP LOCKED)")
@@ -212,10 +212,9 @@ async fn purge_expired(
     Ok(())
 }
 
-fn seconds_until(deadline: DateTime<Utc>, now: DateTime<Utc>) -> u64 {
-    let milliseconds = deadline
-        .signed_duration_since(now)
-        .num_milliseconds()
+fn seconds_until(deadline: OffsetDateTime, now: OffsetDateTime) -> u64 {
+    let milliseconds = crate::shared::datetime::signed_between(deadline, now)
+        .whole_milliseconds()
         .max(0) as u64;
     milliseconds.div_ceil(Duration::from_secs(1).as_millis() as u64)
 }
@@ -226,7 +225,7 @@ mod tests {
 
     #[test]
     fn cooldown_is_rounded_up_and_expired_deadlines_never_underflow() {
-        let now = DateTime::from_timestamp(1_000, 0).expect("timestamp");
+        let now = OffsetDateTime::from_unix_timestamp(1_000).expect("timestamp");
         for (milliseconds, expected) in [
             (-1_000, 0),
             (0, 0),
@@ -236,7 +235,7 @@ mod tests {
             (1_001, 2),
         ] {
             assert_eq!(
-                seconds_until(now + chrono::TimeDelta::milliseconds(milliseconds), now),
+                seconds_until(now + time::SignedDuration::milliseconds(milliseconds), now),
                 expected
             );
         }

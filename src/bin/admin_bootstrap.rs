@@ -63,9 +63,7 @@ async fn run() -> Result<(), &'static str> {
     let result = writeln!(
         std::io::stdout().lock(),
         "Administrator enrollment token (shown once, expires {}):\n{}",
-        issued
-            .expires_at
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        histae_api_rust::shared::datetime::wire_millis(issued.expires_at),
         issued.token
     )
     .map_err(|_| "admin_bootstrap_output_failed");

@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use sqlx::Row as _;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{ConversationMute, NotificationPreferences, PreferenceChanges, queries};
@@ -86,7 +86,7 @@ impl NotificationPreferenceRepository {
         actor: crate::identity::mobile::MobileActor,
         match_id: Uuid,
         muted: bool,
-        until: Option<DateTime<Utc>>,
+        until: Option<OffsetDateTime>,
     ) -> Result<Option<ConversationMute>, DatabaseError> {
         self.database
             .transaction(|connection| {

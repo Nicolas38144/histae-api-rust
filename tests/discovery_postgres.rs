@@ -11,7 +11,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::discovery::cursor::FeedCursorCodec;
 use histae_api_rust::discovery::domain::{DiscoveryCursor, SWIPE_RETENTION_DAYS, SwipeDecision};
@@ -23,6 +22,7 @@ use histae_api_rust::infra::postgres_locks::AccountActivityPool;
 use histae_api_rust::matches::pg::{PgMatchMessageRepository, PgMatchRepository};
 use histae_api_rust::matches::service::NoopMatchEventPublisher;
 use histae_api_rust::privacy::maintenance::PrivacyMaintenanceRepository;
+use time::{OffsetDateTime, SignedDuration};
 
 use histae_api_rust::shared::clock::SystemClock;
 use uuid::Uuid;
@@ -95,7 +95,7 @@ async fn swipe_timestamps(
     database: &Database,
     actor_id: Uuid,
     target_id: Uuid,
-) -> Result<(DateTime<Utc>, DateTime<Utc>), DatabaseError> {
+) -> Result<(OffsetDateTime, OffsetDateTime), DatabaseError> {
     sqlx::query_as(
         "SELECT swiped_at, expires_at FROM swipe_decision
          WHERE actor_id=$1 AND target_id=$2",
@@ -258,7 +258,7 @@ async fn feed_excludes_current_swipes_and_expired_decisions_can_be_replaced()
         service
             .swipe(match_actor::actor(viewer), current, SwipeDecision::Pass)
             .await?;
-        let old = Utc::now() - TimeDelta::days(SWIPE_RETENTION_DAYS + 1);
+        let old = OffsetDateTime::now_utc() - SignedDuration::days(SWIPE_RETENTION_DAYS + 1);
         let mut connection = database.acquire().await?;
         sqlx::query(
             "INSERT INTO swipe_decision (actor_id, target_id, decision, swiped_at, expires_at)
@@ -267,7 +267,7 @@ async fn feed_excludes_current_swipes_and_expired_decisions_can_be_replaced()
         .bind(viewer)
         .bind(expired)
         .bind(old)
-        .bind(old + TimeDelta::days(SWIPE_RETENTION_DAYS))
+        .bind(old + SignedDuration::days(SWIPE_RETENTION_DAYS))
         .execute(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
@@ -366,7 +366,7 @@ async fn thirty_day_swipes_preserve_replays_and_require_fresh_mutual_likes()
             .swipe(match_actor::actor(viewer), recent_pass, SwipeDecision::Pass)
             .await?;
         let original = swipe_timestamps(&database, viewer, recent_pass).await?;
-        assert_eq!(original.1 - original.0, TimeDelta::days(30));
+        assert_eq!(original.1 - original.0, SignedDuration::days(30));
         service
             .swipe(match_actor::actor(viewer), recent_pass, SwipeDecision::Pass)
             .await?;
@@ -402,7 +402,7 @@ async fn thirty_day_swipes_preserve_replays_and_require_fresh_mutual_likes()
             .id;
 
         let purged = PrivacyMaintenanceRepository::new(database.clone())
-            .run_as_leader(Utc::now(), 10)
+            .run_as_leader(OffsetDateTime::now_utc(), 10)
             .await?
             .ok_or(FixtureError("privacy_leader"))?;
         assert!(purged.expired_swipes >= 1);
@@ -590,14 +590,14 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
             Err(histae_api_rust::discovery::store::DiscoveryStoreError::CandidateNotFound)));
 
         let profiles = PgProfileRepository::new(database.clone());
-        let updated_at = Utc::now();
+        let updated_at = OffsetDateTime::now_utc();
         assert_eq!(profiles.upsert_presence(match_actor::actor(alice), PresenceInput {
             latitude: 25.0, longitude: 2.3522, updated_at,
         }).await?, WriteOutcome::Updated);
         let renewed = service.status(alice).await?;
         assert_eq!(renewed.location.status, Status::Recent);
-        assert_eq!(renewed.location.discovery_until.unwrap().timestamp_micros(),
-            (updated_at + TimeDelta::hours(24)).timestamp_micros());
+        assert_eq!(histae_api_rust::shared::datetime::unix_micros(renewed.location.discovery_until.unwrap()),
+            histae_api_rust::shared::datetime::unix_micros(updated_at + SignedDuration::hours(24)));
 
         let mut connection = database.acquire().await?;
         sqlx::query("UPDATE user_presence SET updated_at=now()-INTERVAL '25 hours' WHERE user_id=$1")
@@ -606,7 +606,7 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         // A refresh holding the row lock wins over a cleanup using an earlier snapshot.
         sqlx::query("UPDATE user_presence SET updated_at=clock_timestamp(),is_location_fresh=true WHERE user_id=$1")
             .bind(alice).execute(&mut *refresh).await?;
-        PrivacyMaintenanceRepository::new(database.clone()).run_as_leader(Utc::now(), 10).await?;
+        PrivacyMaintenanceRepository::new(database.clone()).run_as_leader(OffsetDateTime::now_utc(), 10).await?;
         refresh.commit().await?;
         drop(connection);
         let status = service.status(alice).await?;
@@ -628,7 +628,7 @@ async fn discovery_uses_the_retained_zone_until_expiry_and_rechecks_revocations(
         };
         let (write, withdrawal) = tokio::join!(
             profiles.upsert_presence(match_actor::actor(alice), PresenceInput { latitude: 25.0, longitude: 2.3522,
-                updated_at: Utc::now() }),
+                updated_at: OffsetDateTime::now_utc() }),
             profiles.record_consents(histae_api_rust::identity::AccountActor::Mobile(match_actor::actor(alice)), vec![withdrawn], String::new(), String::new()),
         );
         assert!(matches!(write?, WriteOutcome::Updated | WriteOutcome::RequiredConsentMissing | WriteOutcome::PresenceUpdateLimited));

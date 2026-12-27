@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{TimeZone as _, Utc};
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -29,6 +28,7 @@ use histae_api_rust::reports::http::{ReportHttpState, mobile_routes};
 use histae_api_rust::reports::service::ReportService;
 use histae_api_rust::reports::store::{ReportStore, ReportStoreFuture};
 use serde_json::Value;
+use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -152,10 +152,7 @@ impl PrivacyStore for FakePrivacyStore {
                 state.blocks.push(BlockedUserRow {
                     user_id: blocked_id,
                     firstname: Some("Blocked".to_owned()),
-                    blocked_at: Utc
-                        .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-                        .single()
-                        .ok_or(DatabaseError::QueryFailed)?,
+                    blocked_at: time::macros::datetime!(2030-01-01 00:00:00 UTC),
                 });
             }
             Ok(true)
@@ -187,9 +184,11 @@ impl PrivacyStore for FakePrivacyStore {
                         .iter()
                         .filter(|row| {
                             page.before.is_none_or(|(at, id)| {
-                                let time = row.blocked_at.timestamp_micros();
-                                time < at.timestamp_micros()
-                                    || (time == at.timestamp_micros() && row.user_id > id)
+                                let time =
+                                    histae_api_rust::shared::datetime::unix_micros(row.blocked_at);
+                                time < histae_api_rust::shared::datetime::unix_micros(at)
+                                    || (time == histae_api_rust::shared::datetime::unix_micros(at)
+                                        && row.user_id > id)
                             })
                         })
                         .take(usize::from(page.limit) + 1)
@@ -487,7 +486,7 @@ async fn block_pages_are_bounded_without_truncating_the_legacy_list() {
     let list = |path: &str| app.clone().oneshot(request("GET", path, Some(&token), ""));
     let empty = json_body(list("/api/users/me/blocks").await.expect("empty")).await;
     assert_eq!(empty, serde_json::json!({"blocks":[]}));
-    let timestamp = Utc::now();
+    let timestamp = OffsetDateTime::now_utc();
     let mut ids = (0..101).map(|_| Uuid::new_v4()).collect::<Vec<_>>();
     ids.sort_unstable();
     store.0.lock().expect("store").blocks = ids
@@ -509,7 +508,11 @@ async fn block_pages_are_bounded_without_truncating_the_legacy_list() {
     let cursor = page["next_cursor"].as_str().expect("cursor");
     assert_eq!(
         cursor,
-        format!("{}:{}", timestamp.timestamp_micros(), ids[99])
+        format!(
+            "{}:{}",
+            histae_api_rust::shared::datetime::unix_micros(timestamp),
+            ids[99]
+        )
     );
     let next = json_body(
         list(&format!("/api/users/me/blocks?limit=100&cursor={cursor}"))

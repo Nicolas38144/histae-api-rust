@@ -1,6 +1,6 @@
 //! Reusable, opt-in credentials for the dedicated mobile store review account.
-use chrono::{DateTime, Utc};
 use subtle::ConstantTimeEq as _;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::otp::{OtpError, OtpService};
@@ -14,7 +14,7 @@ pub struct NewReviewAccount {
     pub user_id: Uuid,
     pub phone_hash: String,
     pub encrypted_phone: Vec<u8>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
     pub cycle_hash: SecretString,
 }
 
@@ -49,7 +49,7 @@ impl PlayReviewAccess {
     }
 
     pub(super) fn authorize(&self, phone: &str, code: &str) -> Result<NewReviewAccount, OtpError> {
-        if !self.matches_phone(phone) || self.config.expires_at <= Utc::now() {
+        if !self.matches_phone(phone) || self.config.expires_at <= OffsetDateTime::now_utc() {
             return Err(OtpError::InvalidOtp);
         }
         if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {

@@ -1,5 +1,5 @@
 use crate::identity::mobile::MobileActor;
-use chrono::{DateTime, Utc};
+use crate::shared::datetime::wire_millis as wire_timestamp;
 use sqlx::{Postgres, QueryBuilder, Row as _};
 use uuid::Uuid;
 
@@ -390,8 +390,4 @@ fn map_access_log_row(row: sqlx::postgres::PgRow) -> Result<DataAccessLogRow, Da
         accessed_at: row.try_get("accessed_at").map_err(map_sqlx_error)?,
         cursor_at: row.try_get("cursor_at").map_err(map_sqlx_error)?,
     })
-}
-
-fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }

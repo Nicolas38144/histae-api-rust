@@ -9,7 +9,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::administration::domain::{BanResult, PageCursor};
 use histae_api_rust::administration::pg::PgAdministrationStore;
 use histae_api_rust::administration::store::AdministrationStore;
@@ -21,6 +20,7 @@ use histae_api_rust::privacy::store::PrivacyStore;
 use histae_api_rust::reports::domain::{ReportReason, ReportRecord, ReportStatus};
 use histae_api_rust::reports::pg::PgReportStore;
 use histae_api_rust::reports::store::ReportStore;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -143,7 +143,7 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
     .bind(match_id)
     .bind(user1)
     .bind(user2)
-    .bind(Utc::now() + TimeDelta::days(1))
+    .bind(OffsetDateTime::now_utc() + SignedDuration::days(1))
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
@@ -157,7 +157,7 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
     )
     .bind(session_id)
     .bind(target_id)
-    .bind(Utc::now() + TimeDelta::days(1))
+    .bind(OffsetDateTime::now_utc() + SignedDuration::days(1))
     .execute(&mut *connection)
     .await
     .map_err(map_sqlx_error)?;
@@ -243,7 +243,7 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
             reason: ReportReason::Harassment,
             description: Some("Messages insistants.".to_owned()),
             status: ReportStatus::Pending,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
             resolved_at: None,
         };
         reports.create(report.clone()).await?;
@@ -271,7 +271,7 @@ async fn blocks_reports_bans_and_audits_preserve_postgres_invariants()
             BanResult::Updated
         );
         let mut connection = database.acquire().await?;
-        let revoked: Option<chrono::DateTime<Utc>> =
+        let revoked: Option<time::OffsetDateTime> =
             sqlx::query_scalar("SELECT revoked_at FROM refresh_token_family WHERE id = $1")
                 .bind(session_id)
                 .fetch_one(&mut *connection)
@@ -344,7 +344,7 @@ async fn administrative_messages_require_a_report_in_the_exact_conversation()
     let older = Uuid::new_v4();
     let foreign = Uuid::new_v4();
     let result: Result<(), Box<dyn std::error::Error>> = async {
-        let created_at = Utc::now() - TimeDelta::minutes(2);
+        let created_at = OffsetDateTime::now_utc() - SignedDuration::minutes(2);
         for (id, left, right) in [(conversation, first, second), (unrelated, second, third)] {
             sqlx::query(
                 "INSERT INTO match_init (id,user1_id,user2_id,status,expires_at,created_at)
@@ -359,7 +359,7 @@ async fn administrative_messages_require_a_report_in_the_exact_conversation()
             (foreign, unrelated, third, "Message from another conversation", 30),
         ] {
             sqlx::query("INSERT INTO chat_message(id,match_id,sender_id,content,created_at) VALUES($1,$2,$3,$4,$5)")
-                .bind(id).bind(thread).bind(sender).bind(content).bind(created_at + TimeDelta::seconds(seconds))
+                .bind(id).bind(thread).bind(sender).bind(content).bind(created_at + SignedDuration::seconds(seconds))
                 .execute(&mut *database.acquire().await?).await?;
         }
         let cursor_at = sqlx::query_scalar("SELECT created_at FROM chat_message WHERE id=$1")
@@ -382,7 +382,7 @@ async fn administrative_messages_require_a_report_in_the_exact_conversation()
             reports.create(ReportRecord {
                 id: report_id, reporter_id: reporter, reported_id: reported, match_id: context,
                 reason: ReportReason::Harassment, description: None, status,
-                created_at: Utc::now(), resolved_at: None,
+                created_at: OffsetDateTime::now_utc(), resolved_at: None,
             }).await?;
             for (actor, role) in actors {
                 let before = message_audit_count(&database, actor).await?;

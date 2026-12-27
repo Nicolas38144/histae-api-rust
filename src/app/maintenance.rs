@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::Utc;
+use time::OffsetDateTime;
 
 use crate::config::MaintenanceConfig;
 use crate::infra::postgres::Database;
@@ -48,7 +48,7 @@ pub async fn run(config: MaintenanceConfig) -> Result<(), &'static str> {
                 .await
                 .map_err(|_| "store_reconciliation_schedule_failed")?;
         }
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let (match_result, privacy_result, photo_result) =
             tokio::join!(matches.run_once(now), privacy.run_once(), photos.run_once(),);
         let match_result = match_result.map_err(|_| "match_maintenance_failed")?;

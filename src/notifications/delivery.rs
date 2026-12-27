@@ -7,8 +7,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use serde_json::Value;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::domain::NotificationType;
@@ -28,7 +28,7 @@ pub struct PendingPush {
     pub token: String,
     pub notification_type: NotificationType,
     pub partner_firstname: Option<String>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
     pub payload: serde_json::Map<String, Value>,
 }
 
@@ -309,7 +309,7 @@ impl OutboxHandler for MobileDeliveryService {
                 .payload
                 .get("occurred_at")
                 .and_then(Value::as_str)
-                .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok())
+                .and_then(|time| crate::shared::datetime::parse_timestamp(time).ok())
                 .ok_or_else(|| DispatchFailure::permanent("realtime_invalid_time"))?;
             let mut data = serde_json::Map::new();
             let kind = if let Some(subscription) = event.payload.get("subscription") {
@@ -339,9 +339,7 @@ impl OutboxHandler for MobileDeliveryService {
                     id: event.id.to_string(),
                     user_id: user_id.to_string(),
                     kind,
-                    occurred_at: occurred_at
-                        .with_timezone(&Utc)
-                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                    occurred_at: crate::shared::datetime::wire_millis(occurred_at),
                     data,
                 })
                 .await
@@ -440,7 +438,7 @@ mod tests {
             ),
             (
                 NotificationType::SupportCaseUpdated,
-                json!({"support_case_id": case_id, "updated_at": Utc::now()}),
+                json!({"support_case_id": case_id, "updated_at": crate::shared::datetime::rfc3339(OffsetDateTime::now_utc())}),
                 vec![("support_case_id", case_id.to_string())],
             ),
         ] {
@@ -456,7 +454,7 @@ mod tests {
                 token: "synthetic-device-token".into(),
                 notification_type: kind,
                 partner_firstname: None,
-                expires_at: Utc::now(),
+                expires_at: OffsetDateTime::now_utc(),
                 payload,
             };
             let expected = expected
@@ -496,7 +494,7 @@ mod tests {
                 token: "generated-device-token".to_owned(),
                 notification_type: NotificationType::NewMessage,
                 partner_firstname: None,
-                expires_at: Utc::now() + chrono::Duration::minutes(10),
+                expires_at: OffsetDateTime::now_utc() + time::SignedDuration::minutes(10),
                 payload,
             }),
             removed: Mutex::default(),

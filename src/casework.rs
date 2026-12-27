@@ -264,7 +264,7 @@ async fn thread(
     result.insert("details".into(), thread.details.into());
     result.insert(
         "requested_at".into(),
-        serde_json::to_value(thread.requested_at).map_err(|_| ApiError::internal())?,
+        crate::shared::datetime::rfc3339(thread.requested_at).into(),
     );
     result.insert("status".into(), thread.status.into());
     Ok(Json(Value::Object(result)))
@@ -412,7 +412,9 @@ async fn issue_receipt(
         .issue_receipt(user, &sha256_hex(code.as_bytes()))
         .await?
         .ok_or_else(not_found)?;
-    Ok(Json(json!({ "code": code, "expires_at": expires_at })))
+    Ok(Json(
+        json!({ "code": code, "expires_at": crate::shared::datetime::rfc3339(expires_at) }),
+    ))
 }
 
 async fn receipt_status(

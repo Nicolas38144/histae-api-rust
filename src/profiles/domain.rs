@@ -1,7 +1,7 @@
 use crate::localization::Language;
-use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::config::LegalConfig;
@@ -190,7 +190,7 @@ pub struct ProfileRecord {
     pub sex_locked: bool,
     pub user_id: Uuid,
     pub firstname: String,
-    pub birthdate: NaiveDate,
+    pub birthdate: Date,
     pub sex: Option<Sex>,
     pub bio: Option<String>,
     pub photo_object_key: Option<String>,
@@ -206,7 +206,8 @@ pub struct PublicProfile {
     pub sex_locked: bool,
     pub user_id: Uuid,
     pub firstname: String,
-    pub birthdate: NaiveDate,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_date")]
+    pub birthdate: Date,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sex: Option<Sex>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -262,7 +263,7 @@ impl From<Preferences> for PublicPreferences {
 #[derive(Clone, Debug)]
 pub struct ProfileInput {
     pub firstname: String,
-    pub birthdate: NaiveDate,
+    pub birthdate: Date,
     pub sex: Option<Sex>,
     pub bio: Option<String>,
     pub bio_moderation: Option<AutomatedModerationDecision>,
@@ -280,7 +281,7 @@ pub struct PreferencesInput {
 pub struct PresenceInput {
     pub latitude: f64,
     pub longitude: f64,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -308,7 +309,7 @@ pub struct ConsentRecord {
     pub granted: bool,
     pub document_version: String,
     pub document_language: Language,
-    pub granted_at: DateTime<Utc>,
+    pub granted_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -326,7 +327,8 @@ pub struct PublicLegalDocument {
     pub document_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_sha256: Option<String>,
-    pub document_date: Option<NaiveDate>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_date")]
+    pub document_date: Option<Date>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -344,7 +346,8 @@ pub struct PublicConsent {
     pub document_url: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub document_sha256: Option<String>,
-    pub document_date: Option<NaiveDate>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_date")]
+    pub document_date: Option<Date>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
 }

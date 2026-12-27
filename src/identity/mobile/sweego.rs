@@ -480,7 +480,7 @@ struct UtcMillis;
 
 impl UtcMillis {
     fn now() -> i64 {
-        chrono::Utc::now().timestamp_millis()
+        crate::shared::datetime::unix_millis(time::OffsetDateTime::now_utc())
     }
 }
 

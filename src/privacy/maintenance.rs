@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use crate::operations::maintenance::{MaintenanceJobName, MaintenanceProgress, MaintenanceTracker};
@@ -209,7 +209,7 @@ impl PrivacyMaintenanceRepository {
 
     pub async fn run_as_leader(
         &self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         batch_size: u32,
     ) -> Result<Option<PrivacyMaintenanceResult>, DatabaseError> {
         let counts: Option<Vec<i64>> =
@@ -339,7 +339,7 @@ impl PrivacyMaintenanceService {
         for _ in 0..PRIVACY_MAINTENANCE_MAX_BATCHES {
             let Some(batch) = self
                 .repository
-                .run_as_leader(Utc::now(), PRIVACY_MAINTENANCE_BATCH_SIZE)
+                .run_as_leader(OffsetDateTime::now_utc(), PRIVACY_MAINTENANCE_BATCH_SIZE)
                 .await?
             else {
                 return if completed_batches == 0 {

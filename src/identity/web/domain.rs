@@ -1,11 +1,11 @@
 use crate::infra::postgres::DatabaseError;
-use chrono::{DateTime, Utc};
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub struct WebChallenge {
     pub id: Uuid,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 #[derive(Serialize)]
 pub struct WebIdentity {
@@ -15,7 +15,8 @@ pub struct WebIdentity {
 #[derive(Serialize)]
 pub struct ChallengeView {
     pub challenge_id: Uuid,
-    pub expires_at: DateTime<Utc>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    pub expires_at: OffsetDateTime,
     pub message: &'static str,
 }
 #[derive(Debug)]

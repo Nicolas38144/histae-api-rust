@@ -178,8 +178,8 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, ModerationEr
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
     use std::sync::Mutex;
+    use time::OffsetDateTime;
 
     use super::*;
     use crate::moderation::domain::{ModerationRow, wire_timestamp};
@@ -210,7 +210,10 @@ mod tests {
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());
         assert_eq!(decoded.id, id);
-        assert_eq!(decoded.at.to_rfc3339(), "2030-01-01T00:00:00.123456+00:00");
+        assert_eq!(
+            decoded.at,
+            time::macros::datetime!(2030-01-01 00:00:00.123456 UTC)
+        );
     }
 
     #[derive(Clone)]
@@ -277,7 +280,7 @@ mod tests {
     }
 
     fn photo_row(case_id: Uuid, user_id: Uuid) -> ModerationRow {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         ModerationRow {
             id: case_id,
             user_id,

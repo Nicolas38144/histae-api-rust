@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{StoreAccount, StoreFuture, StoreProvider, StoreSnapshot};
@@ -8,7 +8,7 @@ pub type PurchaseReference = (StoreProvider, String, Option<Uuid>);
 /// Persistence required by native billing use cases. Provider calls never run
 /// while a database transaction or an ownership lock is held.
 pub trait StorePersistence: Send + Sync {
-    fn observed_at(&self) -> StoreFuture<'_, DateTime<Utc>>;
+    fn observed_at(&self) -> StoreFuture<'_, OffsetDateTime>;
     fn purchase_account(
         &self,
         user: crate::identity::mobile::MobileActor,
@@ -18,7 +18,7 @@ pub trait StorePersistence: Send + Sync {
         snapshot: StoreSnapshot,
         reference: String,
         expected_user: Option<Uuid>,
-        observed_at: DateTime<Utc>,
+        observed_at: OffsetDateTime,
     ) -> StoreFuture<'_, Option<Uuid>>;
     fn receive(
         &self,

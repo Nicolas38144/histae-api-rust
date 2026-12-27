@@ -9,8 +9,8 @@ use crate::{
         types::{NewOutboxEvent, OutboxEventType},
     },
 };
-use chrono::{DateTime, Utc};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 const CREATE_CHALLENGE_SQL: &str = r#"
@@ -68,7 +68,7 @@ impl WebAccountRepository {
     ) -> Result<Option<WebChallenge>, DatabaseError> {
         let id = crate::shared::id::v4()?;
         let mut tx = self.database.pool().begin().await.map_err(map_sqlx_error)?;
-        let row = sqlx::query_as::<_, (Uuid, DateTime<Utc>)>(CREATE_CHALLENGE_SQL)
+        let row = sqlx::query_as::<_, (Uuid, OffsetDateTime)>(CREATE_CHALLENGE_SQL)
             .bind(id)
             .bind(key)
             .bind(user_id)

@@ -5,7 +5,6 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chrono::SecondsFormat;
 use uuid::Uuid;
 
 use super::domain::{
@@ -307,11 +306,8 @@ impl ProfileService {
                     document_date: document.document_date,
                     document_language: document.document_language,
                     accepted_document_language: current.map(|consent| consent.document_language),
-                    updated_at: current.map(|consent| {
-                        consent
-                            .granted_at
-                            .to_rfc3339_opts(SecondsFormat::Millis, true)
-                    }),
+                    updated_at: current
+                        .map(|consent| crate::shared::datetime::wire_millis(consent.granted_at)),
                 }
             })
             .collect();

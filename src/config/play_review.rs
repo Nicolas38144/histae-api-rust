@@ -1,5 +1,3 @@
-use chrono::{DateTime, Utc};
-
 use super::{ConfigError, EnvironmentSource, PlayReviewConfig, SecretString, validation::boolean};
 use crate::infra::crypto::hmac_sha256;
 
@@ -27,12 +25,11 @@ pub(super) fn load(
         return Err(ConfigError::invalid("GOOGLE_PLAY_REVIEW_OTP"));
     }
     const EXPIRES_AT: &str = "GOOGLE_PLAY_REVIEW_EXPIRES_AT";
-    let expires_at = DateTime::parse_from_rfc3339(&source.required(EXPIRES_AT)?)
-        .map_err(|_| ConfigError::invalid(EXPIRES_AT))?
-        .with_timezone(&Utc);
+    let expires_at = crate::shared::datetime::parse_timestamp(&source.required(EXPIRES_AT)?)
+        .map_err(|_| ConfigError::invalid(EXPIRES_AT))?;
     let cycle = format!(
         "google-play-review:v1:{phone}:{otp}:{}",
-        expires_at.to_rfc3339()
+        crate::shared::datetime::cycle_timestamp(expires_at)
     );
     let cycle_hash =
         hmac_sha256(&cycle, hash_key).map_err(|_| ConfigError::invalid("PHONE_HASH_KEY"))?;

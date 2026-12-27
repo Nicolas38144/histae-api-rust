@@ -1,7 +1,7 @@
 use std::{future::Future, pin::Pin};
 
-use chrono::{DateTime, Utc};
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{config::SmsSafetyConfig, infra::postgres::DatabaseError};
@@ -44,7 +44,8 @@ pub struct SmsSafetySnapshot {
     pub sends_last_24_hours: i64,
     pub spike_threshold_5_minutes: u32,
     pub traffic_spike: bool,
-    pub updated_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub updated_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug)]
@@ -57,7 +58,7 @@ pub struct SmsUsage {
     pub last_hour: i64,
     pub last_day: i64,
     pub previous_hour: i64,
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

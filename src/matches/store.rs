@@ -3,8 +3,8 @@ use super::domain::{
     MessageRead, PageCursor, PhotoRevealConsent, UserMatchRow,
 };
 use crate::infra::postgres::DatabaseError;
-use chrono::{DateTime, Utc};
 use std::{future::Future, pin::Pin};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub type MatchStoreFuture<'a, T> =
@@ -61,7 +61,7 @@ pub trait MatchStore: Send + Sync {
     fn quota_snapshot(
         &self,
         user_id: Uuid,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> MatchStoreFuture<'_, super::domain::ContinuationQuota>;
 
     fn record_continuation(

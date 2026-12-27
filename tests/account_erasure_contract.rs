@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{DateTime, TimeDelta, Utc};
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -25,6 +24,7 @@ use histae_api_rust::privacy::erasure::{
 };
 use histae_api_rust::shared::clock::Clock;
 use serde_json::Value;
+use time::{OffsetDateTime, SignedDuration};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -155,7 +155,7 @@ impl AccountDeletionStore for DeletionStore {
         actor: histae_api_rust::identity::AccountActor,
         token_id: Uuid,
         token_hash: String,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> AccountDeletionFuture<'_, Option<AcceptedErasure>> {
         Box::pin(async move {
             let mut state = self.0.lock().map_err(|_| DatabaseError::QueryFailed)?;
@@ -178,10 +178,10 @@ impl AccountDeletionStore for DeletionStore {
 }
 
 #[derive(Clone)]
-struct FixedClock(DateTime<Utc>);
+struct FixedClock(OffsetDateTime);
 
 impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> OffsetDateTime {
         self.0
     }
 }
@@ -212,7 +212,7 @@ fn fixture(store: DeletionStore) -> (axum::Router, String) {
     let limiter = RateLimiter::memory(&SecretString::new(
         "global-rate-key-0123456789abcdef".to_owned(),
     ));
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     let service = AccountDeletionService::new(
         Arc::new(store),
         Duration::from_secs(600),
@@ -386,7 +386,7 @@ async fn rejects_invalid_unknown_and_expired_deletion_tokens() {
             },
         ),
         token_hash: histae_api_rust::infra::crypto::sha256_hex(expired_plain.as_bytes()),
-        expires_at: Utc::now() - TimeDelta::seconds(1),
+        expires_at: OffsetDateTime::now_utc() - SignedDuration::seconds(1),
     });
     let expired = app
         .oneshot(request(

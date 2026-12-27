@@ -1,7 +1,8 @@
 use crate::shared::cursor;
+pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use std::fmt;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub use crate::identity::admin_role::AdminRole;
@@ -31,7 +32,7 @@ pub struct BootstrapRow {
 
 #[derive(Clone, Debug)]
 pub struct ChallengeRow {
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
     pub initiating_session_id: Option<Uuid>,
     pub ceremony_state: Vec<u8>,
 }
@@ -49,8 +50,8 @@ pub struct CredentialRow {
     pub transports: Vec<String>,
     pub aaguid: Option<Uuid>,
     pub name: String,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug)]
@@ -59,8 +60,8 @@ pub struct ActiveSessionRow {
     pub user_id: Uuid,
     pub credential_id: Uuid,
     pub role: AdminRole,
-    pub authenticated_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub authenticated_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug)]
@@ -77,10 +78,10 @@ pub struct NewCredential {
 
 #[derive(Clone, Debug)]
 pub struct NewSession {
-    pub challenge_created_at: DateTime<Utc>,
+    pub challenge_created_at: OffsetDateTime,
     pub token_hash: [u8; 32],
-    pub idle_expires_at: DateTime<Utc>,
-    pub absolute_expires_at: DateTime<Utc>,
+    pub idle_expires_at: OffsetDateTime,
+    pub absolute_expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -95,9 +96,9 @@ pub struct SessionSummaryRow {
     pub id: Uuid,
     pub credential_id: Uuid,
     pub credential_name: String,
-    pub authenticated_at: DateTime<Utc>,
-    pub last_seen_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub authenticated_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug)]
@@ -106,12 +107,12 @@ pub struct AuthEventRow {
     pub event_type: String,
     pub credential_id: Option<Uuid>,
     pub session_id: Option<Uuid>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct EventCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
 }
 
@@ -144,8 +145,4 @@ pub fn decode_cursor(value: Option<&str>) -> Result<Option<EventCursor>, AdminDo
 pub fn encode_cursor(cursor: &EventCursor) -> Result<String, AdminDomainError> {
     cursor::encode(&wire_timestamp(cursor.at), cursor.id)
         .map_err(|_| AdminDomainError::InvalidCursor)
-}
-
-pub fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }

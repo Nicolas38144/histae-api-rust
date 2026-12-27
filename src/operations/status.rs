@@ -1,11 +1,12 @@
+use crate::shared::datetime::wire_millis as date_time;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 
 use crate::administration::metrics::{AdminOperationsProvider, MetricsFuture};
 use crate::identity::mobile::otp::{OtpDeliverySnapshot, OtpRepository, OtpStore};
@@ -23,7 +24,7 @@ pub struct QueueSnapshot {
     pub completed: i64,
     pub dead_letter: i64,
     pub discarded: i64,
-    pub oldest_pending_at: Option<DateTime<Utc>>,
+    pub oldest_pending_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,7 +84,7 @@ impl PgOperationalStatus {
 impl PersistentStatus for PgOperationalStatus {
     fn snapshot(&self) -> StatusFuture<'_> {
         Box::pin(async move {
-            let rows = sqlx::query_as::<_, (String, String, i64, Option<DateTime<Utc>>)>(
+            let rows = sqlx::query_as::<_, (String, String, i64, Option<OffsetDateTime>)>(
                 "SELECT event_type, status, count(*)::bigint,
                   CASE WHEN status = 'pending' THEN min(available_at) END
                  FROM outbox_event GROUP BY event_type, status",
@@ -149,7 +150,7 @@ impl OperationalStatusView {
     }
 
     async fn snapshot_impl(&self) -> Result<Value, DatabaseError> {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let metrics = self.metrics.snapshot();
         let persistent = self.persistent.snapshot().await?;
 
@@ -307,7 +308,7 @@ fn accumulate_queue(
     queue: &mut QueueSnapshot,
     status: &str,
     count: i64,
-    oldest_pending: Option<DateTime<Utc>>,
+    oldest_pending: Option<OffsetDateTime>,
 ) -> Result<(), DatabaseError> {
     if count < 0 {
         return Err(DatabaseError::QueryFailed);
@@ -344,7 +345,7 @@ fn queue_value(queue: &QueueSnapshot) -> Value {
     })
 }
 
-fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: DateTime<Utc>) -> Value {
+fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: OffsetDateTime) -> Value {
     let snapshot = snapshots
         .iter()
         .find(|entry| entry.job_name.as_str() == name);
@@ -370,13 +371,11 @@ fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: DateTime
         });
     };
     let reference = snapshot.finished_at.unwrap_or(snapshot.started_at);
-    let elapsed = now
-        .signed_duration_since(reference)
-        .num_milliseconds()
+    let elapsed = crate::shared::datetime::signed_between(now, reference)
+        .whole_milliseconds()
         .max(0) as u128;
-    let running_elapsed = now
-        .signed_duration_since(snapshot.started_at)
-        .num_milliseconds()
+    let running_elapsed = crate::shared::datetime::signed_between(now, snapshot.started_at)
+        .whole_milliseconds()
         .max(0) as u128;
     let overdue = (snapshot.status.as_str() == "running" && running_elapsed > expected.as_millis())
         || elapsed > expected.as_millis().saturating_mul(2);
@@ -424,11 +423,7 @@ fn percentile_upper_bound(buckets: &[u64; 11], total: u64) -> f64 {
 }
 
 fn system_time(value: SystemTime) -> String {
-    date_time(DateTime::<Utc>::from(value))
-}
-
-fn date_time(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
+    date_time(OffsetDateTime::from(value))
 }
 
 #[cfg(test)]
@@ -454,7 +449,7 @@ mod tests {
         accumulate_queue(&mut queue, "pending", i64::MAX, None).unwrap();
         for (status, count) in [("pending", 1), ("completed", -1), ("unknown", 0)] {
             assert_eq!(
-                accumulate_queue(&mut queue, status, count, Some(Utc::now())),
+                accumulate_queue(&mut queue, status, count, Some(OffsetDateTime::now_utc())),
                 Err(DatabaseError::QueryFailed)
             );
         }
@@ -466,8 +461,8 @@ mod tests {
     #[test]
     fn queue_totals_keep_the_oldest_pending_timestamp_only() {
         let mut queue = empty_queue();
-        let now = Utc::now();
-        let older = now - chrono::Duration::minutes(1);
+        let now = OffsetDateTime::now_utc();
+        let older = now - time::SignedDuration::minutes(1);
         for at in [now, older, now] {
             accumulate_queue(&mut queue, "pending", 2, Some(at)).unwrap();
         }
@@ -481,7 +476,7 @@ mod tests {
                 &mut queue,
                 status,
                 count,
-                Some(older - chrono::Duration::days(1)),
+                Some(older - time::SignedDuration::days(1)),
             )
             .unwrap();
         }

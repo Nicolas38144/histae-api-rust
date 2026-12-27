@@ -1,10 +1,10 @@
-use chrono::{DateTime, NaiveDate, Utc};
+use time::{Date, OffsetDateTime};
 
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> OffsetDateTime;
 
-    fn today_utc(&self) -> NaiveDate {
-        self.now().date_naive()
+    fn today_utc(&self) -> Date {
+        self.now().to_utc().date()
     }
 }
 
@@ -12,7 +12,7 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
     }
 }

@@ -11,7 +11,6 @@ mod match_participant;
 mod match_session;
 use match_actor::actor;
 
-use chrono::{DateTime, TimeDelta, Utc};
 use histae_api_rust::{
     config::{AppConfig, Environment},
     infra::postgres::Database,
@@ -30,6 +29,7 @@ use histae_api_rust::{
     },
 };
 use sqlx::Acquire as _;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -95,14 +95,14 @@ impl Fixture {
         drop(connection);
         let matches = PgMatchRepository::new(database.clone());
         let id = Uuid::new_v4();
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         matches
             .create(MatchRecord {
                 id,
                 user1_id: users[0].min(users[1]),
                 user2_id: users[0].max(users[1]),
                 status: MatchStatus::Active,
-                expires_at: now - TimeDelta::seconds(1),
+                expires_at: now - SignedDuration::seconds(1),
                 purge_after: None,
                 continuation_initiator_id: None,
                 created_at: now,
@@ -128,7 +128,7 @@ impl Fixture {
         })
     }
 
-    async fn expiry(&self) -> TestResult<DateTime<Utc>> {
+    async fn expiry(&self) -> TestResult<OffsetDateTime> {
         Ok(
             sqlx::query_scalar("SELECT expires_at FROM match_init WHERE id=$1")
                 .bind(self.id)
@@ -137,7 +137,7 @@ impl Fixture {
         )
     }
 
-    async fn set_expiry(&self, value: DateTime<Utc>) -> TestResult {
+    async fn set_expiry(&self, value: OffsetDateTime) -> TestResult {
         sqlx::query("UPDATE match_init SET expires_at=$2 WHERE id=$1")
             .bind(self.id)
             .bind(value)
@@ -146,7 +146,7 @@ impl Fixture {
         Ok(())
     }
 
-    async fn public_match(&self, now: DateTime<Utc>) -> TestResult<PublicUserMatch> {
+    async fn public_match(&self, now: OffsetDateTime) -> TestResult<PublicUserMatch> {
         let mut rows = self
             .matches
             .list_for_user(self.users[0], 20, 0, None)
@@ -170,7 +170,7 @@ impl Fixture {
 
     async fn maintain(
         &self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
         batch_size: u32,
         max_batches: u32,
     ) -> TestResult<MatchMaintenanceResult> {
@@ -216,13 +216,13 @@ async fn archived_matches_reopen_only_on_new_messages_without_charging_again() -
         let result: TestResult = async {
             let expiry = fixture.expiry().await?;
             assert!(
-                (expiry - Utc::now() - TimeDelta::days(30))
-                    .num_seconds()
+                (expiry - OffsetDateTime::now_utc() - SignedDuration::days(30))
+                    .whole_seconds()
                     .abs()
                     < 5
             );
-            let now = Utc::now();
-            fixture.set_expiry(now + TimeDelta::days(20)).await?;
+            let now = OffsetDateTime::now_utc();
+            fixture.set_expiry(now + SignedDuration::days(20)).await?;
             assert!(fixture.public_match(now).await?.archived);
 
             let before = fixture.expiry().await?;
@@ -246,8 +246,13 @@ async fn archived_matches_reopen_only_on_new_messages_without_charging_again() -
             let sent = fixture.send(fixture.users[1], key).await?;
             assert!(matches!(sent, MessageCreationResult::Available(created) if created.created));
             let renewed = fixture.expiry().await?;
-            assert!(renewed > before + TimeDelta::days(9));
-            assert!(!fixture.public_match(Utc::now()).await?.archived);
+            assert!(renewed > before + SignedDuration::days(9));
+            assert!(
+                !fixture
+                    .public_match(OffsetDateTime::now_utc())
+                    .await?
+                    .archived
+            );
 
             let replay = fixture.send(fixture.users[1], key).await?;
             assert!(
@@ -261,7 +266,7 @@ async fn archived_matches_reopen_only_on_new_messages_without_charging_again() -
             assert_eq!(
                 fixture
                     .matches
-                    .quota_snapshot(fixture.users[0], Utc::now())
+                    .quota_snapshot(fixture.users[0], OffsetDateTime::now_utc())
                     .await?
                     .used,
                 usage
@@ -287,11 +292,12 @@ async fn inactivity_warnings_are_deduplicated_and_obsolete_pushes_are_suppressed
     let fixture = Fixture::new(false).await?;
     let result: TestResult = async {
         let delivery = PgNotificationDeliveryStore::new(fixture.outbox.clone());
-        let deadline = Utc::now() + TimeDelta::days(7) - TimeDelta::seconds(2);
+        let deadline =
+            OffsetDateTime::now_utc() + SignedDuration::days(7) - SignedDuration::seconds(2);
         fixture.set_expiry(deadline).await?;
-        let warning_at = deadline - TimeDelta::days(7);
+        let warning_at = deadline - SignedDuration::days(7);
         let before_warning = fixture
-            .maintain(warning_at - TimeDelta::microseconds(1), 10, 1)
+            .maintain(warning_at - SignedDuration::microseconds(1), 10, 1)
             .await?;
         assert_eq!(before_warning.warned, 0, "no warning before day 23");
         assert!(fixture.warning_jobs().await?.is_empty());
@@ -319,9 +325,14 @@ async fn inactivity_warnings_are_deduplicated_and_obsolete_pushes_are_suppressed
                 "late warning must not be delivered after activity"
             );
         }
-        fixture.set_expiry(deadline + TimeDelta::seconds(1)).await?;
+        fixture
+            .set_expiry(deadline + SignedDuration::seconds(1))
+            .await?;
         assert_eq!(
-            fixture.maintain(Utc::now(), 10, 1).await?.warned,
+            fixture
+                .maintain(OffsetDateTime::now_utc(), 10, 1)
+                .await?
+                .warned,
             1,
             "a later inactivity cycle gets a fresh warning"
         );
@@ -346,14 +357,14 @@ async fn inactivity_deadline_revokes_access_and_purges_without_an_extra_retentio
         .bind(fixture.id)
         .execute(fixture.database.acquire().await?.as_mut())
         .await?;
-        fixture.set_expiry(Utc::now() - TimeDelta::seconds(1)).await?;
+        fixture.set_expiry(OffsetDateTime::now_utc() - SignedDuration::seconds(1)).await?;
         assert!(fixture.matches.list_for_user(fixture.users[0], 20, 0, None).await?.is_empty());
         let sent = fixture.send(fixture.users[1], Uuid::new_v4()).await?;
         assert!(matches!(sent, MessageCreationResult::Unavailable(_)));
         let messages = fixture.messages
             .messages_for_user(fixture.id, actor(fixture.users[0]), 20, 0, None).await?;
         assert!(matches!(messages, MatchCommandResult::Unavailable(_)));
-        let result = fixture.maintain(Utc::now(), 1, 30).await?;
+        let result = fixture.maintain(OffsetDateTime::now_utc(), 1, 30).await?;
         assert_eq!(result.purged, 1);
         let removed: bool = sqlx::query_scalar(
             "SELECT NOT EXISTS(SELECT 1 FROM match_init WHERE id=$1)
@@ -383,7 +394,7 @@ async fn a_message_holding_the_match_lock_is_not_purged_by_a_stale_maintenance_s
 {
     let fixture = Fixture::new(false).await?;
     let result: TestResult = async {
-        let deadline = Utc::now() + TimeDelta::minutes(10);
+        let deadline = OffsetDateTime::now_utc() + SignedDuration::minutes(10);
         fixture.set_expiry(deadline).await?;
         let mut connection = fixture.database.acquire().await?;
         let mut lock = connection.begin().await?;

@@ -1,7 +1,7 @@
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::PgConnection;
 use sqlx::types::Json;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
@@ -132,7 +132,7 @@ impl OutboxStore for PgOutboxRepository {
         &'a self,
         event_id: Uuid,
         worker_id: Uuid,
-        processed_at: DateTime<Utc>,
+        processed_at: OffsetDateTime,
     ) -> OutboxFuture<'a, bool> {
         Box::pin(async move {
             let result = sqlx::query(
@@ -156,7 +156,7 @@ impl OutboxStore for PgOutboxRepository {
         &'a self,
         event_id: Uuid,
         worker_id: Uuid,
-        available_at: DateTime<Utc>,
+        available_at: OffsetDateTime,
         error_code: &'static str,
         max_attempts: u16,
     ) -> OutboxFuture<'a, RetryResult> {
@@ -189,7 +189,7 @@ impl OutboxStore for PgOutboxRepository {
         })
     }
 
-    fn purge_resolved<'a>(&'a self, before: DateTime<Utc>, limit: u32) -> OutboxFuture<'a, u64> {
+    fn purge_resolved<'a>(&'a self, before: OffsetDateTime, limit: u32) -> OutboxFuture<'a, u64> {
         Box::pin(async move {
             let result = sqlx::query(
                 "DELETE FROM outbox_event

@@ -1,8 +1,8 @@
 //! Shared base64url cursor format. Each endpoint keeps its own length checks,
 //! error codes, timestamp precision and rules for accepting older clients.
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Serialize)]
@@ -38,7 +38,7 @@ fn decode<T: DeserializeOwned>(value: &str) -> Option<T> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
+fn parse_timestamp(value: &str) -> Option<OffsetDateTime> {
     let (date, fraction) = value.strip_suffix('Z')?.rsplit_once('.')?;
     if date.len() != 19
         || !(3..=6).contains(&fraction.len())
@@ -46,9 +46,7 @@ fn parse_timestamp(value: &str) -> Option<DateTime<Utc>> {
     {
         return None;
     }
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|at| at.to_utc())
+    crate::shared::datetime::parse_timestamp(value).ok()
 }
 
 #[derive(Deserialize)]
@@ -58,7 +56,7 @@ struct Wire {
 }
 
 /// List endpoints allow extra JSON fields but require the hyphenated UUID.
-pub(crate) fn decode_page(value: &str) -> Option<(DateTime<Utc>, Uuid)> {
+pub(crate) fn decode_page(value: &str) -> Option<(OffsetDateTime, Uuid)> {
     let Wire { at, id } = decode(value)?;
     let id = crate::shared::validation::hyphenated_uuid(&id)?;
     if !crate::shared::validation::is_versioned_uuid(id) {
@@ -77,7 +75,7 @@ struct StrictWire {
 }
 
 pub(crate) struct StrictCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub original_at: String,
     pub id: Uuid,
 }
@@ -96,7 +94,7 @@ pub(crate) fn decode_strict(value: &str) -> Option<StrictCursor> {
 }
 
 /// Dead letters accept any hyphenated UUID and only milliseconds or microseconds.
-pub(crate) fn decode_dead_letter(value: &str) -> Option<(DateTime<Utc>, Uuid)> {
+pub(crate) fn decode_dead_letter(value: &str) -> Option<(OffsetDateTime, Uuid)> {
     let Wire { at, id } = decode(value)?;
     if !matches!(at.len(), 24 | 27) {
         return None;

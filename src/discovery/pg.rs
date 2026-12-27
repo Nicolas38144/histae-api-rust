@@ -1,8 +1,8 @@
 use std::{collections::HashSet, sync::LazyLock};
 
-use chrono::TimeDelta;
 use serde_json::Value;
 use sqlx::Row;
+use time::SignedDuration;
 use uuid::Uuid;
 
 use super::domain::{
@@ -346,7 +346,7 @@ async fn swipe_on(
             user2_id: actor_id.max(target_id),
             status: MatchStatus::Active,
             expires_at: now
-                .checked_add_signed(TimeDelta::hours(MATCH_WINDOW_HOURS))
+                .checked_add(SignedDuration::hours(MATCH_WINDOW_HOURS))
                 .ok_or(DiscoveryStoreError::InvalidStoredData)?,
             purge_after: None,
             continuation_initiator_id: None,
@@ -367,13 +367,13 @@ async fn record_decision(
     actor_id: Uuid,
     target_id: Uuid,
     decision: SwipeDecision,
-    now: chrono::DateTime<chrono::Utc>,
+    now: time::OffsetDateTime,
 ) -> Result<RecordedSwipe, DiscoveryStoreError> {
     let stored:Option<String>=sqlx::query_scalar("INSERT INTO swipe_decision(actor_id,target_id,decision,swiped_at,expires_at)
               VALUES ($1,$2,$3,$4,$5) ON CONFLICT (actor_id,target_id) DO UPDATE
               SET decision=excluded.decision,swiped_at=excluded.swiped_at,expires_at=excluded.expires_at
               WHERE swipe_decision.expires_at<=excluded.swiped_at RETURNING decision")
-              .bind(actor_id).bind(target_id).bind(decision.as_str()).bind(now).bind(now.checked_add_signed(TimeDelta::days(SWIPE_RETENTION_DAYS)).ok_or(DiscoveryStoreError::InvalidStoredData)?)
+              .bind(actor_id).bind(target_id).bind(decision.as_str()).bind(now).bind(now.checked_add(SignedDuration::days(SWIPE_RETENTION_DAYS)).ok_or(DiscoveryStoreError::InvalidStoredData)?)
               .fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
     let created = stored.is_some();
     let stored = match stored {

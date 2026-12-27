@@ -5,7 +5,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::notifications::delivery::{
@@ -19,6 +18,7 @@ use histae_api_rust::notifications::enqueue_notification;
 use histae_api_rust::notifications::pg::PgNotificationRepository;
 use serde_json::Value;
 use sqlx::Acquire as _;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -107,7 +107,7 @@ async fn fixture(
         )
         .bind(session_id)
         .bind(user_id)
-        .bind(Utc::now() + TimeDelta::days(1))
+        .bind(OffsetDateTime::now_utc() + SignedDuration::days(1))
         .execute(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;

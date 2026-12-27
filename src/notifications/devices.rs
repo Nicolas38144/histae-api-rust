@@ -139,7 +139,7 @@ impl From<DatabaseError> for DeviceError {
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::Utc;
+    use time::OffsetDateTime;
 
     use super::*;
 
@@ -201,8 +201,8 @@ mod tests {
             session_id: Some(Uuid::new_v4()),
             platform: DevicePlatform::Android,
             app_version: Some("1.2.3".to_owned()),
-            created_at: Utc::now(),
-            last_used_at: Some(Utc::now()),
+            created_at: OffsetDateTime::now_utc(),
+            last_used_at: Some(OffsetDateTime::now_utc()),
         }
     }
 

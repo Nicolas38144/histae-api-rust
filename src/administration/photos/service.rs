@@ -9,8 +9,8 @@ use crate::shared::{
     clock::Clock,
     text::{FREE_TEXT_MAX_CHARS, javascript_trim},
 };
-use chrono::TimeDelta;
 use std::sync::Arc;
+use time::SignedDuration;
 use uuid::Uuid;
 #[derive(Clone)]
 pub struct AdminPhotoService {
@@ -39,7 +39,7 @@ impl AdminPhotoService {
         let stale_before = self
             .clock
             .now()
-            .checked_sub_signed(TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES))
+            .checked_sub(SignedDuration::minutes(PHOTO_PROCESSING_STALE_MINUTES))
             .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?;
         let rows = self
             .store
@@ -81,9 +81,9 @@ impl AdminPhotoService {
             .store
             .reconcile(
                 photo_id,
-                now.checked_sub_signed(TimeDelta::minutes(PHOTO_PROCESSING_STALE_MINUTES))
+                now.checked_sub(SignedDuration::minutes(PHOTO_PROCESSING_STALE_MINUTES))
                     .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?,
-                now.checked_sub_signed(TimeDelta::minutes(OUTBOX_LOCK_STALE_MINUTES))
+                now.checked_sub(SignedDuration::minutes(OUTBOX_LOCK_STALE_MINUTES))
                     .ok_or(crate::infra::postgres::DatabaseError::QueryFailed)?,
                 admin_id,
                 admin_role,

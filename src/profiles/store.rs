@@ -24,7 +24,7 @@ pub struct PublishedEdition {
     pub translations: Vec<LegalTranslation>,
     pub kind: super::domain::ConsentType,
     pub version: String,
-    pub date: Option<chrono::NaiveDate>,
+    pub date: Option<time::Date>,
 }
 
 #[derive(Default)]

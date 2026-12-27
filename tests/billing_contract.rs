@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{DateTime, Utc};
 use histae_api_rust::billing::domain::{BillingError, SubscriptionView};
 use histae_api_rust::billing::http::{BillingHttpState, routes};
 use histae_api_rust::billing::service::BillingService;
@@ -24,6 +23,7 @@ use histae_api_rust::identity::mobile::tokens::{NewRefreshToken, TokenService};
 use histae_api_rust::infra::postgres::DatabaseError;
 use histae_api_rust::shared::clock::SystemClock;
 use serde_json::Value;
+use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -132,7 +132,7 @@ impl BillingStore for FakeBilling {
     fn effective_subscription_for_user(
         &self,
         _user_id: Uuid,
-        _now: DateTime<Utc>,
+        _now: OffsetDateTime,
     ) -> BillingStoreFuture<'_, Option<SubscriptionView>> {
         let result = self.error.map_or(Ok(None), Err);
         Box::pin(async move { result })

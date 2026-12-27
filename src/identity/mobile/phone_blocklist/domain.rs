@@ -1,6 +1,6 @@
 use crate::shared::text::FREE_TEXT_MAX_CHARS;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -64,21 +64,30 @@ impl Source {
 
 pub struct ImportedNumber {
     pub key: PhoneKey,
-    pub last_seen_at: DateTime<Utc>,
+    pub last_seen_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Observation {
     pub source: String,
-    pub last_seen_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    #[serde(
+        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
+        serialize_with = "crate::shared::datetime::serialize_timestamp"
+    )]
+    pub last_seen_at: OffsetDateTime,
+    #[serde(
+        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
+        serialize_with = "crate::shared::datetime::serialize_timestamp"
+    )]
+    pub expires_at: OffsetDateTime,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Entry {
     pub id: Option<Uuid>,
     pub phone_hint: String,
     pub decision: Decision,
-    pub decision_until: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub decision_until: Option<OffsetDateTime>,
     pub version: i64,
     pub blocked: bool,
     pub observations: Vec<Observation>,
@@ -86,8 +95,10 @@ pub struct Entry {
 #[derive(Clone, Debug, Serialize)]
 pub struct SourceStatus {
     pub source: String,
-    pub last_attempt_at: Option<DateTime<Utc>>,
-    pub last_success_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub last_attempt_at: Option<OffsetDateTime>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub last_success_at: Option<OffsetDateTime>,
     pub last_error: Option<String>,
     pub imported_count: i32,
 }

@@ -43,13 +43,6 @@
       "metadata_source": "https://crates.io/api/v1/crates/allocator-api2/0.2.21"
     },
     {
-      "name": "android_system_properties",
-      "version": "0.1.6",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/android_system_properties/0.1.6"
-    },
-    {
       "name": "arc-swap",
       "version": "1.9.2",
       "license": "MIT OR Apache-2.0",
@@ -258,13 +251,6 @@
       "license": "MIT OR Apache-2.0",
       "ecosystem": "Cargo",
       "metadata_source": "https://crates.io/api/v1/crates/chacha20/0.10.2"
-    },
-    {
-      "name": "chrono",
-      "version": "0.4.46",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/chrono/0.4.46"
     },
     {
       "name": "cipher",
@@ -783,20 +769,6 @@
       "license": "MIT",
       "ecosystem": "Cargo",
       "metadata_source": "https://crates.io/api/v1/crates/hyper-util/0.1.20"
-    },
-    {
-      "name": "iana-time-zone",
-      "version": "0.1.65",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/iana-time-zone/0.1.65"
-    },
-    {
-      "name": "iana-time-zone-haiku",
-      "version": "0.1.2",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/iana-time-zone-haiku/0.1.2"
     },
     {
       "name": "icu_collections",
@@ -2227,27 +2199,6 @@
       "metadata_source": "https://crates.io/api/v1/crates/winapi-util/0.1.11"
     },
     {
-      "name": "windows-core",
-      "version": "0.62.2",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/windows-core/0.62.2"
-    },
-    {
-      "name": "windows-implement",
-      "version": "0.60.2",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/windows-implement/0.60.2"
-    },
-    {
-      "name": "windows-interface",
-      "version": "0.59.3",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/windows-interface/0.59.3"
-    },
-    {
       "name": "windows-link",
       "version": "0.2.1",
       "license": "MIT OR Apache-2.0",
@@ -2260,20 +2211,6 @@
       "license": "MIT OR Apache-2.0",
       "ecosystem": "Cargo",
       "metadata_source": "https://crates.io/api/v1/crates/windows-link/0.101.0"
-    },
-    {
-      "name": "windows-result",
-      "version": "0.4.1",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/windows-result/0.4.1"
-    },
-    {
-      "name": "windows-strings",
-      "version": "0.5.1",
-      "license": "MIT OR Apache-2.0",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/windows-strings/0.5.1"
     },
     {
       "name": "windows-sys",

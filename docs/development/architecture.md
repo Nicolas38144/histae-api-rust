@@ -28,6 +28,25 @@ transactions qu’ils exécutent.
 | `privacy`, `reports`, `administration` | Droits et effacement, signalements, gestion et audit administratifs |
 | `config`, `http`, `infra`, `operations`, `shared` | Configuration, middleware, adaptateurs communs, télémétrie et utilitaires |
 
+## Dates et horodatages
+
+SQLx associe les colonnes PostgreSQL `DATE` à `time::Date` et les colonnes `TIMESTAMPTZ`
+à `time::OffsetDateTime`. Conserver les dates civiles sans fuseau, notamment les dates
+de naissance. Normaliser les instants en UTC à la lecture. Les crédits changent de semaine
+le lundi à 00 h UTC. Les périodes financières du dashboard restent calculées par PostgreSQL
+dans le fuseau `Europe/Paris`.
+
+Les [conversions partagées](../../src/shared/datetime.rs) préservent les formats des
+clients et des données persistées. Utiliser les adaptateurs Serde pour les champs JSON,
+`wire_millis` pour les champs à trois décimales et `wire_micros` lorsque les six décimales
+sont requises. Conserver la précision des curseurs PostgreSQL et les chaînes utilisées
+pour les identifiants de déduplication et le cycle de revue Google Play.
+
+Pour les dates importées, vérifier avant insertion que les valeurs sont finies et que
+l’année ne dépasse pas 9999. Les durées métier signées utilisent `time::SignedDuration`.
+Les délais réseau et les mesures de temps écoulé utilisent toujours les horloges monotones
+de Rust et Tokio.
+
 ## État et effets externes
 
 PostgreSQL fait autorité pour l’état des comptes et des transactions métier.

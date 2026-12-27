@@ -7,8 +7,8 @@ use crate::{
         store::MatchStoreError,
     },
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{PgConnection, Row};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::notifications::{domain::NotificationIntent, enqueue_notification};
@@ -65,7 +65,7 @@ pub(super) async fn record(
     for participant in participants {
         super::credits::lock_wallet(connection, participant).await?;
     }
-    let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+    let now: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
@@ -86,7 +86,7 @@ pub(super) async fn record(
         return Ok(ContinuationResult::Expired);
     }
     let plan = super::matches::effective_plan_on(connection, user_id, now).await?;
-    let existing = sqlx::query_as::<_, (String, NaiveDate)>(
+    let existing = sqlx::query_as::<_, (String, Date)>(
         "SELECT source,week_start FROM continuation_reservation WHERE match_id=$1 AND user_id=$2",
     )
     .bind(match_id)
@@ -151,7 +151,7 @@ pub(super) async fn record(
     for reservation in reservations {
         let participant: Uuid = reservation.try_get("user_id").map_err(map_sqlx_error)?;
         let source: String = reservation.try_get("source").map_err(map_sqlx_error)?;
-        let week: NaiveDate = reservation.try_get("week_start").map_err(map_sqlx_error)?;
+        let week: Date = reservation.try_get("week_start").map_err(map_sqlx_error)?;
         if source == "advertising"
             && week
                 != start_of_utc_week(now)

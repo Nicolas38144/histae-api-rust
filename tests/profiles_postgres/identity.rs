@@ -38,8 +38,8 @@ async fn identity_is_fixed_after_creation_and_admin_corrections_are_audited_and_
             .execute(&mut *connection)
             .await?;
         drop(connection);
-        let original_date = chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date");
-        let changed_date = chrono::NaiveDate::from_ymd_opt(1991, 1, 1).expect("date");
+        let original_date = time::macros::date!(1990 - 01 - 01);
+        let changed_date = time::macros::date!(1991 - 01 - 01);
         let input = |firstname: &str, birthdate, sex| ProfileInput {
             firstname: firstname.to_owned(),
             birthdate,
@@ -316,7 +316,7 @@ async fn concurrent_initial_profiles_choose_one_identity_without_partial_overwri
             .await?;
         let input = |name: &str| ProfileInput {
             firstname: name.to_owned(),
-            birthdate: chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date"),
+            birthdate: time::macros::date!(1990 - 01 - 01),
             sex: Some(Sex::Female),
             bio: Some(name.to_owned()),
             bio_moderation: Some(TextModerator.analyze(name).expect("valid moderation rules")),
@@ -434,7 +434,7 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
                 ProfileIdentityCorrection {
                     expected_identity_revision: revision,
                     firstname: "Ada".to_owned(),
-                    birthdate: chrono::NaiveDate::from_ymd_opt(1991, 1, 1).expect("date"),
+                    birthdate: time::macros::date!(1991 - 01 - 01),
                     sex: Some(Sex::Male),
                 },
                 "Owner correction".to_owned(),
@@ -462,10 +462,7 @@ async fn corrections_wait_for_role_and_consent_changes_without_writing_or_auditi
                 .await?
                 .ok_or(FixtureError("rejected_profile"))?;
             assert_eq!(stored.firstname, "Alice");
-            assert_eq!(
-                stored.birthdate,
-                chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date")
-            );
+            assert_eq!(stored.birthdate, time::macros::date!(1990 - 01 - 01));
             assert_eq!(
                 stored.sex,
                 if demote_actor {
@@ -681,7 +678,7 @@ async fn first_sex_entry_is_atomic_and_withdrawal_never_unlocks_it()
                     actor,
                     ProfileInput {
                         firstname: "Fixture".into(),
-                        birthdate: chrono::NaiveDate::from_ymd_opt(1995, 1, 1).unwrap(),
+                        birthdate: time::macros::date!(1995 - 01 - 01),
                         sex: None,
                         bio: None,
                         bio_moderation: None,

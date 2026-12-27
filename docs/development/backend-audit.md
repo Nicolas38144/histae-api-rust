@@ -371,9 +371,9 @@ la prochaine mise à niveau SQLx compatible avec le compilateur.
 | RUSTSEC-2026-0459 | `libsqlite3-sys` 0.30.1 via SQLite | 0.39.0 |
 | RUSTSEC-2023-0071 | `rsa` 0.9.10 via MySQL | 0.10.0 |
 
-L’avertissement RUSTSEC-2026-0543 sur `chrono` 0.4.45 reste visible, sans
-version corrigée proposée par l’audit. Réévaluer sa maintenance et le coût
-d’une migration des dates SQLx, JWT et contrats avant remplacement.
+Lors de cet audit, RUSTSEC-2026-0543 signalait une dépendance non maintenue.
+La [migration vers `time`](architecture.md#dates-et-horodatages) a depuis retiré cette
+dépendance du graphe Cargo sans ajouter d’exception à RustSec.
 
 ### Validations locales de la seconde mission
 

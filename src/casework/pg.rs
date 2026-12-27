@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::identity::admin::service::AuthenticatedAdmin;
@@ -19,11 +19,12 @@ pub(super) enum ThreadAccess<'a> {
 #[derive(Serialize)]
 pub(super) struct ExportGrant {
     id: Uuid,
-    expires_at: DateTime<Utc>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    expires_at: OffsetDateTime,
 }
 
-impl From<(Uuid, DateTime<Utc>)> for ExportGrant {
-    fn from((id, expires_at): (Uuid, DateTime<Utc>)) -> Self {
+impl From<(Uuid, OffsetDateTime)> for ExportGrant {
+    fn from((id, expires_at): (Uuid, OffsetDateTime)) -> Self {
         Self { id, expires_at }
     }
 }
@@ -93,7 +94,7 @@ impl CaseworkRepository {
                 None
             }
         };
-        let initial: Option<(Uuid, Option<String>, DateTime<Utc>, String)> = sqlx::query_as(
+        let initial: Option<(Uuid, Option<String>, OffsetDateTime, String)> = sqlx::query_as(
         "SELECT user_id,details,requested_at,status FROM data_subject_request WHERE id=$1 AND ($2::uuid IS NULL OR user_id=$2) FOR SHARE")
         .bind(id).bind(owner).fetch_optional(&mut *tx).await.map_err(map_sqlx_error)?;
         let Some((user, details, requested_at, status)) = initial else {
@@ -236,7 +237,7 @@ impl CaseworkRepository {
         request_id: Uuid,
         owner: Option<Uuid>,
     ) -> Result<Option<ExportGrant>, DatabaseError> {
-        sqlx::query_as::<_, (Uuid, DateTime<Utc>)>(
+        sqlx::query_as::<_, (Uuid, OffsetDateTime)>(
         "SELECT e.id,e.expires_at FROM assisted_data_export e JOIN data_subject_request r ON r.id=e.request_id
          WHERE e.request_id=$1 AND ($2::uuid IS NULL OR r.user_id=$2) AND e.expires_at>clock_timestamp()
            AND r.status<>'rejected'")
@@ -266,7 +267,7 @@ impl CaseworkRepository {
         if request.is_none() {
             return Ok(None);
         }
-        let grant: (Uuid, DateTime<Utc>) = sqlx::query_as(
+        let grant: (Uuid, OffsetDateTime) = sqlx::query_as(
         "INSERT INTO assisted_data_export(request_id,expires_at) VALUES ($1,clock_timestamp()+interval '24 hours')
          ON CONFLICT (request_id) DO UPDATE SET
            id=CASE WHEN assisted_data_export.expires_at<=clock_timestamp() THEN gen_random_uuid() ELSE assisted_data_export.id END,
@@ -305,7 +306,7 @@ impl CaseworkRepository {
     ) -> Result<Option<ExportGrant>, DatabaseError> {
         let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
         lock_admin(&mut tx, admin).await?;
-        let row: Option<(Uuid, Uuid, DateTime<Utc>)> = sqlx::query_as(
+        let row: Option<(Uuid, Uuid, OffsetDateTime)> = sqlx::query_as(
             "SELECT r.user_id,e.id,e.expires_at FROM assisted_data_export e
              JOIN data_subject_request r ON r.id=e.request_id
              WHERE r.id=$1 AND e.expires_at>clock_timestamp() FOR SHARE OF r, e",
@@ -327,7 +328,7 @@ impl CaseworkRepository {
         &self,
         user: Uuid,
         hash: &str,
-    ) -> Result<Option<DateTime<Utc>>, DatabaseError> {
+    ) -> Result<Option<OffsetDateTime>, DatabaseError> {
         sqlx::query_scalar(
         "INSERT INTO erasure_receipt(user_id,token_hash,expires_at)
          SELECT user_id,$2,clock_timestamp()+interval '90 days' FROM user_account
@@ -342,7 +343,7 @@ impl CaseworkRepository {
         &self,
         hash: &str,
     ) -> Result<Option<ReceiptStatus>, DatabaseError> {
-        sqlx::query_as::<_, (String, Option<DateTime<Utc>>)>(
+        sqlx::query_as::<_, (String, Option<OffsetDateTime>)>(
             "SELECT CASE WHEN e.completed_at IS NOT NULL THEN 'completed'
                      WHEN e.request_id IS NOT NULL THEN 'in_progress'
                      ELSE 'not_started' END, e.completed_at
@@ -523,7 +524,7 @@ impl CaseworkRepository {
             tx.commit().await.map_err(map_sqlx_error)?;
             return Ok(true);
         }
-        let (updated_at, case_expires_at): (DateTime<Utc>, DateTime<Utc>) = sqlx::query_as(
+        let (updated_at, case_expires_at): (OffsetDateTime, OffsetDateTime) = sqlx::query_as(
             "UPDATE support_case SET status=$2,response=$3,handled_by=$4,updated_at=clock_timestamp()
              WHERE id=$1 RETURNING updated_at,expires_at",
         )
@@ -546,7 +547,10 @@ impl CaseworkRepository {
             enqueue_notification(
                 &mut tx,
                 user,
-                &format!("{id}:{updated_at}"),
+                &format!(
+                    "{id}:{}",
+                    crate::shared::datetime::support_event_timestamp(updated_at)
+                ),
                 &NotificationIntent::SupportCaseUpdated {
                     case_id: id,
                     updated_at,
@@ -563,7 +567,7 @@ impl CaseworkRepository {
 
 pub(super) struct Thread {
     pub(super) details: Option<String>,
-    pub(super) requested_at: DateTime<Utc>,
+    pub(super) requested_at: OffsetDateTime,
     pub(super) status: String,
     pub(super) messages: Vec<Value>,
 }
@@ -577,7 +581,8 @@ pub(super) enum MessageOutcome {
 #[derive(Serialize)]
 pub(super) struct ReceiptStatus {
     status: String,
-    completed_at: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    completed_at: Option<OffsetDateTime>,
 }
 
 async fn lock_live_account(

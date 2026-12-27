@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 
 use crate::config::WorkloadConfig;
 use crate::infra::postgres::DatabaseError;
@@ -105,7 +105,7 @@ impl MatchMaintenanceService {
 
     pub async fn run_once(
         &self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<Option<MatchMaintenanceResult>, DatabaseError> {
         self.tracker
             .track(

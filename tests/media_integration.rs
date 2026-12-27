@@ -9,7 +9,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::config::{ObjectStorageConfig, PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::media::codec::ProcessedPhoto;
@@ -19,6 +18,7 @@ use histae_api_rust::media::s3::S3ObjectStorage;
 use histae_api_rust::media::storage::PhotoObjectStorage;
 use histae_api_rust::media::store::PhotoStore;
 use histae_api_rust::outbox::pg::PgOutboxRepository;
+use time::{OffsetDateTime, SignedDuration};
 use url::Url;
 use uuid::Uuid;
 
@@ -126,7 +126,7 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
     cleanup(&database, user_id, &[photo_id]).await?;
     let missing_user = Uuid::new_v4();
     let missing_photo = Uuid::new_v4();
-    let missing_now = Utc::now();
+    let missing_now = OffsetDateTime::now_utc();
     assert_eq!(
         repository
             .create_processing(ProcessingPhoto {
@@ -136,14 +136,14 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
                 idempotency_key: Uuid::new_v4(),
                 request_sha256: [1; 32],
                 created_at: missing_now,
-                expires_at: missing_now + TimeDelta::hours(24),
+                expires_at: missing_now + SignedDuration::hours(24),
             })
             .await?,
         CreationResult::ProfileNotFound
     );
     fixture(&database, user_id).await?;
     match_session::open_session(database.acquire().await?.as_mut(), user_id).await?;
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     let processing = ProcessingPhoto {
         id: photo_id,
         actor: match_actor::actor(user_id),
@@ -151,7 +151,7 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
         idempotency_key: key,
         request_sha256: [7; 32],
         created_at: now,
-        expires_at: now + TimeDelta::hours(24),
+        expires_at: now + SignedDuration::hours(24),
     };
     let result: Result<(), Box<dyn std::error::Error>> = async {
         assert_eq!(repository.create_processing(processing.clone()).await?, CreationResult::Created);

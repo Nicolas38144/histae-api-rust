@@ -1,5 +1,5 @@
 //! Identity validation shared by mobile profile creation and audited corrections.
-use chrono::{Datelike as _, NaiveDate};
+use time::Date;
 
 use crate::shared::text::javascript_trim;
 
@@ -8,7 +8,7 @@ pub(crate) fn normalize_firstname(value: &str) -> Option<String> {
     (!value.is_empty() && value.len() <= 100).then(|| value.to_owned())
 }
 
-pub(crate) fn strict_birthdate(value: &str) -> Option<NaiveDate> {
+pub(crate) fn strict_birthdate(value: &str) -> Option<Date> {
     if value.len() != 10
         || value.as_bytes().get(4) != Some(&b'-')
         || value.as_bytes().get(7) != Some(&b'-')
@@ -19,10 +19,10 @@ pub(crate) fn strict_birthdate(value: &str) -> Option<NaiveDate> {
     {
         return None;
     }
-    NaiveDate::parse_from_str(value, "%Y-%m-%d").ok()
+    crate::shared::datetime::parse_date(value).ok()
 }
 
-pub(crate) fn is_adult(birthdate: NaiveDate, today: NaiveDate) -> bool {
+pub(crate) fn is_adult(birthdate: Date, today: Date) -> bool {
     let Some(threshold_year) = today.year().checked_sub(18) else {
         return false;
     };
@@ -37,7 +37,7 @@ mod tests {
 
     #[test]
     fn validates_calendar_dates_and_the_utc_eighteenth_birthday() {
-        let today = NaiveDate::from_ymd_opt(2026, 9, 21).expect("valid date");
+        let today = time::macros::date!(2026 - 09 - 21);
         assert!(is_adult(
             strict_birthdate("2008-09-21").expect("valid date"),
             today

@@ -2,7 +2,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chrono::TimeDelta;
+use time::SignedDuration;
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -127,7 +127,7 @@ impl PhotoService {
         let object_key = format!("profile-photos/{user_id}/{photo_id}.webp");
         let created_at = self.clock.now();
         let expires_at = created_at
-            .checked_add_signed(TimeDelta::hours(PHOTO_IDEMPOTENCY_HOURS))
+            .checked_add(SignedDuration::hours(PHOTO_IDEMPOTENCY_HOURS))
             .ok_or(PhotoError::ProcessorUnavailable)?;
         let creation = self
             .store

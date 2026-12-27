@@ -1,6 +1,6 @@
-use chrono::{DateTime, Datelike as _, NaiveDate, Utc};
 use serde::Serialize;
 use serde_json::Value;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::identity::mobile::domain::wire_timestamp;
@@ -68,25 +68,25 @@ pub struct MatchRecord {
     pub user1_id: Uuid,
     pub user2_id: Uuid,
     pub status: MatchStatus,
-    pub expires_at: DateTime<Utc>,
-    pub purge_after: Option<DateTime<Utc>>,
+    pub expires_at: OffsetDateTime,
+    pub purge_after: Option<OffsetDateTime>,
     pub continuation_initiator_id: Option<Uuid>,
-    pub created_at: DateTime<Utc>,
-    pub last_message_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub last_message_at: Option<OffsetDateTime>,
 }
 
 impl MatchRecord {
-    pub fn is_archived_at(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_archived_at(&self, now: OffsetDateTime) -> bool {
         self.status == MatchStatus::Confirmed
             && self.expires_at > now
-            && self.expires_at.signed_duration_since(now)
-                <= chrono::TimeDelta::days(MATCH_INACTIVITY_DAYS - MATCH_ARCHIVE_DAYS)
+            && crate::shared::datetime::signed_between(self.expires_at, now)
+                <= time::SignedDuration::days(MATCH_INACTIVITY_DAYS - MATCH_ARCHIVE_DAYS)
     }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PageCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
 }
 
@@ -114,8 +114,8 @@ pub struct LastMessageRow {
     pub id: Uuid,
     pub sender_id: Uuid,
     pub content: String,
-    pub created_at: DateTime<Utc>,
-    pub read_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub read_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -124,8 +124,8 @@ pub struct MessageRecord {
     pub match_id: Uuid,
     pub sender_id: Uuid,
     pub content: String,
-    pub created_at: DateTime<Utc>,
-    pub read_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub read_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -197,7 +197,7 @@ pub struct PublicMatch {
 }
 
 impl PublicMatch {
-    pub fn from_record_at(value: MatchRecord, now: DateTime<Utc>) -> Self {
+    pub fn from_record_at(value: MatchRecord, now: OffsetDateTime) -> Self {
         let archived = value.is_archived_at(now);
         let inactivity_expires_at =
             (value.status == MatchStatus::Confirmed).then(|| wire_timestamp(value.expires_at));
@@ -259,7 +259,7 @@ pub struct PublicLastMessage {
 }
 
 impl UserMatchRow {
-    pub fn into_public(self, photo: Option<String>, now: DateTime<Utc>) -> PublicUserMatch {
+    pub fn into_public(self, photo: Option<String>, now: OffsetDateTime) -> PublicUserMatch {
         let record = PublicMatch::from_record_at(self.record, now);
         PublicUserMatch {
             id: record.id,
@@ -351,46 +351,43 @@ pub enum ContinuationResult {
     PlanChanged,
 }
 
-pub fn start_of_utc_week(now: DateTime<Utc>) -> Option<NaiveDate> {
-    let date = now.date_naive();
-    date.checked_sub_days(chrono::Days::new(u64::from(
-        date.weekday().num_days_from_monday(),
+pub fn start_of_utc_week(now: OffsetDateTime) -> Option<Date> {
+    let date = now.checked_to_utc()?.date();
+    date.checked_sub(time::SignedDuration::days(i64::from(
+        date.weekday().number_days_from_monday(),
     )))
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone as _, Weekday};
+    use time::Weekday;
 
     use super::*;
 
     #[test]
     fn week_starts_on_monday_in_utc() {
-        let sunday = Utc
-            .with_ymd_and_hms(2030, 1, 6, 23, 59, 59)
-            .single()
-            .unwrap_or_else(|| unreachable!());
+        let sunday = time::macros::datetime!(2030-01-06 23:59:59 UTC);
         let start = start_of_utc_week(sunday).expect("representable week");
-        assert_eq!(start.weekday(), Weekday::Mon);
+        assert_eq!(start.weekday(), Weekday::Monday);
         assert_eq!(start.to_string(), "2029-12-31");
     }
 
     #[test]
     fn only_live_confirmed_matches_are_archived_from_the_tenth_day() {
-        let now = Utc.with_ymd_and_hms(2030, 1, 1, 12, 0, 0).single().unwrap();
+        let now = time::macros::datetime!(2030-01-01 12:00:00 UTC);
         let mut record = MatchRecord {
             id: Uuid::new_v4(),
             user1_id: Uuid::new_v4(),
             user2_id: Uuid::new_v4(),
             status: MatchStatus::Confirmed,
-            expires_at: now + chrono::TimeDelta::days(20),
+            expires_at: now + time::SignedDuration::days(20),
             purge_after: None,
             continuation_initiator_id: None,
             created_at: now,
             last_message_at: None,
         };
         assert!(record.is_archived_at(now));
-        assert!(!record.is_archived_at(now - chrono::TimeDelta::microseconds(1)));
+        assert!(!record.is_archived_at(now - time::SignedDuration::microseconds(1)));
         assert!(!record.is_archived_at(record.expires_at));
         record.status = MatchStatus::Active;
         assert!(!record.is_archived_at(now));

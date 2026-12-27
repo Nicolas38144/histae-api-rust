@@ -1,6 +1,6 @@
 use crate::identity::admin_role::AdminRole;
-use chrono::{DateTime, Utc};
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -25,7 +25,7 @@ pub struct DeadLetterRow {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DeadLetterCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
 }
 

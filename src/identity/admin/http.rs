@@ -6,9 +6,9 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
-use chrono::Utc;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use time::OffsetDateTime;
 use uuid::{Uuid, Variant, Version};
 
 use crate::config::{AdminAuthConfig, LimitPolicy};
@@ -592,10 +592,13 @@ where
         let Extension(auth) = Extension::<AdminAuthHttpState>::from_request_parts(parts, state)
             .await
             .map_err(|_| ApiError::internal())?;
-        let age = Utc::now().signed_duration_since(identity.authenticated_at);
-        let maximum = chrono::Duration::from_std(auth.config.recent_authentication_ttl)
+        let age = crate::shared::datetime::signed_between(
+            OffsetDateTime::now_utc(),
+            identity.authenticated_at,
+        );
+        let maximum = time::SignedDuration::try_from(auth.config.recent_authentication_ttl)
             .map_err(|_| ApiError::internal())?;
-        if age < chrono::Duration::zero() || age > maximum {
+        if age < time::SignedDuration::ZERO || age > maximum {
             return Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "admin_reauthentication_required",

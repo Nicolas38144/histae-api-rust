@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{DateTime, Duration as ChronoDuration, SecondsFormat, Utc};
 use serde::Serialize;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::{Uuid, Variant, Version};
 
 use crate::infra::crypto::sha256_hex;
@@ -43,7 +43,7 @@ pub struct NewDeletionToken {
     pub id: Uuid,
     pub actor: crate::identity::AccountActor,
     pub token_hash: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -86,7 +86,7 @@ pub trait AccountDeletionStore: Send + Sync {
         actor: crate::identity::AccountActor,
         token_id: Uuid,
         token_hash: String,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> AccountDeletionFuture<'_, Option<AcceptedErasure>>;
 }
 
@@ -123,10 +123,10 @@ impl AccountDeletionService {
             token_id.hyphenated(),
             URL_SAFE_NO_PAD.encode(secret)
         );
-        let ttl = ChronoDuration::from_std(self.token_ttl)
+        let ttl = SignedDuration::try_from(self.token_ttl)
             .map_err(|_| AccountDeletionError::TimeOutOfRange)?;
         let expires_at = millisecond_time(self.clock.now())?
-            .checked_add_signed(ttl)
+            .checked_add(ttl)
             .ok_or(AccountDeletionError::TimeOutOfRange)?;
         let stored = self
             .store
@@ -142,7 +142,7 @@ impl AccountDeletionService {
         }
         Ok(IssuedDeletionToken {
             confirmation_token,
-            expires_at: expires_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            expires_at: crate::shared::datetime::wire_millis(expires_at),
         })
     }
 
@@ -165,8 +165,8 @@ impl AccountDeletionService {
     }
 }
 
-fn millisecond_time(value: DateTime<Utc>) -> Result<DateTime<Utc>, AccountDeletionError> {
-    DateTime::from_timestamp_millis(value.timestamp_millis())
+fn millisecond_time(value: OffsetDateTime) -> Result<OffsetDateTime, AccountDeletionError> {
+    crate::shared::datetime::from_unix_millis(crate::shared::datetime::unix_millis(value))
         .ok_or(AccountDeletionError::TimeOutOfRange)
 }
 

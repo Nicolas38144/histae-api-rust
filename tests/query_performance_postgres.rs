@@ -5,13 +5,13 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::administration::domain::{AdminUserRole, AdminUserStatus, PageCursor};
 use histae_api_rust::administration::pg::PgAdministrationStore;
 use histae_api_rust::administration::store::AdministrationStore;
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::identity::admin_role::AdminRole;
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -133,7 +133,7 @@ async fn admin_pages_and_detail_preserve_filters_counts_and_optional_data()
                 VALUES ($1, $2, '1995-01-01', 'male')")
                 .bind(user).bind(format!("{prefix} {user}")).execute(&mut *connection).await?;
         }
-        let at = Utc::now() - TimeDelta::seconds(5);
+        let at = OffsetDateTime::now_utc() - SignedDuration::seconds(5);
         sqlx::query("UPDATE user_account SET created_at = $2, is_banned = (user_id = $3)
             WHERE user_id = ANY($1)").bind(&users[..]).bind(at).bind(middle).execute(&mut *connection).await?;
         sqlx::query("INSERT INTO match_init(user1_id, user2_id) VALUES ($1, $2), ($2, $3)")
@@ -223,7 +223,7 @@ async fn operational_queues_equal_independent_counts() -> Result<(), Box<dyn std
         (None, snapshot.outbox),
         (Some("notification.push"), snapshot.notification_push),
     ] {
-        type Counts = (i64, i64, i64, i64, i64, Option<chrono::DateTime<Utc>>);
+        type Counts = (i64, i64, i64, i64, i64, Option<time::OffsetDateTime>);
         let expected: Counts = sqlx::query_as(
             "SELECT count(*) FILTER (WHERE status='pending')::bigint,
             count(*) FILTER (WHERE status='processing')::bigint,

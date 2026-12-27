@@ -1,7 +1,8 @@
 use crate::shared::cursor;
+pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use std::fmt;
 
-use chrono::{DateTime, SecondsFormat, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -35,15 +36,15 @@ pub struct ActiveAccount {
 pub struct MobileSessionIdentity {
     pub user_id: Uuid,
     pub session_id: Uuid,
-    pub review_expires_at: Option<DateTime<Utc>>,
+    pub review_expires_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MobileSessionRow {
     pub id: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub last_refreshed_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub last_refreshed_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
     pub cursor_at: String,
 }
 
@@ -90,10 +91,6 @@ pub fn decode_cursor(value: Option<&str>) -> Result<Option<SessionCursor>, Domai
 
 pub fn encode_cursor(cursor: &SessionCursor) -> Result<String, DomainError> {
     cursor::encode(&cursor.at, cursor.id).map_err(|_| DomainError::InvalidCursor)
-}
-
-pub fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 #[cfg(test)]

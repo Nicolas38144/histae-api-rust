@@ -7,8 +7,8 @@ use axum::{
     http::StatusCode,
     routing::{get, patch},
 };
-use chrono::{Datelike, NaiveDate};
 use serde::{Deserialize, Deserializer, de::Error};
+use time::Date;
 
 use super::{domain::ConsentType, pg::PgProfileRepository};
 use crate::{
@@ -78,7 +78,7 @@ pub fn routes(
 pub(super) type AdminEdition = (
     Option<String>,
     Option<String>,
-    Option<NaiveDate>,
+    Option<Date>,
     Option<String>,
     Option<bool>,
     serde_json::Value,
@@ -113,7 +113,7 @@ async fn admin_documents(
         serde_json::json!({
             "consent_type": kind,
             "required_document_version": row.and_then(|e| e.1.as_ref()),
-            "document_date": row.and_then(|e| e.2),
+            "document_date": row.and_then(|e| e.2).map(|d| d.to_string()),
             "require_explicit":row.and_then(|e|e.4).unwrap_or(true),
             "review_reference": row.and_then(|e| e.3.as_ref()),
             "document_language": language,
@@ -136,7 +136,7 @@ pub(super) struct Publication {
     pub review_reference: String,
     pub document_version: String,
     #[serde(deserialize_with = "calendar_date")]
-    pub document_date: Option<NaiveDate>,
+    pub document_date: Option<Date>,
 }
 
 #[derive(Deserialize)]
@@ -150,11 +150,10 @@ pub(super) struct ReviewReferenceUpdate {
 }
 
 // Require the key, including an explicit null when removing a date.
-fn calendar_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<NaiveDate>, D::Error> {
+fn calendar_date<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Date>, D::Error> {
     Option::<String>::deserialize(input)?
         .map(|value| {
-            value
-                .parse::<NaiveDate>()
+            crate::shared::datetime::parse_date(&value)
                 .ok()
                 .filter(|date| date.year() > 0 && value.len() == 10 && date.to_string() == value)
                 .ok_or_else(|| D::Error::custom("invalid document date"))
@@ -370,7 +369,13 @@ impl ApiDto for DocumentHistory {
 fn valid_history_time(time: &str) -> bool {
     time.len() == 20
         && time.bytes().all(|c| c.is_ascii_digit())
-        && chrono::NaiveDateTime::parse_from_str(time, "%Y%m%d%H%M%S%6f").is_ok()
+        && time::PrimitiveDateTime::parse(
+            time,
+            time::macros::format_description!(
+                "[year][month][day][hour][minute][second][subsecond digits:6]"
+            ),
+        )
+        .is_ok()
 }
 
 fn valid_history_id(key: &str) -> bool {

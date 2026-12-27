@@ -3,11 +3,11 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
 };
 use serde::{Deserialize, Serialize};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::{Uuid, Variant, Version};
 
 use crate::config::JwtConfig;
@@ -18,15 +18,15 @@ pub const ACCESS_TOKEN_AUDIENCE: &str = "histae-app";
 pub const ACCESS_TOKEN_TYPE: &str = "access";
 
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> OffsetDateTime;
 }
 
 #[derive(Default)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
     }
 }
 
@@ -36,8 +36,8 @@ pub struct NewRefreshToken {
     pub jti: Uuid,
     pub plain: String,
     pub hash: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,10 +102,10 @@ impl TokenService {
         getrandom::fill(&mut secret).map_err(|_| TokenError::RandomUnavailable)?;
         let encoded = URL_SAFE_NO_PAD.encode(secret);
         let created_at = self.clock.now();
-        let ttl = ChronoDuration::from_std(self.config.refresh_ttl)
+        let ttl = SignedDuration::try_from(self.config.refresh_ttl)
             .map_err(|_| TokenError::TimeOutOfRange)?;
         let expires_at = created_at
-            .checked_add_signed(ttl)
+            .checked_add(ttl)
             .ok_or(TokenError::TimeOutOfRange)?;
         Ok(NewRefreshToken {
             id,
@@ -144,9 +144,9 @@ impl TokenService {
         &self,
         user_id: Uuid,
         session_id: Uuid,
-        deadline: Option<DateTime<Utc>>,
+        deadline: Option<OffsetDateTime>,
     ) -> Result<String, TokenError> {
-        let now = self.clock.now().timestamp();
+        let now = self.clock.now().unix_timestamp();
         let issued_at = u64::try_from(now).map_err(|_| TokenError::TimeOutOfRange)?;
         self.sign_access_token(user_id, session_id, issued_at, deadline)
     }
@@ -165,15 +165,16 @@ impl TokenService {
         user_id: Uuid,
         session_id: Uuid,
         issued_at: u64,
-        deadline: Option<DateTime<Utc>>,
+        deadline: Option<OffsetDateTime>,
     ) -> Result<String, TokenError> {
         let ttl = self.config.access_ttl.as_secs();
         let mut exp = issued_at
             .checked_add(ttl)
             .ok_or(TokenError::TimeOutOfRange)?;
         if let Some(deadline) = deadline {
-            exp = exp
-                .min(u64::try_from(deadline.timestamp()).map_err(|_| TokenError::TimeOutOfRange)?);
+            exp = exp.min(
+                u64::try_from(deadline.unix_timestamp()).map_err(|_| TokenError::TimeOutOfRange)?,
+            );
         }
         if exp <= issued_at || exp > 9_007_199_254_740_991 {
             return Err(TokenError::TimeOutOfRange);
@@ -223,7 +224,7 @@ impl TokenService {
         let claims = decode::<AccessClaimsOwned>(token, &key, &validation)
             .map_err(|_| TokenError::InvalidAccessToken)?
             .claims;
-        let now = u64::try_from(self.clock.now().timestamp())
+        let now = u64::try_from(self.clock.now().unix_timestamp())
             .map_err(|_| TokenError::InvalidAccessToken)?;
         if claims.typ != ACCESS_TOKEN_TYPE
             || claims.iss != ACCESS_TOKEN_ISSUER
@@ -320,16 +321,18 @@ mod tests {
 
     #[test]
     fn rejects_expiry_equality_and_future_not_before_claims() {
-        struct Fixed(DateTime<Utc>);
+        struct Fixed(OffsetDateTime);
         impl Clock for Fixed {
-            fn now(&self) -> DateTime<Utc> {
+            fn now(&self) -> OffsetDateTime {
                 self.0
             }
         }
-        let now = Utc::now().timestamp();
+        let now = OffsetDateTime::now_utc().unix_timestamp();
         let service = TokenService::with_clock(
             config(),
-            Arc::new(Fixed(DateTime::from_timestamp(now, 0).expect("clock"))),
+            Arc::new(Fixed(
+                OffsetDateTime::from_unix_timestamp(now).expect("clock"),
+            )),
         );
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some("primary".to_owned());
@@ -357,7 +360,7 @@ mod tests {
         header.kid = Some("primary".to_owned());
         let base = serde_json::json!({
             "sub": Uuid::new_v4(), "sid": Uuid::new_v4(), "typ": "access",
-            "exp": Utc::now().timestamp() + 300,
+            "exp": OffsetDateTime::now_utc().unix_timestamp() + 300,
             "iss": ACCESS_TOKEN_ISSUER, "aud": ACCESS_TOKEN_AUDIENCE
         });
         let sign = |claims: &serde_json::Value| {
@@ -408,16 +411,18 @@ mod tests {
 
     #[test]
     fn fractional_not_before_uses_the_injected_clock_without_rounding() {
-        struct Fixed(DateTime<Utc>);
+        struct Fixed(OffsetDateTime);
         impl Clock for Fixed {
-            fn now(&self) -> DateTime<Utc> {
+            fn now(&self) -> OffsetDateTime {
                 self.0
             }
         }
         let now = 2_000_000_000;
         let service = TokenService::with_clock(
             config(),
-            Arc::new(Fixed(DateTime::from_timestamp(now, 0).expect("clock"))),
+            Arc::new(Fixed(
+                OffsetDateTime::from_unix_timestamp(now).expect("clock"),
+            )),
         );
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some("primary".to_owned());

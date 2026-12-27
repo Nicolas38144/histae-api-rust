@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use futures_util::StreamExt as _;
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::identity::admin_role::AdminRole;
@@ -31,6 +30,7 @@ use histae_api_rust::privacy::rights::{
 };
 use histae_api_rust::profiles::service::{ProfilePhotoUrlFuture, ProfilePhotoUrlProvider};
 use serde_json::Value;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -166,8 +166,8 @@ async fn dsr_and_export_preserve_snapshot_privacy_audit_and_erasure_scheduling()
         .bind(user_id)
         .execute(&mut *connection)
         .await?;
-    let first_swipe = Utc::now() - TimeDelta::seconds(2);
-    let second_swipe = Utc::now() - TimeDelta::seconds(1);
+    let first_swipe = OffsetDateTime::now_utc() - SignedDuration::seconds(2);
+    let second_swipe = OffsetDateTime::now_utc() - SignedDuration::seconds(1);
     sqlx::query(
         "INSERT INTO swipe_decision
            (actor_id, target_id, decision, swiped_at, expires_at)

@@ -151,7 +151,7 @@ async fn recover_rotation(
     connection: &mut PgConnection,
     parent: &StoredRefreshToken,
     recovery: &RefreshRecovery,
-    review_expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    review_expires_at: Option<time::OffsetDateTime>,
 ) -> Result<RefreshRotation, DatabaseError> {
     // Account, family and parent locks are already held by rotate_inner. The
     // account lock also serializes child rotation and administrative revocation.

@@ -1,8 +1,8 @@
 use crate::billing::domain::BillingPeriod;
 use crate::infra::postgres::DatabaseError;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, pin::Pin};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -39,8 +39,16 @@ pub struct StoreSnapshot {
     pub environment: String,
     pub billing_period: BillingPeriod,
     pub status: String,
-    pub starts_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    #[serde(
+        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
+        serialize_with = "crate::shared::datetime::serialize_timestamp"
+    )]
+    pub starts_at: OffsetDateTime,
+    #[serde(
+        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
+        serialize_with = "crate::shared::datetime::serialize_timestamp"
+    )]
+    pub expires_at: OffsetDateTime,
     pub auto_renew: bool,
     pub acknowledgement_required: bool,
     pub linked_reference_hash: Option<String>,

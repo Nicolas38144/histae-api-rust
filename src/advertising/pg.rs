@@ -14,8 +14,8 @@ use crate::{
         pg::credits::{grant_advertising_credit, lock_wallet, quota_on},
     },
 };
-use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::Row;
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -91,16 +91,16 @@ impl RewardRepository {
         .map_err(map_sqlx_error)?
         .ok_or(RewardError::NotFound)?;
         let complete = row
-            .try_get::<Option<DateTime<Utc>>, _>("completed_at")
+            .try_get::<Option<OffsetDateTime>, _>("completed_at")
             .map_err(map_sqlx_error)?
             .is_some();
         let now = row.try_get("database_now").map_err(map_sqlx_error)?;
         let credited = row
-            .try_get::<Option<DateTime<Utc>>, _>("credited_at")
+            .try_get::<Option<OffsetDateTime>, _>("credited_at")
             .map_err(map_sqlx_error)?
             .is_some();
         let cancelled = row
-            .try_get::<Option<DateTime<Utc>>, _>("cancelled_at")
+            .try_get::<Option<OffsetDateTime>, _>("cancelled_at")
             .map_err(map_sqlx_error)?
             .is_some();
         let outcome = if cancelled {
@@ -139,7 +139,7 @@ fn invalid_reward(code: &'static str) -> RewardError {
 fn map_intent(
     row: sqlx::postgres::PgRow,
     outcome: Option<RewardStatus>,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<RewardIntent, DatabaseError> {
     let id: Uuid = row.try_get("id").map_err(map_sqlx_error)?;
     let expires_at = row.try_get("expires_at").map_err(map_sqlx_error)?;
@@ -185,7 +185,7 @@ async fn create_on(
 ) -> Result<RewardIntent, RewardError> {
     lock_eligible_accounts(connection, &[user_id], true).await?;
     lock_wallet(connection, user_id).await?;
-    let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+    let now: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
@@ -212,7 +212,7 @@ async fn create_on(
     .await
     .map_err(map_sqlx_error)?;
     if let Some(row) = outstanding {
-        let expires: DateTime<Utc> = row.try_get("expires_at").map_err(map_sqlx_error)?;
+        let expires: OffsetDateTime = row.try_get("expires_at").map_err(map_sqlx_error)?;
         if expires > now {
             if row
                 .try_get::<String, _>("ad_unit")
@@ -268,7 +268,7 @@ async fn complete_on(
         .map_err(map_sqlx_error)?
         .ok_or(RewardError::NotFound)?;
     if row
-        .try_get::<Option<DateTime<Utc>>, _>("cancelled_at")
+        .try_get::<Option<OffsetDateTime>, _>("cancelled_at")
         .map_err(map_sqlx_error)?
         .is_some()
     {
@@ -291,21 +291,21 @@ async fn complete_on(
             Err(invalid_reward("admob_intent_already_credited"))
         };
     }
-    let event = DateTime::from_timestamp_millis(callback.timestamp_ms)
+    let event = crate::shared::datetime::from_unix_millis(callback.timestamp_ms)
         .ok_or_else(|| invalid_reward("admob_timestamp_out_of_range"))?;
-    let created: DateTime<Utc> = row.try_get("created_at").map_err(map_sqlx_error)?;
-    let expires: DateTime<Utc> = row.try_get("expires_at").map_err(map_sqlx_error)?;
-    let now: DateTime<Utc> = row.try_get("database_now").map_err(map_sqlx_error)?;
-    if created.signed_duration_since(event) > TimeDelta::seconds(5) {
+    let created: OffsetDateTime = row.try_get("created_at").map_err(map_sqlx_error)?;
+    let expires: OffsetDateTime = row.try_get("expires_at").map_err(map_sqlx_error)?;
+    let now: OffsetDateTime = row.try_get("database_now").map_err(map_sqlx_error)?;
+    if crate::shared::datetime::signed_between(created, event) > SignedDuration::seconds(5) {
         return Err(invalid_reward("admob_event_before_intent"));
     }
     if event > expires {
         return Err(invalid_reward("admob_event_after_expiry"));
     }
-    if event.signed_duration_since(now) > TimeDelta::minutes(5) {
+    if crate::shared::datetime::signed_between(event, now) > SignedDuration::minutes(5) {
         return Err(invalid_reward("admob_event_in_future"));
     }
-    if now.signed_duration_since(expires) > TimeDelta::hours(24) {
+    if crate::shared::datetime::signed_between(now, expires) > SignedDuration::hours(24) {
         return Err(invalid_reward("admob_callback_too_late"));
     }
     let current_week = earned_in_current_week(event, now);
@@ -343,22 +343,34 @@ async fn complete_on(
     Ok(())
 }
 
-fn earned_in_current_week(event: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+fn earned_in_current_week(event: OffsetDateTime, now: OffsetDateTime) -> bool {
     // The caller already validated clock skew. A tolerated future timestamp
     // belongs to the week in which the proof actually arrived.
-    use chrono::Datelike as _;
-    event.min(now).iso_week() == now.iso_week()
+    start_of_utc_week(now).is_some_and(|start| event >= start.midnight().assume_utc())
 }
 
 #[cfg(test)]
 mod tests {
     use super::earned_in_current_week;
-    use chrono::{TimeDelta, TimeZone as _, Utc};
+    use time::SignedDuration;
+
+    #[test]
+    fn rewards_use_the_full_utc_week_across_calendar_years() {
+        let now = time::macros::datetime!(2030-01-01 01:00 UTC);
+        assert!(earned_in_current_week(
+            time::macros::datetime!(2029-12-31 00:00 UTC),
+            now
+        ));
+        assert!(!earned_in_current_week(
+            time::macros::datetime!(2029-01-01 00:00 UTC),
+            now
+        ));
+    }
 
     #[test]
     fn an_accepted_clock_skew_does_not_discard_a_reward_on_sunday() {
-        let monday = Utc.with_ymd_and_hms(2030, 1, 7, 0, 0, 0).unwrap();
-        let sunday = monday - TimeDelta::seconds(30);
+        let monday = time::macros::datetime!(2030-01-07 00:00:00 UTC);
+        let sunday = monday - SignedDuration::seconds(30);
         assert!(earned_in_current_week(monday, sunday));
         assert!(!earned_in_current_week(sunday, monday));
         assert!(earned_in_current_week(monday, monday));

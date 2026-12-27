@@ -274,7 +274,7 @@ async fn check_safety(
         .bind(phone).execute(&mut *connection).await?;
     drop(connection);
     let retention = PrivacyMaintenanceRepository::new(database.clone())
-        .run_as_leader(chrono::Utc::now(), 1000)
+        .run_as_leader(time::OffsetDateTime::now_utc(), 1000)
         .await?
         .expect("maintenance leader");
     assert_eq!(retention.expired_sms_attempts, 10);
@@ -451,7 +451,7 @@ async fn assert_mobile_queue(database: &Database) -> Result<(), Box<dyn std::err
         .bind(next).execute(&mut *database.acquire().await?).await?;
     assert!(store.pending(next).await?.is_none());
     let retention = PrivacyMaintenanceRepository::new(database.clone())
-        .run_as_leader(chrono::Utc::now(), 1000)
+        .run_as_leader(time::OffsetDateTime::now_utc(), 1000)
         .await?
         .expect("maintenance leader");
     assert_eq!(retention.expired_mobile_otp_requests, 1);

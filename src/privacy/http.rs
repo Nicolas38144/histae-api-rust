@@ -46,9 +46,9 @@ struct BlockQuery {
     cursor: Option<String>,
 }
 
-fn block_cursor(raw: &str) -> Option<(chrono::DateTime<chrono::Utc>, Uuid)> {
+fn block_cursor(raw: &str) -> Option<(time::OffsetDateTime, Uuid)> {
     let (time, id) = raw.split_once(':')?;
-    let at = chrono::DateTime::from_timestamp_micros(time.parse().ok()?)?;
+    let at = crate::shared::datetime::from_unix_micros(time.parse().ok()?)?;
     Some((at, canonical_uuid(id)?))
 }
 

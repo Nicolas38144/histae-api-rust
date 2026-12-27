@@ -8,12 +8,12 @@ use std::sync::Arc;
 use super::domain::NotificationType;
 use crate::config::{PushConfig, PushProvider};
 use crate::shared::clock::{Clock, SystemClock};
-use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use futures_util::StreamExt as _;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use reqwest::{Client, StatusCode};
 use serde::Serialize;
 use serde_json::{Value, json};
+use time::{OffsetDateTime, SignedDuration};
 use tokio::sync::Mutex;
 use url::Url;
 
@@ -43,7 +43,7 @@ pub struct PushMessage<'a> {
     pub data: BTreeMap<String, String>,
     pub language: Language,
     pub firstname: Option<&'a str>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 pub type PushFuture<'a> =
@@ -173,7 +173,7 @@ struct PushInner {
 
 struct AccessToken {
     value: String,
-    expires_at: DateTime<Utc>,
+    expires_at: OffsetDateTime,
 }
 
 impl PushService {
@@ -212,10 +212,10 @@ impl PushService {
         let access_token = self.google_access_token().await?;
         let now = self.inner.clock.now();
         let delivery_deadline = message.expires_at.min(
-            now.checked_add_signed(ChronoDuration::days(1))
+            now.checked_add(SignedDuration::days(1))
                 .ok_or(PushDeliveryError)?,
         );
-        let ttl = delivery_deadline.signed_duration_since(now).num_seconds();
+        let ttl = crate::shared::datetime::signed_between(delivery_deadline, now).whole_seconds();
         if ttl <= 0 {
             return Ok(PushOutcome::Completed);
         }
@@ -232,7 +232,7 @@ impl PushService {
                     "ttl": format!("{ttl}s"),
                     "notification": { "channel_id": message.kind.channel_id() }
                 },
-                "apns": { "headers": { "apns-expiration": delivery_deadline.timestamp().to_string() } },
+                "apns": { "headers": { "apns-expiration": delivery_deadline.unix_timestamp().to_string() } },
             }
         });
         let url = Url::parse(&format!(
@@ -263,7 +263,8 @@ impl PushService {
         let mut cache = self.inner.access_token.lock().await;
         let now = self.inner.clock.now();
         if let Some(token) = cache.as_ref()
-            && token.expires_at.signed_duration_since(now) > ChronoDuration::seconds(60)
+            && crate::shared::datetime::signed_between(token.expires_at, now)
+                > SignedDuration::seconds(60)
         {
             return Ok(token.value.clone());
         }
@@ -298,8 +299,8 @@ impl PushService {
             .get("expires_in")
             .and_then(Value::as_i64)
             .unwrap_or(3_600);
-        let ttl = ChronoDuration::try_seconds(expires_in).ok_or(PushDeliveryError)?;
-        let token_expiry = now.checked_add_signed(ttl).ok_or(PushDeliveryError)?;
+        let ttl = SignedDuration::seconds(expires_in);
+        let token_expiry = now.checked_add(ttl).ok_or(PushDeliveryError)?;
         *cache = Some(AccessToken {
             value: value.clone(),
             expires_at: token_expiry,
@@ -324,15 +325,15 @@ struct OAuthClaims<'a> {
 }
 
 pub trait OAuthAssertionSigner: Send + Sync {
-    fn sign(&self, config: &PushConfig, now: DateTime<Utc>) -> Result<String, PushDeliveryError>;
+    fn sign(&self, config: &PushConfig, now: OffsetDateTime) -> Result<String, PushDeliveryError>;
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RsaOAuthAssertionSigner;
 
 impl OAuthAssertionSigner for RsaOAuthAssertionSigner {
-    fn sign(&self, config: &PushConfig, now: DateTime<Utc>) -> Result<String, PushDeliveryError> {
-        let issued_at = now.timestamp();
+    fn sign(&self, config: &PushConfig, now: OffsetDateTime) -> Result<String, PushDeliveryError> {
+        let issued_at = now.unix_timestamp();
         let expires_at = issued_at.checked_add(3_600).ok_or(PushDeliveryError)?;
         let claims = OAuthClaims {
             iss: &config.client_email,
@@ -365,23 +366,23 @@ fn encode_path_segment(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::config::SecretString;
-    use chrono::TimeZone as _;
+
     use std::sync::Mutex as StdMutex;
 
-    fn fixture_message(kind: NotificationType, now: DateTime<Utc>) -> PushMessage<'static> {
+    fn fixture_message(kind: NotificationType, now: OffsetDateTime) -> PushMessage<'static> {
         PushMessage {
             token: "generated-token",
             kind,
             data: BTreeMap::new(),
             language: Language::Fr,
             firstname: None,
-            expires_at: now + ChronoDuration::days(1),
+            expires_at: now + SignedDuration::days(1),
         }
     }
 
-    struct FixedClock(DateTime<Utc>);
+    struct FixedClock(OffsetDateTime);
     impl Clock for FixedClock {
-        fn now(&self) -> DateTime<Utc> {
+        fn now(&self) -> OffsetDateTime {
             self.0
         }
     }
@@ -391,7 +392,7 @@ mod tests {
         fn sign(
             &self,
             _config: &PushConfig,
-            _now: DateTime<Utc>,
+            _now: OffsetDateTime,
         ) -> Result<String, PushDeliveryError> {
             Ok("generated-assertion".to_owned())
         }
@@ -475,7 +476,7 @@ mod tests {
         config.private_key = SecretString::new(
             String::from_utf8(key.private_key_to_pem_pkcs8().expect("PEM")).expect("UTF-8"),
         );
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let assertion = RsaOAuthAssertionSigner
             .sign(&config, now)
             .expect("OAuth signature");
@@ -486,8 +487,8 @@ mod tests {
         validation.set_issuer(&[config.client_email.as_str()]);
         let verified = decode::<Value>(&assertion, &public, &validation).expect("valid assertion");
         assert_eq!(verified.claims["scope"], OAUTH_SCOPE);
-        assert_eq!(verified.claims["iat"], now.timestamp());
-        assert_eq!(verified.claims["exp"], now.timestamp() + 3_600);
+        assert_eq!(verified.claims["iat"], now.unix_timestamp());
+        assert_eq!(verified.claims["exp"], now.unix_timestamp() + 3_600);
     }
 
     #[tokio::test]
@@ -497,10 +498,13 @@ mod tests {
             config(PushProvider::Disabled),
             transport.clone(),
             Arc::new(Signer),
-            Arc::new(FixedClock(Utc::now())),
+            Arc::new(FixedClock(OffsetDateTime::now_utc())),
         );
         service
-            .send(fixture_message(NotificationType::NewMessage, Utc::now()))
+            .send(fixture_message(
+                NotificationType::NewMessage,
+                OffsetDateTime::now_utc(),
+            ))
             .await
             .unwrap_or_else(|_| unreachable!());
         assert!(
@@ -528,11 +532,14 @@ mod tests {
                 config(PushProvider::Fcm),
                 transport.clone(),
                 Arc::new(Signer),
-                Arc::new(FixedClock(Utc::now())),
+                Arc::new(FixedClock(OffsetDateTime::now_utc())),
             );
             assert_eq!(
                 service
-                    .send(fixture_message(NotificationType::NewMessage, Utc::now()))
+                    .send(fixture_message(
+                        NotificationType::NewMessage,
+                        OffsetDateTime::now_utc()
+                    ))
                     .await,
                 Err(PushDeliveryError)
             );
@@ -556,10 +563,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|_| unreachable!())
             .extend([response(200, json!({})), response(200, json!({}))]);
-        let now = Utc
-            .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-            .single()
-            .unwrap_or_else(|| unreachable!());
+        let now = time::macros::datetime!(2030-01-01 00:00:00 UTC);
         let service = PushService::with_dependencies(
             config(PushProvider::Fcm),
             transport.clone(),
@@ -636,10 +640,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|_| unreachable!())
             .push(response(200, json!({})));
-        let now = Utc
-            .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-            .single()
-            .unwrap_or_else(|| unreachable!());
+        let now = time::macros::datetime!(2030-01-01 00:00:00 UTC);
         let service = PushService::with_dependencies(
             config(PushProvider::Fcm),
             transport.clone(),
@@ -656,7 +657,7 @@ mod tests {
         service
             .send(PushMessage {
                 firstname: Some("Lucas"),
-                expires_at: now + ChronoDuration::minutes(10),
+                expires_at: now + SignedDuration::minutes(10),
                 data,
                 ..fixture_message(NotificationType::ContinuationRequested, now)
             })
@@ -694,8 +695,8 @@ mod tests {
                 .pointer("/message/apns/headers/apns-expiration")
                 .and_then(Value::as_str),
             Some(
-                (now + ChronoDuration::minutes(10))
-                    .timestamp()
+                (now + SignedDuration::minutes(10))
+                    .unix_timestamp()
                     .to_string()
                     .as_str()
             )
@@ -705,7 +706,7 @@ mod tests {
     #[tokio::test]
     async fn expired_alerts_are_acknowledged_without_oauth_or_provider_calls() {
         let transport = Arc::new(Transport::default());
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let service = PushService::with_dependencies(
             config(PushProvider::Fcm),
             transport.clone(),
@@ -757,11 +758,14 @@ mod tests {
             config(PushProvider::Fcm),
             transport,
             Arc::new(Signer),
-            Arc::new(FixedClock(Utc::now())),
+            Arc::new(FixedClock(OffsetDateTime::now_utc())),
         );
         assert_eq!(
             service
-                .send(fixture_message(NotificationType::NewMatch, Utc::now()))
+                .send(fixture_message(
+                    NotificationType::NewMatch,
+                    OffsetDateTime::now_utc()
+                ))
                 .await,
             Ok(PushOutcome::Unregistered)
         );
@@ -787,11 +791,14 @@ mod tests {
             config(PushProvider::Fcm),
             transport,
             Arc::new(Signer),
-            Arc::new(FixedClock(Utc::now())),
+            Arc::new(FixedClock(OffsetDateTime::now_utc())),
         );
         assert_eq!(
             service
-                .send(fixture_message(NotificationType::NewMatch, Utc::now()))
+                .send(fixture_message(
+                    NotificationType::NewMatch,
+                    OffsetDateTime::now_utc()
+                ))
                 .await,
             Err(PushDeliveryError)
         );
@@ -817,16 +824,22 @@ mod tests {
             config(PushProvider::Fcm),
             transport.clone(),
             Arc::new(Signer),
-            Arc::new(FixedClock(Utc::now())),
+            Arc::new(FixedClock(OffsetDateTime::now_utc())),
         );
         assert_eq!(
             service
-                .send(fixture_message(NotificationType::NewMatch, Utc::now()))
+                .send(fixture_message(
+                    NotificationType::NewMatch,
+                    OffsetDateTime::now_utc()
+                ))
                 .await,
             Err(PushDeliveryError)
         );
         service
-            .send(fixture_message(NotificationType::NewMatch, Utc::now()))
+            .send(fixture_message(
+                NotificationType::NewMatch,
+                OffsetDateTime::now_utc(),
+            ))
             .await
             .unwrap_or_else(|_| unreachable!());
         assert_eq!(

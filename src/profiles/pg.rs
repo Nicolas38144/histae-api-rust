@@ -2,9 +2,9 @@
 mod content;
 
 use crate::identity::mobile::MobileActor;
-use chrono::NaiveDate;
 use serde_json::Value;
 use sqlx::{PgConnection, Row as _};
+use time::Date;
 use uuid::Uuid;
 
 use super::domain::{
@@ -198,7 +198,7 @@ impl PgProfileRepository {
 impl ProfileStore for PgProfileRepository {
     fn publications(&self) -> ProfileStoreFuture<'_, Vec<PublishedEdition>> {
         Box::pin(async move {
-            let rows = sqlx::query_as::<_, (String, String, Option<NaiveDate>, sqlx::types::Json<Vec<LegalTranslation>>)>(
+            let rows = sqlx::query_as::<_, (String, String, Option<Date>, sqlx::types::Json<Vec<LegalTranslation>>)>(
                 "SELECT p.consent_type,p.document_version,p.document_date,coalesce((SELECT jsonb_agg(jsonb_build_object('language',t.document_language,'url',t.document_url,'sha256',t.document_sha256) ORDER BY t.document_language)
                     FROM public.legal_translation t WHERE t.consent_type=p.consent_type AND t.document_version=p.document_version),'[]'::jsonb) FROM public.legal_publication p",
             )
@@ -351,17 +351,15 @@ impl ProfileStore for PgProfileRepository {
                         if lock != WriteOutcome::Updated {
                             return Ok(lock);
                         }
-                        let current = sqlx::query_as::<
-                            _,
-                            (String, NaiveDate, Option<String>, Option<String>),
-                        >(
-                            "SELECT firstname, birthdate, sex, bio FROM user_profile
+                        let current =
+                            sqlx::query_as::<_, (String, Date, Option<String>, Option<String>)>(
+                                "SELECT firstname, birthdate, sex, bio FROM user_profile
                              WHERE user_id = $1 FOR UPDATE",
-                        )
-                        .bind(user_id)
-                        .fetch_optional(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
+                            )
+                            .bind(user_id)
+                            .fetch_optional(&mut *connection)
+                            .await
+                            .map_err(map_sqlx_error)?;
                         if let Some((firstname, birthdate, sex, _)) = &current
                             && (firstname != &input.firstname
                                 || *birthdate != input.birthdate
@@ -813,7 +811,7 @@ fn profile_from_row(row: sqlx::postgres::PgRow) -> Result<ProfileRecord, Databas
         user_id: row.try_get("user_id").map_err(map_sqlx_error)?,
         firstname: row.try_get("firstname").map_err(map_sqlx_error)?,
         birthdate: row
-            .try_get::<NaiveDate, _>("birthdate")
+            .try_get::<Date, _>("birthdate")
             .map_err(map_sqlx_error)?,
         sex,
         sex_locked: row.try_get("sex_locked").map_err(map_sqlx_error)?,

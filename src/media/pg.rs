@@ -297,7 +297,7 @@ impl PhotoStore for PgPhotoRepository {
 impl PhotoMaintenanceStore for PgPhotoRepository {
     fn purge_expired_upload_requests(
         &self,
-        before: chrono::DateTime<chrono::Utc>,
+        before: time::OffsetDateTime,
         limit: u32,
     ) -> PhotoMaintenanceFuture<'_, u64> {
         Box::pin(async move {
@@ -320,9 +320,9 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
 
     fn claim_cleanup_batch(
         &self,
-        now: chrono::DateTime<chrono::Utc>,
-        stale_before: chrono::DateTime<chrono::Utc>,
-        retry_before: chrono::DateTime<chrono::Utc>,
+        now: time::OffsetDateTime,
+        stale_before: time::OffsetDateTime,
+        retry_before: time::OffsetDateTime,
         limit: u32,
     ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>> {
         Box::pin(async move {

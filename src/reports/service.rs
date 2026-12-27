@@ -1,8 +1,8 @@
 use crate::shared::cursor;
 use std::sync::Arc;
 
-use chrono::Utc;
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::domain::{PageCursor, PublicReport, ReportReason, ReportRecord, ReportStatus};
@@ -89,7 +89,7 @@ impl ReportService {
                 .filter(|value| !value.is_empty())
                 .map(str::to_owned),
             status: ReportStatus::Pending,
-            created_at: Utc::now(),
+            created_at: OffsetDateTime::now_utc(),
             resolved_at: None,
         };
         match self.store.create(report.clone()).await {
@@ -170,8 +170,6 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, ReportError>
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-
-    use chrono::TimeZone as _;
 
     use super::*;
     use crate::reports::domain::CursorReportRow;
@@ -321,10 +319,8 @@ mod tests {
         assert_eq!(decoded.id, id);
         assert_eq!(
             decoded.at,
-            Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-                .single()
-                .unwrap_or_else(|| unreachable!())
-                + chrono::TimeDelta::microseconds(123_456)
+            time::macros::datetime!(2030-01-01 00:00:00 UTC)
+                + time::SignedDuration::microseconds(123_456)
         );
     }
 }

@@ -87,8 +87,13 @@ impl PrivacyService {
         let limit = usize::from(page.limit);
         let cursor = if rows.len() > limit {
             rows.truncate(limit);
-            rows.last()
-                .map(|row| format!("{}:{}", row.blocked_at.timestamp_micros(), row.user_id))
+            rows.last().map(|row| {
+                format!(
+                    "{}:{}",
+                    crate::shared::datetime::unix_micros(row.blocked_at),
+                    row.user_id
+                )
+            })
         } else {
             None
         };

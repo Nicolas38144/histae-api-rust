@@ -14,7 +14,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::infra::postgres_locks::AccountActivityPool;
@@ -29,6 +28,7 @@ use histae_api_rust::privacy::erasure::{
     AccountDeletionError, AccountDeletionService, ErasureService, ErasureStepError,
 };
 use histae_api_rust::shared::clock::Clock;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -117,10 +117,10 @@ async fn cleanup(database: &Database, users: &[Uuid]) -> Result<(), DatabaseErro
 }
 
 #[derive(Clone)]
-struct FixedClock(DateTime<Utc>);
+struct FixedClock(OffsetDateTime);
 
 impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> OffsetDateTime {
         self.0
     }
 }
@@ -223,7 +223,7 @@ async fn token_acceptance_and_checkpointed_erasure_are_atomic_and_resumable()
     insert_account(&database, other_id).await?;
 
     let result: Result<(), Box<dyn std::error::Error>> = async {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let repository = Arc::new(PgErasureRepository::new(database.clone()));
         let deletion = AccountDeletionService::new(
             repository.clone(),
@@ -254,7 +254,7 @@ async fn token_acceptance_and_checkpointed_erasure_are_atomic_and_resumable()
         assert_ne!(stored_hash, active.confirmation_token);
         assert!(!stored_hash.contains(':'));
 
-        let swiped_at = Utc::now();
+        let swiped_at = OffsetDateTime::now_utc();
         sqlx::query(
             "INSERT INTO swipe_decision
                (actor_id, target_id, decision, swiped_at, expires_at)
@@ -411,7 +411,11 @@ async fn token_acceptance_and_checkpointed_erasure_are_atomic_and_resumable()
         assert_eq!(deleted_objects.load(Ordering::Relaxed), 1);
 
         let outbox = PgOutboxRepository::new(worker_database.clone());
-        assert!(outbox.complete(event_id, worker_id, Utc::now()).await?);
+        assert!(
+            outbox
+                .complete(event_id, worker_id, OffsetDateTime::now_utc())
+                .await?
+        );
         let event_status: String =
             sqlx::query_scalar("SELECT status FROM outbox_event WHERE id = $1")
                 .bind(event_id)

@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{TimeZone as _, Utc};
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::identity::admin_role::AdminRole;
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
@@ -333,14 +332,8 @@ async fn preserves_operator_safety_leadership_and_bounded_cleanup()
         assert!(audits.contains(&("retry".to_owned(), "Dépendance rétablie".to_owned())));
         drop(connection);
 
-        let maintenance_now = Utc
-            .with_ymd_and_hms(1961, 1, 2, 0, 0, 0)
-            .single()
-            .ok_or(FixtureError("maintenance_now"))?;
-        let old = Utc
-            .with_ymd_and_hms(1960, 1, 1, 0, 0, 0)
-            .single()
-            .ok_or(FixtureError("old_timestamp"))?;
+        let maintenance_now = time::macros::datetime!(1961-01-02 00:00:00 UTC);
+        let old = time::macros::datetime!(1960-01-01 00:00:00 UTC);
         let mut connection = database.acquire().await?;
         sqlx::query(
             "INSERT INTO match_init
@@ -405,7 +398,7 @@ async fn preserves_operator_safety_leadership_and_bounded_cleanup()
         .bind(reminder_match)
         .bind(user1)
         .bind(reminder_peer)
-        .bind(maintenance_now + chrono::TimeDelta::hours(1))
+        .bind(maintenance_now + time::SignedDuration::hours(1))
         .execute(&mut *connection)
         .await?;
 

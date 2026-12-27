@@ -5,8 +5,8 @@ use super::{
     store::{AdminMetricsStore, MetricsFuture},
 };
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
-use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::{Row, postgres::PgRow, types::Json};
+use time::{OffsetDateTime, SignedDuration};
 
 #[derive(Clone)]
 pub struct PgAdminMetricsRepository {
@@ -40,8 +40,8 @@ impl PgAdminMetricsRepository {
         let row = sqlx::query(METRICS.as_str())
             .bind(period.as_str())
             .bind(
-                Utc::now()
-                    .checked_sub_signed(TimeDelta::minutes(30))
+                OffsetDateTime::now_utc()
+                    .checked_sub(SignedDuration::minutes(30))
                     .ok_or(DatabaseError::QueryFailed)?,
             )
             .fetch_one(self.database.pool())
@@ -117,7 +117,7 @@ fn revenue_from_row(row: &PgRow, period: RevenuePeriod) -> Result<AdminRevenue, 
     Ok(AdminRevenue {
         period,
         period_start: row
-            .try_get::<Option<DateTime<Utc>>, _>("period_start")
+            .try_get::<Option<OffsetDateTime>, _>("period_start")
             .map_err(map_sqlx_error)?,
         period_end: row.try_get("period_end").map_err(map_sqlx_error)?,
         premium_subscriptions: row

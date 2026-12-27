@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
@@ -12,9 +12,9 @@ use crate::operations::logging;
 type MaintenanceSnapshotRow = (
     String,
     String,
-    DateTime<Utc>,
-    Option<DateTime<Utc>>,
-    Option<DateTime<Utc>>,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+    Option<OffsetDateTime>,
     Option<i32>,
     i64,
     i32,
@@ -91,9 +91,9 @@ pub struct MaintenanceProgress {
 pub struct MaintenanceSnapshot {
     pub job_name: MaintenanceJobName,
     pub status: MaintenanceStatus,
-    pub started_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
-    pub last_succeeded_at: Option<DateTime<Utc>>,
+    pub started_at: OffsetDateTime,
+    pub finished_at: Option<OffsetDateTime>,
+    pub last_succeeded_at: Option<OffsetDateTime>,
     pub duration_ms: Option<u32>,
     pub processed_count: u64,
     pub batch_count: u32,
@@ -106,7 +106,7 @@ pub struct MaintenanceFinish {
     pub job_name: MaintenanceJobName,
     pub run_id: Uuid,
     pub status: MaintenanceStatus,
-    pub finished_at: DateTime<Utc>,
+    pub finished_at: OffsetDateTime,
     pub duration_ms: u32,
     pub progress: MaintenanceProgress,
     pub error_code: Option<String>,
@@ -120,7 +120,7 @@ pub trait MaintenanceStatusStore: Send + Sync {
         &'a self,
         job_name: MaintenanceJobName,
         run_id: Uuid,
-        started_at: DateTime<Utc>,
+        started_at: OffsetDateTime,
     ) -> MaintenanceFuture<'a>;
 
     fn finish<'a>(&'a self, finish: MaintenanceFinish) -> MaintenanceFuture<'a>;
@@ -155,7 +155,7 @@ impl MaintenanceStatusStore for PgMaintenanceStatusRepository {
         &'a self,
         job_name: MaintenanceJobName,
         run_id: Uuid,
-        started_at: DateTime<Utc>,
+        started_at: OffsetDateTime,
     ) -> MaintenanceFuture<'a> {
         Box::pin(async move {
             sqlx::query(
@@ -239,7 +239,7 @@ impl MaintenanceTracker {
             tracing::warn!(target:"histae",message="maintenance_tracking_id_unavailable");
             return work.await;
         };
-        let started_at = Utc::now();
+        let started_at = OffsetDateTime::now_utc();
         let timer = Instant::now();
         self.record(self.store.start(job_name, run_id, started_at))
             .await;
@@ -300,7 +300,7 @@ impl MaintenanceTracker {
             job_name,
             run_id,
             status,
-            finished_at: Utc::now(),
+            finished_at: OffsetDateTime::now_utc(),
             duration_ms,
             progress,
             error_code,
@@ -362,7 +362,7 @@ mod tests {
             &'a self,
             job_name: MaintenanceJobName,
             run_id: Uuid,
-            _started_at: DateTime<Utc>,
+            _started_at: OffsetDateTime,
         ) -> MaintenanceFuture<'a> {
             Box::pin(async move {
                 if self.fail_writes {

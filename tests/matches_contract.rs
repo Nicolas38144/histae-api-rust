@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{DateTime, TimeZone as _, Utc};
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -37,6 +36,7 @@ use histae_api_rust::profiles::domain::Sex;
 use histae_api_rust::profiles::service::{ProfilePhotoUrlFuture, ProfilePhotoUrlProvider};
 use histae_api_rust::shared::clock::Clock;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -291,7 +291,7 @@ impl MatchStore for FakeMatchStore {
     fn quota_snapshot(
         &self,
         _user_id: Uuid,
-        _now: DateTime<Utc>,
+        _now: OffsetDateTime,
     ) -> MatchStoreFuture<'_, histae_api_rust::matches::domain::ContinuationQuota> {
         Box::pin(async move {
             let state = self
@@ -418,10 +418,10 @@ impl ProfilePhotoUrlProvider for PhotoUrls {
 }
 
 #[derive(Clone, Copy)]
-struct FixedClock(DateTime<Utc>);
+struct FixedClock(OffsetDateTime);
 
 impl Clock for FixedClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> OffsetDateTime {
         self.0
     }
 }
@@ -430,20 +430,14 @@ fn row() -> UserMatchRow {
     let match_id = Uuid::new_v4();
     let other_user_id = Uuid::new_v4();
     let message_id = Uuid::new_v4();
-    let created_at = Utc
-        .with_ymd_and_hms(2030, 1, 1, 12, 0, 0)
-        .single()
-        .expect("date");
+    let created_at = time::macros::datetime!(2030-01-01 12:00:00 UTC);
     UserMatchRow {
         record: MatchRecord {
             id: match_id,
             user1_id: user_id().min(other_user_id),
             user2_id: user_id().max(other_user_id),
             status: MatchStatus::Active,
-            expires_at: Utc
-                .with_ymd_and_hms(2030, 1, 2, 12, 0, 0)
-                .single()
-                .expect("date"),
+            expires_at: time::macros::datetime!(2030-01-02 12:00:00 UTC),
             purge_after: None,
             continuation_initiator_id: None,
             created_at,
@@ -536,10 +530,7 @@ fn app_with_message_limit(
     let access_token = tokens
         .access_token(user_id(), session_id())
         .expect("access token");
-    let clock = Utc
-        .with_ymd_and_hms(2030, 1, 1, 12, 0, 0)
-        .single()
-        .expect("date");
+    let clock = time::macros::datetime!(2030-01-01 12:00:00 UTC);
     let service = MatchService::new(
         Arc::new(store.clone()),
         Arc::new(store),
@@ -1213,7 +1204,7 @@ async fn ending_a_match_publishes_only_one_status_event_to_both_participants() {
         Arc::new(store),
         Arc::new(PhotoUrls),
         Arc::new(MobileDeliveryService::new(realtime)),
-        Arc::new(FixedClock(Utc::now())),
+        Arc::new(FixedClock(OffsetDateTime::now_utc())),
     );
     service
         .end(match_id, actor(participants[0]))
@@ -1257,7 +1248,7 @@ async fn continuation_choices_stay_private_and_confirmed_retries_do_not_repeat_e
         Arc::new(store.clone()),
         Arc::new(PhotoUrls),
         Arc::new(MobileDeliveryService::new(realtime)),
-        Arc::new(FixedClock(Utc::now())),
+        Arc::new(FixedClock(OffsetDateTime::now_utc())),
     );
     store.state.lock().expect("state").continuation = ContinuationResult::Pending;
     assert!(
@@ -1329,11 +1320,11 @@ async fn list_projects_elapsed_windows_before_maintenance_runs() {
     let store = FakeMatchStore::new(row);
     for (now, status) in [
         (
-            initial_deadline + chrono::TimeDelta::hours(1),
+            initial_deadline + time::SignedDuration::hours(1),
             MatchStatus::AwaitingContinuation,
         ),
         (
-            initial_deadline + chrono::TimeDelta::hours(25),
+            initial_deadline + time::SignedDuration::hours(25),
             MatchStatus::Expired,
         ),
     ] {
@@ -1349,8 +1340,9 @@ async fn list_projects_elapsed_windows_before_maintenance_runs() {
         assert_eq!(page.items[0].status, status);
         assert_eq!(
             page.items[0].expires_at,
-            (initial_deadline + chrono::TimeDelta::hours(24))
-                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            histae_api_rust::shared::datetime::wire_millis(
+                initial_deadline + time::SignedDuration::hours(24)
+            )
         );
     }
 }
@@ -1360,17 +1352,17 @@ async fn list_uses_the_injected_clock_to_project_confirmed_inactivity() {
     let mut row = row();
     row.record.status = MatchStatus::Confirmed;
     let now = row.record.created_at;
-    row.record.expires_at = now + chrono::TimeDelta::days(30);
+    row.record.expires_at = now + time::SignedDuration::days(30);
     let deadline = row.record.expires_at;
     let store = FakeMatchStore::new(row);
 
     for (at, archived) in [
         (
-            now + chrono::TimeDelta::days(10) - chrono::TimeDelta::microseconds(1),
+            now + time::SignedDuration::days(10) - time::SignedDuration::microseconds(1),
             false,
         ),
-        (now + chrono::TimeDelta::days(10), true),
-        (now + chrono::TimeDelta::days(23), true),
+        (now + time::SignedDuration::days(10), true),
+        (now + time::SignedDuration::days(23), true),
     ] {
         let service = MatchService::new(
             Arc::new(store.clone()),
@@ -1384,7 +1376,7 @@ async fn list_uses_the_injected_clock_to_project_confirmed_inactivity() {
         assert_eq!(page.items[0].status, MatchStatus::Confirmed);
         assert_eq!(
             page.items[0].inactivity_expires_at,
-            Some(deadline.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+            Some(histae_api_rust::shared::datetime::wire_millis(deadline))
         );
         let payload = serde_json::to_value(&page.items[0]).expect("public match");
         assert!(payload.get("user1_id").is_none());

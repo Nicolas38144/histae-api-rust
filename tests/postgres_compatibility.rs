@@ -6,7 +6,6 @@ use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, Utc};
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{
     Database, DatabaseError, duration_setting, map_sqlx_error, verify_schema_compatibility_on,
@@ -15,12 +14,13 @@ use rust_decimal::Decimal;
 use serde_json::json;
 use sqlx::Acquire;
 use sqlx::types::Json;
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 type TypeProbeRow = (
     Uuid,
-    NaiveDate,
-    DateTime<Utc>,
+    Date,
+    OffsetDateTime,
     Decimal,
     i64,
     Json<serde_json::Value>,
@@ -117,12 +117,17 @@ async fn reads_the_existing_schema_types_and_transaction_protocol()
 
     // An out-of-range timestamp must fail decoding without panicking or
     // invalidating the connection for the next query.
-    for sentinel in ["infinity", "-infinity"] {
-        let result = sqlx::query_scalar::<_, DateTime<Utc>>("SELECT $1::text::timestamptz")
+    for sentinel in ["infinity", "-infinity", "10000-01-01"] {
+        let result = sqlx::query_scalar::<_, OffsetDateTime>("SELECT $1::text::timestamptz")
             .bind(sentinel)
             .fetch_one(&mut *connection)
             .await;
         assert!(matches!(result, Err(sqlx::Error::ColumnDecode { .. })));
+        let date = sqlx::query_scalar::<_, Date>("SELECT $1::text::date")
+            .bind(sentinel)
+            .fetch_one(&mut *connection)
+            .await;
+        assert!(matches!(date, Err(sqlx::Error::ColumnDecode { .. })));
     }
 
     let schema = format!("schema_probe_{}", Uuid::new_v4().simple());
@@ -154,8 +159,9 @@ async fn reads_the_existing_schema_types_and_transaction_protocol()
     schema_result?;
 
     let identifier = Uuid::new_v4();
-    let calendar_date = NaiveDate::parse_from_str("2000-02-29", "%Y-%m-%d")?;
-    let instant = DateTime::parse_from_rfc3339("2026-09-20T12:34:56.123456Z")?.with_timezone(&Utc);
+    let calendar_date = histae_api_rust::shared::datetime::parse_date("2000-02-29")?;
+    let instant =
+        histae_api_rust::shared::datetime::parse_timestamp("2026-09-20T12:34:56.123456Z")?;
     let numeric = Decimal::from_str("48.856613")?;
     let counter = 9_007_199_254_740_991_i64;
     let payload = Json(json!({ "status": "pending", "attempt": 1 }));

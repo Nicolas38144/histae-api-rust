@@ -4,7 +4,6 @@ use crate::{
     infra::postgres::DatabaseError,
     shared::text::{FREE_TEXT_MAX_CHARS, javascript_trim},
 };
-use chrono::{DateTime, SecondsFormat, Utc};
 use std::{fmt, sync::Arc};
 use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
@@ -155,10 +154,9 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<DeadLetterCursor>, Outbox
 }
 
 fn encode_cursor(at: &str, id: Uuid) -> Result<String, OutboxAdminError> {
-    let timestamp = DateTime::parse_from_rfc3339(at)
-        .map_err(|_| OutboxAdminError::InvalidCursor)?
-        .with_timezone(&Utc)
-        .to_rfc3339_opts(SecondsFormat::Millis, true);
+    let timestamp = crate::shared::datetime::parse_timestamp(at)
+        .map(crate::shared::datetime::wire_millis)
+        .map_err(|_| OutboxAdminError::InvalidCursor)?;
     cursor::encode(&timestamp, id).map_err(|_| OutboxAdminError::InvalidCursor)
 }
 
@@ -237,7 +235,7 @@ mod tests {
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());
         assert_eq!(decoded.id, id);
-        assert_eq!(decoded.at.timestamp_subsec_millis(), 123);
+        assert_eq!(decoded.at.millisecond(), 123);
         assert_eq!(
             normalize_reason("  Stockage re\u{301}tabli  "),
             Ok("Stockage rétabli".to_owned())

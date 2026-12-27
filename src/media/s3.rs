@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit as _, Mac};
 use reqwest::{Client, Method, StatusCode};
 use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
 use tokio::time::{Instant, timeout_at};
 use url::Url;
 
@@ -107,7 +107,7 @@ impl S3ObjectStorage {
         cache_control: Option<&str>,
     ) -> Result<(), ObjectStorageError> {
         let url = self.object_url(key)?;
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let payload_hash = hex(&Sha256::digest(body));
         let mut headers = BTreeMap::new();
         if let Some(value) = cache_control {
@@ -118,7 +118,7 @@ impl S3ObjectStorage {
         }
         headers.insert("host", authority(&url)?);
         headers.insert("x-amz-content-sha256", payload_hash.clone());
-        headers.insert("x-amz-date", now.format("%Y%m%dT%H%M%SZ").to_string());
+        headers.insert("x-amz-date", amz_timestamp(now)?);
         let authorization = self.authorization(&method, &url, &headers, &payload_hash, now)?;
 
         let deadline = Instant::now()
@@ -158,7 +158,7 @@ impl S3ObjectStorage {
         url: &Url,
         headers: &BTreeMap<&str, String>,
         payload_hash: &str,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<String, ObjectStorageError> {
         let signed_headers = headers.keys().copied().collect::<Vec<_>>().join(";");
         let canonical_headers = headers
@@ -174,11 +174,11 @@ impl S3ObjectStorage {
             signed_headers,
             payload_hash,
         );
-        let stamp = now.format("%Y%m%d").to_string();
+        let stamp = amz_date(now)?;
         let scope = format!("{stamp}/{}/s3/aws4_request", self.region);
         let string_to_sign = format!(
             "AWS4-HMAC-SHA256\n{}\n{}\n{}",
-            now.format("%Y%m%dT%H%M%SZ"),
+            amz_timestamp(now)?,
             scope,
             hex(&Sha256::digest(canonical.as_bytes())),
         );
@@ -194,14 +194,14 @@ impl S3ObjectStorage {
 
     fn presign(&self, key: &str, ttl_seconds: u32) -> Result<String, ObjectStorageError> {
         let mut url = self.object_url(Some(key))?;
-        let now = Utc::now();
-        let stamp = now.format("%Y%m%d").to_string();
+        let now = OffsetDateTime::now_utc();
+        let stamp = amz_date(now)?;
         let scope = format!("{stamp}/{}/s3/aws4_request", self.region);
         let host = authority(&url)?;
         let mut query = BTreeMap::new();
         query.insert("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_owned());
         query.insert("X-Amz-Credential", format!("{}/{}", self.access_key, scope));
-        query.insert("X-Amz-Date", now.format("%Y%m%dT%H%M%SZ").to_string());
+        query.insert("X-Amz-Date", amz_timestamp(now)?);
         query.insert("X-Amz-Expires", ttl_seconds.to_string());
         query.insert("X-Amz-SignedHeaders", "host".to_owned());
         // Signed override applies even to existing objects whose metadata still
@@ -223,7 +223,7 @@ impl S3ObjectStorage {
         );
         let string_to_sign = format!(
             "AWS4-HMAC-SHA256\n{}\n{}\n{}",
-            now.format("%Y%m%dT%H%M%SZ"),
+            amz_timestamp(now)?,
             scope,
             hex(&Sha256::digest(canonical.as_bytes())),
         );
@@ -328,6 +328,18 @@ fn hmac(key: &[u8], value: &[u8]) -> Result<Vec<u8>, ObjectStorageError> {
     let mut signer = Hmac::<Sha256>::new_from_slice(key).map_err(|_| ObjectStorageError)?;
     signer.update(value);
     Ok(signer.finalize().into_bytes().to_vec())
+}
+
+fn amz_date(now: OffsetDateTime) -> Result<String, ObjectStorageError> {
+    now.format(time::macros::format_description!("[year][month][day]"))
+        .map_err(|_| ObjectStorageError)
+}
+
+fn amz_timestamp(now: OffsetDateTime) -> Result<String, ObjectStorageError> {
+    now.format(time::macros::format_description!(
+        "[year][month][day]T[hour][minute][second]Z"
+    ))
+    .map_err(|_| ObjectStorageError)
 }
 
 #[cfg(test)]

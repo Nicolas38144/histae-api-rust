@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::profiles::domain::{ModerationReason, ModerationStatus};
@@ -22,8 +22,8 @@ pub struct ProcessingPhoto {
     pub object_key: String,
     pub idempotency_key: Uuid,
     pub request_sha256: [u8; 32],
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub expires_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

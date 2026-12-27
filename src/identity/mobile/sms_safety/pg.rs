@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{SmsControlError, SmsSafetyFuture, SmsSafetyStore, SmsSendRejection, SmsUsage};
@@ -36,7 +36,7 @@ impl SmsSafetyStore for PgSmsSafetyStore {
                 if let Err(reason)=crate::identity::mobile::phone_blocklist::pg::permit_on(connection,&phone_hash).await? {return Ok(Err(reason));}
                 sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 5459283))")
                     .bind(&phone_hash).execute(&mut *connection).await.map_err(map_sqlx_error)?;
-                let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+                let now: OffsetDateTime = sqlx::query_scalar("SELECT clock_timestamp()")
                     .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
                 let counts: (i64, i64) = sqlx::query_as(
                     "SELECT count(*) FILTER (WHERE reserved_at > $2 - interval '1 hour'), count(*)

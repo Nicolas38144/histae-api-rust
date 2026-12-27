@@ -47,7 +47,7 @@ impl FeedCursorCodec {
         let expires_at = self
             .clock
             .now()
-            .timestamp()
+            .unix_timestamp()
             .checked_add(TTL_SECONDS)
             .ok_or(DiscoveryError::Unavailable)?;
         // Fixed-length plaintext also hides the number of digits in the precise distance.
@@ -122,7 +122,7 @@ impl FeedCursorCodec {
                 .map_err(|_| DiscoveryError::InvalidCursor)?,
         );
         let cursor = DiscoveryCursor { distance_km, id };
-        if expires_at <= self.clock.now().timestamp() || !valid_cursor(cursor) {
+        if expires_at <= self.clock.now().unix_timestamp() || !valid_cursor(cursor) {
             return Err(DiscoveryError::InvalidCursor);
         }
         Ok(Some(cursor))
@@ -140,15 +140,16 @@ fn valid_cursor(cursor: DiscoveryCursor) -> bool {
 mod tests {
     use std::sync::atomic::{AtomicI64, Ordering};
 
-    use chrono::{DateTime, Utc};
+    use time::OffsetDateTime;
 
     use super::*;
 
     struct TestClock(AtomicI64);
 
     impl Clock for TestClock {
-        fn now(&self) -> DateTime<Utc> {
-            DateTime::from_timestamp(self.0.load(Ordering::SeqCst), 0).expect("test timestamp")
+        fn now(&self) -> OffsetDateTime {
+            OffsetDateTime::from_unix_timestamp(self.0.load(Ordering::SeqCst))
+                .expect("test timestamp")
         }
     }
 

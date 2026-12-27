@@ -1,7 +1,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::infra::postgres::DatabaseError;
@@ -22,7 +22,7 @@ pub struct NewChallenge {
     pub ceremony_state: Vec<u8>,
     pub user_id: Option<Uuid>,
     pub bootstrap_id: Option<Uuid>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: OffsetDateTime,
 }
 
 pub trait AdminAuthStore: Send + Sync {
@@ -108,6 +108,6 @@ pub trait AdminAuthStore: Send + Sync {
         user_id: Uuid,
         bootstrap_id: Uuid,
         secret_hash: [u8; 32],
-        expires_at: DateTime<Utc>,
+        expires_at: OffsetDateTime,
     ) -> AdminStoreFuture<'_, bool>;
 }

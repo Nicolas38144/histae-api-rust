@@ -382,7 +382,7 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, Administrati
 mod tests {
     use std::sync::Mutex;
 
-    use chrono::{DateTime, NaiveDate, TimeZone as _, Utc};
+    use time::OffsetDateTime;
 
     use super::*;
     use crate::administration::domain::{
@@ -557,12 +557,9 @@ mod tests {
             role: AdminUserRole::User,
             is_banned: false,
             banned_at: None,
-            created_at: Utc
-                .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-                .single()
-                .unwrap_or_else(|| unreachable!()),
+            created_at: time::macros::datetime!(2030-01-01 00:00:00 UTC),
             firstname: Some("Alice".to_owned()),
-            birthdate: NaiveDate::from_ymd_opt(1990, 1, 2),
+            birthdate: Some(time::macros::date!(1990 - 01 - 02)),
             sex: None,
             photo_object_key: Some(format!(
                 "profile-photos/{}/{}.webp",
@@ -598,19 +595,16 @@ mod tests {
 
     #[tokio::test]
     async fn admin_match_projection_uses_the_injected_clock() {
-        struct FixedClock(DateTime<Utc>);
+        struct FixedClock(OffsetDateTime);
 
         impl Clock for FixedClock {
-            fn now(&self) -> DateTime<Utc> {
+            fn now(&self) -> OffsetDateTime {
                 self.0
             }
         }
 
-        let now = Utc
-            .with_ymd_and_hms(2030, 1, 1, 12, 0, 0)
-            .single()
-            .expect("date");
-        let deadline = now + chrono::TimeDelta::days(20);
+        let now = time::macros::datetime!(2030-01-01 12:00:00 UTC);
+        let deadline = now + time::SignedDuration::days(20);
         let target = user();
         let store = FakeStore {
             user: target.clone(),
@@ -626,7 +620,7 @@ mod tests {
                     expires_at: deadline,
                     purge_after: None,
                     continuation_initiator_id: None,
-                    created_at: now - chrono::TimeDelta::days(10),
+                    created_at: now - time::SignedDuration::days(10),
                     last_message_at: None,
                 },
                 cursor_at: "2030-01-01T12:00:00.000000Z".to_owned(),
@@ -886,7 +880,7 @@ mod tests {
     #[tokio::test]
     async fn identity_corrections_keep_adult_validation_and_require_a_reason_for_every_admin() {
         let (service, store, _) = service(BanResult::Updated);
-        let adult = chrono::NaiveDate::from_ymd_opt(1990, 1, 1).expect("date");
+        let adult = time::macros::date!(1990 - 01 - 01);
         let correction = ProfileIdentityCorrection {
             expected_identity_revision: uuid::Uuid::new_v4(),
             firstname: "Alice".to_owned(),

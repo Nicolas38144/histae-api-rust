@@ -20,7 +20,7 @@ async fn push_deadlines_follow_match_and_recipient_session_and_replies_expire_wi
         let match_id = Uuid::new_v4();
         let request_id = Uuid::new_v4();
         let mut connection = database.acquire().await?;
-        let deadline: chrono::DateTime<Utc> = sqlx::query_scalar(
+        let deadline: time::OffsetDateTime = sqlx::query_scalar(
             "INSERT INTO match_init (id,user1_id,user2_id,status,expires_at)
              VALUES ($1,$2,$3,'active',clock_timestamp()+INTERVAL '10 minutes') RETURNING expires_at"
         ).bind(match_id).bind(users[0]).bind(users[1])
@@ -37,7 +37,7 @@ async fn push_deadlines_follow_match_and_recipient_session_and_replies_expire_wi
             .ok_or(FixtureError("deadline_match"))?.expires_at, deadline);
 
         let mut connection = database.acquire().await?;
-        let session_deadline: chrono::DateTime<Utc> = sqlx::query_scalar(
+        let session_deadline: time::OffsetDateTime = sqlx::query_scalar(
             "UPDATE refresh_token_family SET expires_at=clock_timestamp()+INTERVAL '1 minute'
              WHERE id=$1 RETURNING expires_at"
         ).bind(session_id).fetch_one(&mut *connection).await?;
@@ -154,7 +154,7 @@ async fn lifecycle_notifications_recheck_names_choices_reveals_replies_and_sessi
             .bind(match_id).bind(users[1]).execute(database.acquire().await?.as_mut()).await?;
         assert!(delivery.find_deliverable(continuation).await?.is_none(),
             "advertising choices from a previous week must not produce a push");
-        let week_end: chrono::DateTime<Utc> = sqlx::query_scalar(
+        let week_end: time::OffsetDateTime = sqlx::query_scalar(
             "UPDATE continuation_reservation
              SET week_start=date_trunc('week',clock_timestamp() AT TIME ZONE 'UTC')::date
              WHERE match_id=$1 AND user_id=$2
@@ -170,7 +170,7 @@ async fn lifecycle_notifications_recheck_names_choices_reveals_replies_and_sessi
         assert_eq!(delivery.find_deliverable(continuation).await?
             .ok_or(FixtureError("current advertising choice"))?.expires_at, week_end);
         let mut connection=database.acquire().await?;
-        let opened_deadline: chrono::DateTime<Utc> = sqlx::query_scalar(
+        let opened_deadline: time::OffsetDateTime = sqlx::query_scalar(
             "UPDATE refresh_token_family SET expires_at=clock_timestamp()+INTERVAL '5 minutes'
              WHERE id=$1 RETURNING expires_at"
         ).bind(sessions[1]).fetch_one(&mut *connection).await?;
@@ -191,7 +191,7 @@ async fn lifecycle_notifications_recheck_names_choices_reveals_replies_and_sessi
         sqlx::query("UPDATE match_init SET photo_reveal_version=2 WHERE id=$1").bind(match_id).execute(&mut *connection).await?;
         drop(connection);
         assert!(delivery.find_deliverable(reveal).await?.is_none(),"an old grant cannot revive after withdrawal and a new grant");
-        let deadline = Utc::now() + TimeDelta::hours(1);
+        let deadline = OffsetDateTime::now_utc() + SignedDuration::hours(1);
         let mut connection=database.acquire().await?;
         sqlx::query("UPDATE match_init SET status='active',expires_at=$2 WHERE id=$1").bind(match_id).bind(deadline).execute(&mut *connection).await?;
         sqlx::query("UPDATE match_state SET continued=false WHERE match_id=$1").bind(match_id).execute(&mut *connection).await?;

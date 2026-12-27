@@ -1,5 +1,6 @@
-use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use serde::{Deserialize, Serialize};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::matches::domain::{MatchRecord, MessageRecord, PublicMatch};
@@ -44,10 +45,10 @@ pub struct AdminUserRow {
     pub id: Uuid,
     pub role: AdminUserRole,
     pub is_banned: bool,
-    pub banned_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
+    pub banned_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
     pub firstname: Option<String>,
-    pub birthdate: Option<NaiveDate>,
+    pub birthdate: Option<Date>,
     pub sex: Option<Sex>,
     pub photo_object_key: Option<String>,
     pub plan: String,
@@ -65,7 +66,8 @@ pub struct AdminUser {
     pub banned_at: Option<String>,
     pub created_at: String,
     pub firstname: Option<String>,
-    pub birthdate: Option<NaiveDate>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_date")]
+    pub birthdate: Option<Date>,
     pub sex: Option<Sex>,
     pub photo: Option<String>,
     pub plan: String,
@@ -174,7 +176,7 @@ pub struct CursorMessageRow {
 
 #[derive(Clone, Debug)]
 pub struct PageCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
 }
 
@@ -205,7 +207,7 @@ pub enum PremiumGrantResult {
 pub struct ProfileIdentityCorrection {
     pub expected_identity_revision: Uuid,
     pub firstname: String,
-    pub birthdate: NaiveDate,
+    pub birthdate: Date,
     pub sex: Option<Sex>,
 }
 
@@ -216,8 +218,4 @@ pub enum IdentityCorrectionResult {
     NotFound,
     Forbidden,
     ConsentRequired,
-}
-
-pub fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }

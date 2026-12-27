@@ -7,7 +7,6 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use chrono::{DateTime, Utc};
 use histae_api_rust::config::{
     Environment, JwtConfig, LimitPolicy, SecretString, SmsConfig, SmsProvider, TrustProxy,
 };
@@ -48,6 +47,7 @@ use histae_api_rust::outbox::{
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde_json::{Value, json};
 use sha2::Sha256;
+use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -362,7 +362,7 @@ impl MobileSessionStore for FakeSessions {
                     .filter(|(row, _, _)| row.phone_hash == account.phone_hash)
                     .max_by_key(|(row, at, _)| (*at, row.id));
                 if !latest.is_some_and(|(row, at, _)| {
-                    row.registration && (now - *at).num_seconds() < row.ttl.as_secs() as i64
+                    row.registration && (now - *at).whole_seconds() < row.ttl.as_secs() as i64
                 }) {
                     return Ok(None);
                 }
@@ -437,19 +437,19 @@ impl MobileSessionStore for FakeSessions {
     }
 }
 
-type QueuedRequests = BTreeMap<Uuid, (NewOtpRequest, DateTime<Utc>, Option<Uuid>)>;
+type QueuedRequests = BTreeMap<Uuid, (NewOtpRequest, OffsetDateTime, Option<Uuid>)>;
 
 #[derive(Clone)]
 struct FakeRequests {
     rows: Arc<Mutex<QueuedRequests>>,
-    now: Arc<Mutex<DateTime<Utc>>>,
+    now: Arc<Mutex<OffsetDateTime>>,
 }
 
 impl Default for FakeRequests {
     fn default() -> Self {
         Self {
             rows: Arc::new(Mutex::new(BTreeMap::new())),
-            now: Arc::new(Mutex::new(Utc::now())),
+            now: Arc::new(Mutex::new(OffsetDateTime::now_utc())),
         }
     }
 }
@@ -478,7 +478,7 @@ impl OtpRequestStore for FakeRequests {
                 {
                     return Err(RequestError::Conflict);
                 }
-                let elapsed = (now - *created).num_seconds().max(0) as u64;
+                let elapsed = (now - *created).whole_seconds().max(0) as u64;
                 return Ok(OtpRequestReceipt {
                     resend_after_seconds: old.cooldown.as_secs().saturating_sub(elapsed),
                     challenge_id: *challenge_id,
@@ -486,7 +486,7 @@ impl OtpRequestStore for FakeRequests {
             }
             for (old, created, _) in rows.values() {
                 if old.phone_hash == request.phone_hash {
-                    let elapsed = (now - *created).num_seconds().max(0) as u64;
+                    let elapsed = (now - *created).whole_seconds().max(0) as u64;
                     if elapsed < old.cooldown.as_secs() {
                         return Err(RequestError::Cooldown(old.cooldown.as_secs() - elapsed));
                     }
@@ -507,7 +507,7 @@ impl OtpRequestStore for FakeRequests {
             let rows = self.rows.lock().expect("requests");
             Ok(rows.get(&id).and_then(|(row, created, challenge_id)| {
                 if row.encrypted_phone.is_empty()
-                    || (now - *created).num_seconds() >= row.ttl.as_secs() as i64
+                    || (now - *created).whole_seconds() >= row.ttl.as_secs() as i64
                     || (!row.challenge_bound
                         && rows.values().any(|(newer, at, _)| {
                             !newer.challenge_bound
@@ -767,7 +767,7 @@ async fn cooldown_and_replay_are_generic_and_never_query_membership_in_http() {
             );
             {
                 let mut now = fixture.requests.now.lock().expect("clock");
-                *now += chrono::TimeDelta::seconds(61);
+                *now += time::SignedDuration::seconds(61);
             }
             let response = fixture
                 .app
@@ -820,7 +820,7 @@ async fn expired_and_superseded_intents_never_dispatch_an_old_sms() {
         ))
         .await
         .expect("queued");
-    *expired.requests.now.lock().expect("clock") += chrono::TimeDelta::seconds(601);
+    *expired.requests.now.lock().expect("clock") += time::SignedDuration::seconds(601);
     expired.dispatch().await;
     assert_eq!(expired.delivery.calls(), 0);
     let superseded = fixture(5);
@@ -834,7 +834,7 @@ async fn expired_and_superseded_intents_never_dispatch_an_old_sms() {
         ))
         .await
         .expect("queued");
-    *superseded.requests.now.lock().expect("clock") += chrono::TimeDelta::seconds(61);
+    *superseded.requests.now.lock().expect("clock") += time::SignedDuration::seconds(61);
     superseded
         .app
         .clone()
@@ -1370,7 +1370,7 @@ async fn webhook_authenticates_the_exact_raw_body_and_maps_provider_outcomes() {
 
 fn sign(body: &[u8], secret: &SecretString) -> [String; 3] {
     let id = "event_fixture".to_owned();
-    let timestamp = Utc::now().timestamp().to_string();
+    let timestamp = OffsetDateTime::now_utc().unix_timestamp().to_string();
     let decoded = STANDARD
         .decode(secret.expose_secret())
         .expect("fixture secret");
@@ -1399,7 +1399,7 @@ fn review_config() -> histae_api_rust::config::PlayReviewConfig {
     histae_api_rust::config::PlayReviewConfig {
         phone_number: SecretString::new("+33639981234".into()),
         otp: SecretString::new("482951".into()),
-        expires_at: Utc::now() + chrono::TimeDelta::hours(1),
+        expires_at: OffsetDateTime::now_utc() + time::SignedDuration::hours(1),
         cycle_hash: SecretString::new("a".repeat(64)),
     }
 }
@@ -1562,7 +1562,7 @@ async fn review_signup_is_explicit_and_preserves_cooldown_and_idempotency() {
         .await
         .expect("cooldown");
     assert_eq!(cooldown.status(), StatusCode::TOO_MANY_REQUESTS);
-    *fixture.requests.now.lock().expect("clock") += chrono::TimeDelta::seconds(61);
+    *fixture.requests.now.lock().expect("clock") += time::SignedDuration::seconds(61);
     let registered = fixture
         .app
         .clone()

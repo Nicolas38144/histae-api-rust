@@ -3,8 +3,8 @@ use super::domain::{
     ImportedNumber, MAX_IMPORT_ENTRIES, OBSERVATION_DAYS, PhoneKey, PolicyError, Source,
 };
 use crate::config::SecretString;
-use chrono::{DateTime, NaiveDate, Utc};
 use std::{collections::BTreeMap, time::Duration};
+use time::OffsetDateTime;
 
 const MAX_BYTES: usize = 16 * 1024 * 1024;
 
@@ -22,7 +22,7 @@ fn source_url(source: Source) -> &'static str {
 pub fn parse(
     source: Source,
     body: &[u8],
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     key: &SecretString,
 ) -> Result<Vec<ImportedNumber>, PolicyError> {
     if body.is_empty() || body.len() > MAX_BYTES {
@@ -40,13 +40,12 @@ pub fn parse(
             let map: BTreeMap<String, String> =
                 serde_json::from_slice(body).map_err(|_| PolicyError::Invalid)?;
             for (phone, date) in map {
-                let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-                    .map_err(|_| PolicyError::Invalid)?;
-                let time = date
-                    .and_hms_opt(0, 0, 0)
-                    .ok_or(PolicyError::Invalid)?
-                    .and_utc();
-                if time.signed_duration_since(now) > chrono::Duration::days(1) {
+                let date =
+                    crate::shared::datetime::parse_date(&date).map_err(|_| PolicyError::Invalid)?;
+                let time = date.midnight().assume_utc();
+                if crate::shared::datetime::signed_between(time, now)
+                    > time::SignedDuration::days(1)
+                {
                     return Err(PolicyError::Invalid);
                 }
                 values.push((format!("+{phone}"), time.min(now)));
@@ -72,7 +71,8 @@ pub fn parse(
         }
         valid = valid.checked_add(1).ok_or(PolicyError::Invalid)?;
         if phone.starts_with("+33")
-            && now.signed_duration_since(*last_seen_at) < chrono::Duration::days(OBSERVATION_DAYS)
+            && crate::shared::datetime::signed_between(now, *last_seen_at)
+                < time::SignedDuration::days(OBSERVATION_DAYS)
         {
             let key = match PhoneKey::new(phone, key) {
                 Ok(key) => key,
@@ -128,7 +128,7 @@ pub async fn fetch(source: Source, key: &SecretString) -> Result<Vec<ImportedNum
         }
         body.extend_from_slice(&chunk);
     }
-    parse(source, &body, Utc::now(), key)
+    parse(source, &body, OffsetDateTime::now_utc(), key)
 }
 
 #[cfg(test)]
@@ -146,7 +146,7 @@ mod tests {
     }
     #[test]
     fn validates_bounded_documents_and_only_keeps_canonical_french_numbers() {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let numbers = parse(Source::Castle, &castle("+33600000000"), now, &key()).unwrap();
         assert_eq!(numbers.len(), 1);
         assert_eq!(
@@ -179,24 +179,24 @@ mod tests {
     }
     #[test]
     fn dated_sources_never_refresh_an_old_observation_or_accept_future_dates() {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         let mut map = (0..1000)
-            .map(|n| (format!("1202000{n:04}"), now.date_naive().to_string()))
+            .map(|n| (format!("1202000{n:04}"), now.date().to_string()))
             .collect::<BTreeMap<_, _>>();
-        let old = now - chrono::Duration::days(100);
-        map.insert("33600000000".to_owned(), old.date_naive().to_string());
+        let old = now - time::SignedDuration::days(100);
+        map.insert("33600000000".to_owned(), old.date().to_string());
         let bytes = serde_json::to_vec(&map).unwrap();
         assert!(parse(Source::Ip1, &bytes, now, &key()).unwrap().is_empty());
         map.insert(
             "33600000000".to_owned(),
-            (now - chrono::Duration::days(2)).date_naive().to_string(),
+            (now - time::SignedDuration::days(2)).date().to_string(),
         );
         let numbers = parse(Source::Ip1, &serde_json::to_vec(&map).unwrap(), now, &key()).unwrap();
         assert_eq!(numbers.len(), 1);
-        assert!(numbers[0].last_seen_at < now - chrono::Duration::days(1));
+        assert!(numbers[0].last_seen_at < now - time::SignedDuration::days(1));
         map.insert(
             "33600000000".to_owned(),
-            (now + chrono::Duration::days(5)).date_naive().to_string(),
+            (now + time::SignedDuration::days(5)).date().to_string(),
         );
         assert!(parse(Source::Ip1, &serde_json::to_vec(&map).unwrap(), now, &key()).is_err());
     }

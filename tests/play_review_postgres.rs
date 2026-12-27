@@ -3,7 +3,6 @@
 #[path = "play_review/premium.rs"]
 mod premium;
 
-use chrono::Utc;
 use histae_api_rust::{
     administration::{
         domain::{AdminUserRole, RoleChangeResult},
@@ -24,6 +23,7 @@ use histae_api_rust::{
     },
     infra::postgres::Database,
 };
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -47,7 +47,7 @@ fn review_account() -> NewReviewAccount {
         user_id: Uuid::new_v4(),
         phone_hash: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
         encrypted_phone: vec![1, 2, 3],
-        expires_at: chrono::Utc::now() + chrono::TimeDelta::minutes(20),
+        expires_at: time::OffsetDateTime::now_utc() + time::SignedDuration::minutes(20),
         cycle_hash: review_cycle(),
     }
 }
@@ -161,7 +161,7 @@ async fn review_login_never_adopts_an_existing_real_or_privileged_account() -> T
             assert!(unchanged);
             assert!(
                 PgBillingRepository::new(database.clone())
-                    .effective_subscription_for_user(account.user_id, Utc::now())
+                    .effective_subscription_for_user(account.user_id, OffsetDateTime::now_utc())
                     .await?
                     .is_none()
             );
@@ -196,7 +196,7 @@ async fn review_accounts_keep_bans_deletions_and_tombstones_effective() -> TestR
             let families: i64 = sqlx::query_scalar("SELECT count(*) FROM refresh_token_family WHERE user_id IN (SELECT user_id FROM user_account WHERE phone_number_hash=$1)")
                 .bind(&account.phone_hash).fetch_one(database.acquire().await?.as_mut()).await?;
             assert_eq!(families, families_before, "a refused review login must not create a session");
-            assert!(PgBillingRepository::new(database.clone()).effective_subscription_for_user(account.user_id, Utc::now()).await?.is_none());
+            assert!(PgBillingRepository::new(database.clone()).effective_subscription_for_user(account.user_id, OffsetDateTime::now_utc()).await?.is_none());
             Ok(())
         }.await;
         remove(&database, &account.phone_hash).await?;

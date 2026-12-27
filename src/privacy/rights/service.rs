@@ -1,12 +1,13 @@
 use crate::identity::mobile::MobileActor;
 use crate::shared::cursor;
+use crate::shared::datetime::wire_millis as wire_timestamp;
 use crate::shared::text::FREE_TEXT_MAX_CHARS;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::domain::{
@@ -24,8 +25,8 @@ pub struct DataRequestRow {
     pub details: Option<String>,
     pub response: Option<String>,
     pub status: DataRequestStatus,
-    pub requested_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub requested_at: OffsetDateTime,
+    pub completed_at: Option<OffsetDateTime>,
     pub handled_by: Option<Uuid>,
 }
 
@@ -103,7 +104,7 @@ pub struct DataAccessLogRow {
     pub accessor_role: Option<String>,
     pub action: String,
     pub reason: Option<String>,
-    pub accessed_at: DateTime<Utc>,
+    pub accessed_at: OffsetDateTime,
     pub cursor_at: String,
 }
 
@@ -134,7 +135,7 @@ impl From<DataAccessLogRow> for DataAccessLog {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PageCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
 }
 
@@ -365,10 +366,6 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, DataRightsEr
     }))
 }
 
-fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -466,7 +463,7 @@ mod tests {
             details: None,
             response: None,
             status: DataRequestStatus::Pending,
-            requested_at: Utc::now(),
+            requested_at: OffsetDateTime::now_utc(),
             completed_at: None,
             handled_by: None,
         }
@@ -616,7 +613,7 @@ mod tests {
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());
         assert_eq!(decoded.id, id);
-        assert_eq!(decoded.at.timestamp_subsec_micros(), 123_456);
+        assert_eq!(decoded.at.microsecond(), 123_456);
         assert_eq!(
             decode_cursor(Some("not-a-cursor")),
             Err(DataRightsError::InvalidCursor)

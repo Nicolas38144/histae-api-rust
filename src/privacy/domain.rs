@@ -1,5 +1,5 @@
-use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Serialize;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -13,14 +13,14 @@ pub struct BlockedUser {
 #[derive(Clone, Copy, Debug)]
 pub struct BlockPage {
     pub limit: u16,
-    pub before: Option<(DateTime<Utc>, Uuid)>,
+    pub before: Option<(OffsetDateTime, Uuid)>,
 }
 
 #[derive(Clone, Debug)]
 pub struct BlockedUserRow {
     pub user_id: Uuid,
     pub firstname: Option<String>,
-    pub blocked_at: DateTime<Utc>,
+    pub blocked_at: OffsetDateTime,
 }
 
 impl From<BlockedUserRow> for BlockedUser {
@@ -29,7 +29,7 @@ impl From<BlockedUserRow> for BlockedUser {
             user_id: row.user_id,
             firstname: row.firstname,
             photo: None,
-            blocked_at: row.blocked_at.to_rfc3339_opts(SecondsFormat::Millis, true),
+            blocked_at: crate::shared::datetime::wire_millis(row.blocked_at),
         }
     }
 }

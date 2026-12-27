@@ -1,7 +1,7 @@
 //! Only a published snapshot is visible on the public endpoint. Drafts are read
 //! and changed through the administrator's database session guard.
 use super::{
-    AdminIdentity, ApiDto, ApiError, Extension, NaiveDate, PublicationState, RecentAdminIdentity,
+    AdminIdentity, ApiDto, ApiError, Date, Extension, PublicationState, RecentAdminIdentity,
     StatusCode, ValidatedJson, ValidatedQuery, calendar_date, require_superadmin,
     valid_review_reference, valid_version, write_response,
 };
@@ -116,7 +116,7 @@ pub(in crate::profiles) struct Edit {
     pub(in crate::profiles) translations: Option<std::collections::BTreeMap<String, String>>,
     pub(in crate::profiles) review_reference: Option<String>,
     #[serde(default, deserialize_with = "calendar_date")]
-    pub(in crate::profiles) document_date: Option<NaiveDate>,
+    pub(in crate::profiles) document_date: Option<Date>,
 }
 fn valid_text(text: &str, action: Action) -> bool {
     text.len() <= 65_536

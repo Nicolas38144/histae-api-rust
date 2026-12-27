@@ -2,7 +2,6 @@
 mod paid_store;
 // Complimentary billing rights are verified independently of OTP authentication.
 
-use chrono::Utc;
 use histae_api_rust::{
     billing::{
         domain::{SubscriptionProvider, SubscriptionView},
@@ -17,6 +16,7 @@ use histae_api_rust::{
     infra::postgres::Database,
     matches::{pg::PgMatchRepository, store::MatchStore},
 };
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::{TestResult, database, remove, review_account, review_sessions, signup_intent};
@@ -99,7 +99,7 @@ async fn new_and_existing_reviewers_receive_complimentary_premium_without_a_purc
                 register_review_account(&database, &tokens, &account).await?
             };
 
-            let now = Utc::now();
+            let now = OffsetDateTime::now_utc();
             let subscription = billing
                 .effective_subscription_for_user(user_id, now)
                 .await?
@@ -121,7 +121,7 @@ async fn new_and_existing_reviewers_receive_complimentary_premium_without_a_purc
             assert_eq!(signed_in.user_id, user_id);
             assert_eq!(
                 billing
-                    .effective_subscription_for_user(user_id, Utc::now())
+                    .effective_subscription_for_user(user_id, OffsetDateTime::now_utc())
                     .await?
                     .as_ref(),
                 Some(&subscription)
@@ -133,7 +133,7 @@ async fn new_and_existing_reviewers_receive_complimentary_premium_without_a_purc
                 .await?;
             assert!(
                 billing
-                    .effective_subscription_for_user(user_id, Utc::now())
+                    .effective_subscription_for_user(user_id, OffsetDateTime::now_utc())
                     .await?
                     .is_none()
             );
@@ -157,7 +157,7 @@ async fn complimentary_review_access_preserves_real_provider_subscription_histor
         let provider_id = format!("sub_{}", Uuid::new_v4().simple());
         paid_store::grant(&database, user_id, &provider_id).await?;
         let paid = billing
-            .effective_subscription_for_user(user_id, Utc::now())
+            .effective_subscription_for_user(user_id, OffsetDateTime::now_utc())
             .await?
             .expect("paid subscription");
         assert!(paid.access_granted);
@@ -172,7 +172,7 @@ async fn complimentary_review_access_preserves_real_provider_subscription_histor
         .execute(database.acquire().await?.as_mut())
         .await?;
         let complimentary = billing
-            .effective_subscription_for_user(user_id, Utc::now())
+            .effective_subscription_for_user(user_id, OffsetDateTime::now_utc())
             .await?
             .expect("complimentary fallback");
         assert_complimentary_premium(&complimentary);

@@ -1,5 +1,5 @@
 use crate::identity::mobile::MobileActor;
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::devices::{DeviceError, DeviceStore, DeviceStoreFuture, MAX_DEVICES_PER_ACCOUNT};
@@ -11,8 +11,8 @@ type DeviceTuple = (
     Option<Uuid>,
     String,
     Option<String>,
-    DateTime<Utc>,
-    Option<DateTime<Utc>>,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
     Option<String>,
 );
 

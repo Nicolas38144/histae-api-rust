@@ -10,9 +10,9 @@ use crate::matches::store::MatchStoreError;
 use crate::matches::store::{MatchStore, MatchStoreFuture};
 use crate::notifications::{domain::NotificationIntent, enqueue_notification};
 use crate::profiles::domain::Sex;
-use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::{PgConnection, Row};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -333,7 +333,7 @@ impl MatchStore for PgMatchRepository {
     fn quota_snapshot(
         &self,
         user_id: Uuid,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> MatchStoreFuture<'_, super::super::domain::ContinuationQuota> {
         Box::pin(async move {
             let mut connection = self.database.acquire().await?;
@@ -362,7 +362,7 @@ impl MatchStore for PgMatchRepository {
 pub(super) async fn effective_plan_on(
     connection: &mut PgConnection,
     user_id: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<EffectivePlan, MatchStoreError> {
     let row = sqlx::query(
         "SELECT plan.code, plan.weekly_continuation_limit

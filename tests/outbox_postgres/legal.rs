@@ -990,8 +990,8 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
             credential_id: credential,
             session_id: sid,
             role: AdminRole::Superadmin,
-            authenticated_at: chrono::Utc::now(),
-            expires_at: chrono::Utc::now() + chrono::TimeDelta::minutes(5),
+            authenticated_at: time::OffsetDateTime::now_utc(),
+            expires_at: time::OffsetDateTime::now_utc() + time::SignedDuration::minutes(5),
         },
         600000,
         NewCredential {

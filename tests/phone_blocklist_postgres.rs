@@ -2,7 +2,6 @@
 
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
-use chrono::Utc;
 use histae_api_rust::{
     config::{PostgresConfig, SecretString, SmsSafetyConfig},
     identity::mobile::{
@@ -18,6 +17,7 @@ use histae_api_rust::{
 };
 use sqlx::Acquire as _;
 use std::{env, fmt, path::PathBuf, time::Duration};
+use time::OffsetDateTime;
 use uuid::Uuid;
 #[derive(Debug)]
 struct FixtureError(&'static str);
@@ -85,7 +85,7 @@ fn phone() -> PhoneKey {
 fn observation() -> ImportedNumber {
     ImportedNumber {
         key: phone(),
-        last_seen_at: Utc::now(),
+        last_seen_at: OffsetDateTime::now_utc(),
     }
 }
 async fn account(
@@ -194,7 +194,7 @@ async fn final_guard_and_audited_exceptions_keep_roles_expiry_imports_and_privac
             .bind(id).execute(database.acquire().await?.as_mut()).await?;
         sqlx::query("UPDATE phone_blocklist_observation SET last_seen_at=clock_timestamp()-INTERVAL '181 days' WHERE entry_id=$1")
             .bind(id).execute(database.acquire().await?.as_mut()).await?;
-        let cleanup = PrivacyMaintenanceRepository::new(maintenance).run_as_leader(Utc::now(), 10)
+        let cleanup = PrivacyMaintenanceRepository::new(maintenance).run_as_leader(OffsetDateTime::now_utc(), 10)
             .await?.ok_or(FixtureError("privacy_lock"))?;
         assert_eq!(cleanup.expired_phone_observations,2);assert_eq!(cleanup.expired_phone_policies,1);
         assert!(store.lookup(phone()).await?.id.is_none());

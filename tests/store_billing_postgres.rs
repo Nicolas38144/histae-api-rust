@@ -7,7 +7,6 @@ mod match_session;
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::identity::web::WebAccountRepository;
 use histae_api_rust::{
     billing::{
@@ -23,6 +22,7 @@ use histae_api_rust::{
     infra::postgres::{Database, DatabaseError, map_sqlx_error},
 };
 use std::{env, fmt, path::PathBuf, time::Duration};
+use time::{OffsetDateTime, SignedDuration};
 use url::Url;
 use uuid::Uuid;
 #[derive(Debug)]
@@ -115,8 +115,8 @@ fn snapshot(provider: StoreProvider, binding: String, original: String) -> Store
         environment: "sandbox".into(),
         billing_period: BillingPeriod::Monthly,
         status: "active".into(),
-        starts_at: Utc::now() - TimeDelta::hours(1),
-        expires_at: Utc::now() + TimeDelta::days(30),
+        starts_at: OffsetDateTime::now_utc() - SignedDuration::hours(1),
+        expires_at: OffsetDateTime::now_utc() + SignedDuration::days(30),
         auto_renew: true,
         acknowledgement_required: provider == StoreProvider::GooglePlay,
         linked_reference_hash: None,
@@ -311,7 +311,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     );
     let billing = PgBillingRepository::new(db.clone());
     let subscription = billing
-        .effective_subscription_for_user(first, Utc::now())
+        .effective_subscription_for_user(first, OffsetDateTime::now_utc())
         .await?
         .unwrap();
     assert!(subscription.access_granted);
@@ -334,14 +334,14 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     drop(c);
     assert!(
         billing
-            .effective_subscription_for_user(first, Utc::now())
+            .effective_subscription_for_user(first, OffsetDateTime::now_utc())
             .await?
             .unwrap()
             .access_granted
     );
     let mut revoked = apple.clone();
     revoked.status = "revoked".into();
-    let newer = observed + TimeDelta::seconds(2);
+    let newer = observed + SignedDuration::seconds(2);
     stores
         .apply(revoked, "apple-reference".into(), Some(first), newer)
         .await?;
@@ -353,7 +353,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     );
     assert!(
         !billing
-            .effective_subscription_for_user(first, Utc::now())
+            .effective_subscription_for_user(first, OffsetDateTime::now_utc())
             .await?
             .unwrap()
             .access_granted
@@ -372,7 +372,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
         )
         .await?;
     let subscription = billing
-        .effective_subscription_for_user(first, Utc::now())
+        .effective_subscription_for_user(first, OffsetDateTime::now_utc())
         .await?
         .unwrap();
     assert!(subscription.access_granted);
@@ -396,7 +396,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
             google.clone(),
             "synthetic-play-token".into(),
             Some(first),
-            newer + TimeDelta::seconds(1),
+            newer + SignedDuration::seconds(1),
         )
         .await?;
     let mut c = db.acquire().await?;
@@ -417,7 +417,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
             successor,
             "successor-play-token".into(),
             Some(first),
-            newer + TimeDelta::seconds(3),
+            newer + SignedDuration::seconds(3),
         )
         .await?;
     assert_eq!(
@@ -426,14 +426,14 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
                 google,
                 "synthetic-play-token".into(),
                 Some(first),
-                newer + TimeDelta::seconds(5)
+                newer + SignedDuration::seconds(5)
             )
             .await?,
         None
     );
     assert!(
         !billing
-            .effective_subscription_for_user(first, Utc::now())
+            .effective_subscription_for_user(first, OffsetDateTime::now_utc())
             .await?
             .unwrap()
             .access_granted
@@ -660,8 +660,8 @@ async fn native_entitlement_does_not_start_before_the_paid_period()
         account.id.to_string(),
         Uuid::new_v4().to_string(),
     );
-    future.starts_at = now + TimeDelta::days(1);
-    future.expires_at = now + TimeDelta::days(30);
+    future.starts_at = now + SignedDuration::days(1);
+    future.expires_at = now + SignedDuration::days(30);
     repo.apply(future, "synthetic-future-reference".into(), Some(user), now)
         .await?;
     let billing = PgBillingRepository::new(db.clone());
@@ -674,14 +674,14 @@ async fn native_entitlement_does_not_start_before_the_paid_period()
     );
     assert!(
         billing
-            .effective_subscription_for_user(user, now + TimeDelta::days(1))
+            .effective_subscription_for_user(user, now + SignedDuration::days(1))
             .await?
             .unwrap()
             .access_granted
     );
     assert!(
         !billing
-            .effective_subscription_for_user(user, now + TimeDelta::days(30))
+            .effective_subscription_for_user(user, now + SignedDuration::days(30))
             .await?
             .unwrap()
             .access_granted
@@ -828,7 +828,7 @@ async fn subscription_invalidation_tracks_state_changes_without_provider_details
         Uuid::new_v4().to_string(),
     );
     let mut renewal = active.clone();
-    renewal.expires_at += TimeDelta::days(30);
+    renewal.expires_at += SignedDuration::days(30);
     let mut canceled = renewal.clone();
     canceled.auto_renew = false;
     let mut revoked = canceled.clone();
@@ -846,7 +846,7 @@ async fn subscription_invalidation_tracks_state_changes_without_provider_details
             snapshot,
             "synthetic-apple".into(),
             Some(user),
-            at + TimeDelta::seconds(seconds),
+            at + SignedDuration::seconds(seconds),
         )
         .await?;
         let (count, minimal): (i64, bool) = sqlx::query_as(

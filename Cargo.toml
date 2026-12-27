@@ -29,7 +29,6 @@ webauthn-probe = [
 axum = { version = "0.8.6", features = ["multipart"] }
 aes-gcm = "0.11.1"
 base64 = "0.23.1"
-chrono = { version = "0.4.42", features = ["serde"] }
 imagesize = "0.15.0"
 dotenvy = "0.15.7"
 futures-util = "0.3.31"
@@ -47,8 +46,9 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_cbor_2 = { version = "0.13.0", optional = true }
 serde_json = "1.0.145"
 sha2 = "0.11.0"
-sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "json", "postgres", "runtime-tokio", "rust_decimal", "tls-rustls-aws-lc-rs", "uuid"] }
+sqlx = { version = "0.9.1", default-features = false, features = ["time", "json", "postgres", "runtime-tokio", "rust_decimal", "tls-rustls-aws-lc-rs", "uuid"] }
 subtle = "2.6.1"
+time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1.47.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.16", features = ["io", "rt"] }
 tower = { version = "0.5.2", features = ["util"] }

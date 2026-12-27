@@ -24,7 +24,7 @@ async fn recoverable_refresh_survives_lost_responses_without_extending_or_replay
     let first = first?;
     assert_eq!(simultaneous?.refresh_token, first.refresh_token);
     let mut connection = database.acquire().await?;
-    let before: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) =
+    let before: (time::OffsetDateTime, time::OffsetDateTime) =
         sqlx::query_as("SELECT last_refreshed_at,expires_at FROM refresh_token_family WHERE id=$1")
             .bind(identity.session_id)
             .fetch_one(&mut *connection)
@@ -51,7 +51,7 @@ async fn recoverable_refresh_survives_lost_responses_without_extending_or_replay
     assert_eq!(retry_a?.refresh_token, first.refresh_token);
     assert_eq!(retry_b?.refresh_token, first.refresh_token);
     let mut connection = database.acquire().await?;
-    let after: (chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>) =
+    let after: (time::OffsetDateTime, time::OffsetDateTime) =
         sqlx::query_as("SELECT last_refreshed_at,expires_at FROM refresh_token_family WHERE id=$1")
             .bind(identity.session_id)
             .fetch_one(&mut *connection)
@@ -72,7 +72,9 @@ async fn recoverable_refresh_survives_lost_responses_without_extending_or_replay
     drop(connection);
     let maintenance =
         histae_api_rust::privacy::maintenance::PrivacyMaintenanceRepository::new(database.clone());
-    maintenance.run_as_leader(chrono::Utc::now(), 1000).await?;
+    maintenance
+        .run_as_leader(time::OffsetDateTime::now_utc(), 1000)
+        .await?;
     assert_eq!(
         service
             .refresh_with_attempt(&original.plain, Some(attempt))
@@ -150,7 +152,7 @@ async fn recoverable_refresh_survives_lost_responses_without_extending_or_replay
     );
     assert!(repository.is_active(user, expiry_family.session_id).await?);
     let cleaned = maintenance
-        .run_as_leader(chrono::Utc::now(), 1000)
+        .run_as_leader(time::OffsetDateTime::now_utc(), 1000)
         .await?
         .ok_or(FixtureError("maintenance leader"))?;
     assert!(cleaned.expired_refresh_recoveries >= 1);
@@ -283,7 +285,7 @@ async fn receipt_retention_skips_a_parent_locked_by_an_uncommitted_rotation() ->
         sqlx::query("UPDATE refresh_token_family SET expires_at=$2,last_refreshed_at=clock_timestamp() WHERE id=$1")
             .bind(identity.session_id).bind(child.expires_at).execute(&mut *pending).await?;
         let maintenance = histae_api_rust::privacy::maintenance::PrivacyMaintenanceRepository::new(f.database.clone());
-        tokio::time::timeout(Duration::from_secs(3), maintenance.run_as_leader(chrono::Utc::now(), 1000))
+        tokio::time::timeout(Duration::from_secs(3), maintenance.run_as_leader(time::OffsetDateTime::now_utc(), 1000))
             .await.map_err(|_| FixtureError("retention waited for an in-flight rotation"))??
             .ok_or(FixtureError("maintenance leader"))?;
         pending.commit().await?;

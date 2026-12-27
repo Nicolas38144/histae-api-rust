@@ -1,7 +1,7 @@
 use crate::localization::{catalog::TranslationPatch, pg::save_translations};
-use chrono::{DateTime, Utc};
 use sqlx::Acquire as _;
 use sqlx::{PgConnection, Postgres, QueryBuilder, Row as _};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use super::domain::{
@@ -532,8 +532,8 @@ fn admin_question_row(
             display_order: get(&row, "display_order")?,
         },
         answer_count: get(&row, "answer_count")?,
-        created_at: get::<DateTime<Utc>>(&row, "created_at")?,
-        updated_at: get::<DateTime<Utc>>(&row, "updated_at")?,
+        created_at: get::<OffsetDateTime>(&row, "created_at")?,
+        updated_at: get::<OffsetDateTime>(&row, "updated_at")?,
     })
 }
 

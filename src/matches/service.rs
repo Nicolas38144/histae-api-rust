@@ -3,8 +3,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use chrono::TimeDelta;
 use serde::Serialize;
+use time::SignedDuration;
 use uuid::{Uuid, Variant, Version};
 
 use super::domain::{
@@ -196,7 +196,7 @@ impl MatchService {
                 row.record.expires_at = row
                     .record
                     .expires_at
-                    .checked_add_signed(TimeDelta::hours(MATCH_WINDOW_HOURS))
+                    .checked_add(SignedDuration::hours(MATCH_WINDOW_HOURS))
                     .ok_or(MatchError::InvalidState)?;
             }
             if row.record.status == MatchStatus::AwaitingContinuation
@@ -500,7 +500,10 @@ mod tests {
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());
         assert_eq!(decoded.id, id);
-        assert_eq!(decoded.at.to_rfc3339(), "2030-01-01T00:00:00.123456+00:00");
+        assert_eq!(
+            decoded.at,
+            time::macros::datetime!(2030-01-01 00:00:00.123456 UTC)
+        );
     }
 
     #[test]

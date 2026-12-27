@@ -1,7 +1,7 @@
 //! Confirmed conversation deadlines share the match lock with message creation.
 
-use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -12,10 +12,10 @@ use crate::{
 
 pub(super) async fn enqueue_warnings(
     connection: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
-    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, DateTime<Utc>)>(
+    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, OffsetDateTime)>(
         "SELECT m.id, m.user1_id, m.user2_id, m.expires_at FROM match_init m
          JOIN user_account a ON a.user_id = m.user1_id AND a.deleted_at IS NULL AND NOT a.is_banned
          JOIN user_account b ON b.user_id = m.user2_id AND b.deleted_at IS NULL AND NOT b.is_banned
@@ -42,7 +42,10 @@ pub(super) async fn enqueue_warnings(
     .map_err(map_sqlx_error)?;
     let count = candidates.len() as u64;
     for (match_id, user1_id, user2_id, expires_at) in candidates {
-        let source = format!("{match_id}:{}", expires_at.timestamp_micros());
+        let source = format!(
+            "{match_id}:{}",
+            crate::shared::datetime::unix_micros(expires_at)
+        );
         let intent = NotificationIntent::MatchExpiring {
             match_id,
             expires_at,
@@ -56,7 +59,7 @@ pub(super) async fn enqueue_warnings(
 
 pub(super) async fn close_inactive_matches(
     connection: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
     sqlx::query(

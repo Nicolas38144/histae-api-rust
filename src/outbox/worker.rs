@@ -3,7 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, TimeDelta, Utc};
+use ::time::{OffsetDateTime, SignedDuration};
 use futures_util::{StreamExt, stream};
 use tokio::time;
 use tokio_util::sync::CancellationToken;
@@ -164,8 +164,8 @@ pub struct OutboxWorker {
     tracker: MaintenanceTracker,
     config: OutboxWorkerConfig,
     worker_id: Uuid,
-    last_purge_at: Option<DateTime<Utc>>,
-    last_status_at: Option<DateTime<Utc>>,
+    last_purge_at: Option<OffsetDateTime>,
+    last_status_at: Option<OffsetDateTime>,
 }
 
 impl OutboxWorker {
@@ -188,7 +188,7 @@ impl OutboxWorker {
 
     pub async fn run_once(
         &mut self,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> Result<OutboxWorkerResult, DatabaseError> {
         let stale_before = subtract_duration(now, self.config.lock_timeout)?;
         let events = self
@@ -259,7 +259,7 @@ impl OutboxWorker {
 
     pub async fn run_until_cancelled(&mut self, cancellation: CancellationToken) {
         while !cancellation.is_cancelled() {
-            self.poll_once(Utc::now()).await;
+            self.poll_once(OffsetDateTime::now_utc()).await;
             tokio::select! {
                 () = cancellation.cancelled() => break,
                 () = time::sleep(self.config.poll_interval) => {}
@@ -267,7 +267,7 @@ impl OutboxWorker {
         }
     }
 
-    async fn poll_once(&mut self, now: DateTime<Utc>) {
+    async fn poll_once(&mut self, now: OffsetDateTime) {
         let should_record = match self.last_status_at {
             Some(last) => elapsed_at_least(last, now, self.config.status_interval).unwrap_or(true),
             None => true,
@@ -308,14 +308,14 @@ impl OutboxWorker {
         }
     }
 
-    fn purge_is_due(&self, now: DateTime<Utc>) -> Result<bool, DatabaseError> {
+    fn purge_is_due(&self, now: OffsetDateTime) -> Result<bool, DatabaseError> {
         self.last_purge_at
             .map(|last| elapsed_at_least(last, now, self.config.purge_interval))
             .transpose()
             .map(|due| due.unwrap_or(true))
     }
 
-    async fn purge_resolved(&self, before: DateTime<Utc>) -> Result<PurgeResult, DatabaseError> {
+    async fn purge_resolved(&self, before: OffsetDateTime) -> Result<PurgeResult, DatabaseError> {
         let mut purged = 0_u64;
         let mut batches = 0_u32;
         let mut last_batch_size = 0_u64;
@@ -398,7 +398,7 @@ async fn process_event(
             DispatchOutcome::Deferred => Ok(ProcessResult::Deferred),
             DispatchOutcome::Completed => {
                 let completed = store
-                    .complete(event.id, worker_id, Utc::now())
+                    .complete(event.id, worker_id, OffsetDateTime::now_utc())
                     .await
                     .map_err(|_| DispatchFailure::transient("handler_failed"))?;
                 Ok(if completed {
@@ -415,10 +415,10 @@ async fn process_event(
         Ok(result) => return Ok(result),
         Err(failure) => failure,
     };
-    let delay = TimeDelta::from_std(retry_delay(event.attempts, max_retry_delay))
+    let delay = SignedDuration::try_from(retry_delay(event.attempts, max_retry_delay))
         .map_err(|_| DatabaseError::QueryFailed)?;
-    let retry_at = Utc::now()
-        .checked_add_signed(delay)
+    let retry_at = OffsetDateTime::now_utc()
+        .checked_add(delay)
         .ok_or(DatabaseError::QueryFailed)?;
     let retry = store
         .reschedule(
@@ -456,22 +456,20 @@ fn retry_delay(attempts: u16, maximum: Duration) -> Duration {
 }
 
 fn subtract_duration(
-    value: DateTime<Utc>,
+    value: OffsetDateTime,
     duration: Duration,
-) -> Result<DateTime<Utc>, DatabaseError> {
-    let delta = TimeDelta::from_std(duration).map_err(|_| DatabaseError::QueryFailed)?;
-    value
-        .checked_sub_signed(delta)
-        .ok_or(DatabaseError::QueryFailed)
+) -> Result<OffsetDateTime, DatabaseError> {
+    let delta = SignedDuration::try_from(duration).map_err(|_| DatabaseError::QueryFailed)?;
+    value.checked_sub(delta).ok_or(DatabaseError::QueryFailed)
 }
 
 fn elapsed_at_least(
-    earlier: DateTime<Utc>,
-    later: DateTime<Utc>,
+    earlier: OffsetDateTime,
+    later: OffsetDateTime,
     duration: Duration,
 ) -> Result<bool, DatabaseError> {
-    let delta = TimeDelta::from_std(duration).map_err(|_| DatabaseError::QueryFailed)?;
-    Ok(later.signed_duration_since(earlier) >= delta)
+    let delta = SignedDuration::try_from(duration).map_err(|_| DatabaseError::QueryFailed)?;
+    Ok(crate::shared::datetime::signed_between(later, earlier) >= delta)
 }
 
 #[cfg(test)]
@@ -493,7 +491,7 @@ mod tests {
             &'a self,
             _job_name: MaintenanceJobName,
             _run_id: Uuid,
-            _started_at: DateTime<Utc>,
+            _started_at: OffsetDateTime,
         ) -> MaintenanceFuture<'a> {
             Box::pin(async { Ok(()) })
         }
@@ -560,7 +558,7 @@ mod tests {
             &'a self,
             _event_id: Uuid,
             _worker_id: Uuid,
-            _processed_at: DateTime<Utc>,
+            _processed_at: OffsetDateTime,
         ) -> OutboxFuture<'a, bool> {
             Box::pin(async move {
                 self.complete_calls.fetch_add(1, Ordering::SeqCst);
@@ -576,7 +574,7 @@ mod tests {
             &'a self,
             _event_id: Uuid,
             _worker_id: Uuid,
-            _available_at: DateTime<Utc>,
+            _available_at: OffsetDateTime,
             error_code: &'static str,
             max_attempts: u16,
         ) -> OutboxFuture<'a, RetryResult> {
@@ -597,7 +595,7 @@ mod tests {
 
         fn purge_resolved<'a>(
             &'a self,
-            _before: DateTime<Utc>,
+            _before: OffsetDateTime,
             _limit: u32,
         ) -> OutboxFuture<'a, u64> {
             Box::pin(async move {
@@ -736,7 +734,7 @@ mod tests {
             store.renew.store(false, Ordering::SeqCst);
         };
         let (result, ()) = time::timeout(Duration::from_secs(2), async {
-            tokio::join!(worker.run_once(Utc::now()), revoke)
+            tokio::join!(worker.run_once(OffsetDateTime::now_utc()), revoke)
         })
         .await
         .expect("lease loss interrupts dispatch");
@@ -749,7 +747,7 @@ mod tests {
         let store = Arc::new(FakeStore::new(vec![event()]));
         let dispatcher = Arc::new(FakeDispatcher::new(FakeDispatch::Complete));
         let result = worker(store.clone(), dispatcher.clone(), config())
-            .run_once(Utc::now())
+            .run_once(OffsetDateTime::now_utc())
             .await
             .expect("fake store should succeed");
         assert_eq!(result.completed, 1);
@@ -810,7 +808,7 @@ mod tests {
         store.renew.store(false, Ordering::SeqCst);
         let dispatcher = Arc::new(FakeDispatcher::new(FakeDispatch::Complete));
         let result = worker(store.clone(), dispatcher.clone(), config())
-            .run_once(Utc::now())
+            .run_once(OffsetDateTime::now_utc())
             .await
             .expect("fake store should succeed");
         assert_eq!(result.completed, 0);
@@ -826,7 +824,7 @@ mod tests {
             Arc::new(FakeDispatcher::new(FakeDispatch::Deferred)),
             config(),
         )
-        .run_once(Utc::now())
+        .run_once(OffsetDateTime::now_utc())
         .await
         .expect("fake store should succeed");
         assert_eq!(deferred.deferred, 1);
@@ -840,7 +838,7 @@ mod tests {
             Arc::new(FakeDispatcher::new(FakeDispatch::Complete)),
             config(),
         )
-        .run_once(Utc::now())
+        .run_once(OffsetDateTime::now_utc())
         .await
         .expect("reschedule should recover the failed acknowledgement");
         assert_eq!(retried.retried, 1);
@@ -855,7 +853,7 @@ mod tests {
         let mut settings = config();
         settings.handler_concurrency = 1;
         let result = worker(store.clone(), dispatcher.clone(), settings)
-            .run_once(Utc::now())
+            .run_once(OffsetDateTime::now_utc())
             .await;
         assert!(matches!(result, Err(DatabaseError::ConnectionFailed)));
         assert_eq!(dispatcher.calls.load(Ordering::SeqCst), 2);
@@ -870,7 +868,7 @@ mod tests {
             Arc::new(FakeDispatcher::new(FakeDispatch::TransientFailure)),
             config(),
         )
-        .run_once(Utc::now())
+        .run_once(OffsetDateTime::now_utc())
         .await
         .expect("transient retry should succeed");
         assert_eq!(transient.retried, 1);
@@ -893,7 +891,7 @@ mod tests {
             Arc::new(FakeDispatcher::new(FakeDispatch::PermanentFailure)),
             config(),
         )
-        .run_once(Utc::now())
+        .run_once(OffsetDateTime::now_utc())
         .await
         .expect("dead-letter transition should succeed");
         assert_eq!(permanent.dead_lettered, 1);
@@ -914,7 +912,7 @@ mod tests {
             FakeDispatcher::new(FakeDispatch::Complete).delayed(Duration::from_millis(10)),
         );
         let result = worker(store, dispatcher.clone(), config())
-            .run_once(Utc::now())
+            .run_once(OffsetDateTime::now_utc())
             .await
             .expect("fake store should succeed");
         assert_eq!(result.completed, 10);
@@ -932,7 +930,7 @@ mod tests {
             Arc::new(FakeDispatcher::new(FakeDispatch::Complete)),
             worker_config,
         )
-        .run_once(Utc::now())
+        .run_once(OffsetDateTime::now_utc())
         .await
         .expect("fake store should succeed");
         assert_eq!(result.purged, 1_000);

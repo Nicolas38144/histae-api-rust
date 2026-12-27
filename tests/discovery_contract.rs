@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{DateTime, Utc};
 use histae_api_rust::billing::domain::{BillingError, SubscriptionView};
 use histae_api_rust::billing::service::BillingService;
 use histae_api_rust::billing::store::{BillingStore, BillingStoreFuture};
@@ -40,6 +39,7 @@ use histae_api_rust::matches::service::NoopMatchEventPublisher;
 use histae_api_rust::profiles::domain::Sex;
 use histae_api_rust::shared::clock::SystemClock;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -160,7 +160,7 @@ impl DiscoveryRepository for FakeRepository {
     fn status(&self, _user_id: Uuid) -> DiscoveryStoreFuture<'_, DiscoveryStatusRow> {
         let ready = self.ready;
         Box::pin(async move {
-            let now = Utc::now();
+            let now = OffsetDateTime::now_utc();
             Ok(DiscoveryStatusRow {
                 paused: self.paused.load(Ordering::SeqCst),
                 has_profile: ready,
@@ -249,7 +249,7 @@ impl SwipeStore for FakeSwipes {
                 if self.fail_once.swap(false, Ordering::SeqCst) {
                     return Err(DiscoveryStoreError::Database(DatabaseError::QueryFailed));
                 }
-                let now = Utc::now();
+                let now = OffsetDateTime::now_utc();
                 Some((
                     PublicMatch {
                         id: Uuid::new_v4(),
@@ -258,9 +258,9 @@ impl SwipeStore for FakeSwipes {
                         status: MatchStatus::Active,
                         archived: false,
                         inactivity_expires_at: None,
-                        expires_at: now.to_rfc3339(),
+                        expires_at: histae_api_rust::shared::datetime::rfc3339(now),
                         purge_after: None,
-                        created_at: now.to_rfc3339(),
+                        created_at: histae_api_rust::shared::datetime::rfc3339(now),
                         last_message_at: None,
                     },
                     existing.is_none(),
@@ -293,7 +293,7 @@ impl SwipeStore for FakeSwipes {
                     actor_id,
                     target_id,
                     decision: *decision,
-                    swiped_at: Utc::now(),
+                    swiped_at: OffsetDateTime::now_utc(),
                 }))
         })
     }
@@ -427,7 +427,7 @@ impl BillingStore for FakeBilling {
     fn effective_subscription_for_user(
         &self,
         _: Uuid,
-        _: DateTime<Utc>,
+        _: OffsetDateTime,
     ) -> BillingStoreFuture<'_, Option<SubscriptionView>> {
         Box::pin(async { self.0.clone() })
     }

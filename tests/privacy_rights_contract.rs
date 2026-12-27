@@ -4,7 +4,6 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{TimeZone as _, Utc};
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -165,10 +164,7 @@ impl DataRightsStore for RightsStore {
                 details,
                 response: None,
                 status: DataRequestStatus::Pending,
-                requested_at: Utc
-                    .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-                    .single()
-                    .ok_or(DatabaseError::QueryFailed)?,
+                requested_at: time::macros::datetime!(2030-01-01 00:00:00 UTC),
                 completed_at: None,
                 handled_by: None,
             };
@@ -245,10 +241,7 @@ impl DataExportStore for ExportStore {
             }
             writer.end_array().await?;
             Ok(ExportSnapshot {
-                snapshot_at: Utc
-                    .with_ymd_and_hms(2030, 1, 1, 0, 0, 0)
-                    .single()
-                    .ok_or(DatabaseError::QueryFailed)?,
+                snapshot_at: time::macros::datetime!(2030-01-01 00:00:00 UTC),
                 account: json!({"user_id": user_id}),
                 profile: json!({"firstname": "Ada"}),
                 photo_key: None,

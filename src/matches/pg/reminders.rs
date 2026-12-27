@@ -1,6 +1,6 @@
 //! One pre-deadline reminder; delivery rechecks the live conversation state.
-use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::{
@@ -11,10 +11,10 @@ use crate::{
 
 pub(super) async fn enqueue_first_period_reminders(
     connection: &mut PgConnection,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
     limit: i64,
 ) -> Result<u64, DatabaseError> {
-    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, DateTime<Utc>)>(
+    let candidates = sqlx::query_as::<_, (Uuid, Uuid, Uuid, OffsetDateTime)>(
         "SELECT m.id,m.user1_id,m.user2_id,m.expires_at FROM match_init m
          JOIN user_account first_account ON first_account.user_id=m.user1_id AND first_account.deleted_at IS NULL AND NOT first_account.is_banned
          JOIN user_account second_account ON second_account.user_id=m.user2_id AND second_account.deleted_at IS NULL AND NOT second_account.is_banned
@@ -33,7 +33,10 @@ pub(super) async fn enqueue_first_period_reminders(
     .map_err(map_sqlx_error)?;
     let count = candidates.len() as u64;
     for (match_id, first, second, expires_at) in candidates {
-        let source = format!("{match_id}:{}", expires_at.timestamp_micros());
+        let source = format!(
+            "{match_id}:{}",
+            crate::shared::datetime::unix_micros(expires_at)
+        );
         let intent = NotificationIntent::FirstPeriodEnding {
             match_id,
             expires_at,

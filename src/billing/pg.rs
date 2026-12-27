@@ -3,8 +3,8 @@ use super::{
     store::{BillingStore, BillingStoreFuture},
 };
 use crate::infra::postgres::{Database, map_sqlx_error};
-use chrono::{DateTime, Utc};
 use sqlx::Row as _;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -22,7 +22,7 @@ impl BillingStore for PgBillingRepository {
     fn effective_subscription_for_user(
         &self,
         user_id: Uuid,
-        now: DateTime<Utc>,
+        now: OffsetDateTime,
     ) -> BillingStoreFuture<'_, Option<SubscriptionView>> {
         Box::pin(async move {
             let row = sqlx::query(
@@ -52,7 +52,7 @@ fn effective_subscription_view(
     let access_granted: bool = row.try_get("access_granted").map_err(map_sqlx_error)?;
     let date = |name| -> Result<Option<String>, BillingError> {
         Ok(row
-            .try_get::<Option<DateTime<Utc>>, _>(name)
+            .try_get::<Option<OffsetDateTime>, _>(name)
             .map_err(map_sqlx_error)?
             .map(wire_timestamp))
     };

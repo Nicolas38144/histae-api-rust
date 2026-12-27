@@ -1,5 +1,5 @@
-use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 use crate::{config::LocationPolicy, profiles::domain::Sex};
@@ -131,23 +131,25 @@ pub enum DiscoveryLocationStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct DiscoveryLocation {
     pub status: DiscoveryLocationStatus,
-    pub fresh_until: Option<DateTime<Utc>>,
-    pub discovery_until: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub fresh_until: Option<OffsetDateTime>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub discovery_until: Option<OffsetDateTime>,
 }
 
 impl DiscoveryLocation {
     pub fn from_observation(
-        updated_at: Option<DateTime<Utc>>,
-        now: DateTime<Utc>,
+        updated_at: Option<OffsetDateTime>,
+        now: OffsetDateTime,
         consent: bool,
         policy: LocationPolicy,
     ) -> Option<Self> {
         use DiscoveryLocationStatus::*;
         if consent && let Some(updated_at) = updated_at.filter(|at| *at <= now) {
             let fresh_until =
-                updated_at.checked_add_signed(TimeDelta::from_std(policy.freshness).ok()?)?;
+                updated_at.checked_add(SignedDuration::try_from(policy.freshness).ok()?)?;
             let discovery_until =
-                updated_at.checked_add_signed(TimeDelta::from_std(policy.discovery).ok()?)?;
+                updated_at.checked_add(SignedDuration::try_from(policy.discovery).ok()?)?;
             let status = if now >= discovery_until {
                 Expired
             } else if now >= fresh_until {
@@ -224,7 +226,7 @@ pub struct SwipeRecord {
     pub actor_id: Uuid,
     pub target_id: Uuid,
     pub decision: SwipeDecision,
-    pub swiped_at: DateTime<Utc>,
+    pub swiped_at: OffsetDateTime,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -239,7 +241,7 @@ pub struct RecordedSwipe {
 mod tests {
     #[test]
     fn unrepresentable_location_deadline_is_not_a_valid_location() {
-        let now = DateTime::<Utc>::MAX_UTC;
+        let now = time::PrimitiveDateTime::MAX.assume_utc();
         assert!(
             DiscoveryLocation::from_observation(Some(now), now, true, LocationPolicy::default())
                 .is_none()
@@ -251,17 +253,17 @@ mod tests {
     #[test]
     fn location_boundaries_and_consent_are_checked_independently() {
         use DiscoveryLocationStatus::*;
-        let updated_at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let updated_at = OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap();
         let policy = LocationPolicy::default();
-        let hour = TimeDelta::hours(1);
-        let day = TimeDelta::hours(24);
-        let tick = TimeDelta::microseconds(1);
+        let hour = SignedDuration::hours(1);
+        let day = SignedDuration::hours(24);
+        let tick = SignedDuration::microseconds(1);
         for (age, expected, usable) in [
-            (TimeDelta::minutes(30), Recent, true),
+            (SignedDuration::minutes(30), Recent, true),
             (hour - tick, Recent, true),
             (hour, ValidZone, true),
             (hour + tick, ValidZone, true),
-            (TimeDelta::hours(2), ValidZone, true),
+            (SignedDuration::hours(2), ValidZone, true),
             (day - tick, ValidZone, true),
             (day, Expired, false),
             (day + tick, Expired, false),
@@ -292,7 +294,7 @@ mod tests {
     }
 
     fn ready_row() -> DiscoveryStatusRow {
-        let now = Utc::now();
+        let now = OffsetDateTime::now_utc();
         DiscoveryStatusRow {
             paused: false,
             has_profile: true,
@@ -323,7 +325,7 @@ mod tests {
             has_location_consent: false,
             location: DiscoveryLocation::from_observation(
                 None,
-                Utc::now(),
+                OffsetDateTime::now_utc(),
                 false,
                 LocationPolicy::default(),
             )

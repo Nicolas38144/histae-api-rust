@@ -5,8 +5,8 @@ mod queries;
 
 pub use pg::NotificationPreferenceRepository;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct NotificationPreferences {
@@ -46,5 +46,6 @@ impl PreferenceChanges {
 #[derive(Clone, Debug, Serialize)]
 pub struct ConversationMute {
     pub muted: bool,
-    pub muted_until: Option<DateTime<Utc>>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub muted_until: Option<OffsetDateTime>,
 }

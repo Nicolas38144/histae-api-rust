@@ -65,7 +65,7 @@ impl AccountDeletionStore for PgErasureRepository {
         actor: crate::identity::AccountActor,
         token_id: Uuid,
         token_hash: String,
-        now: chrono::DateTime<chrono::Utc>,
+        now: time::OffsetDateTime,
     ) -> AccountDeletionFuture<'_, Option<AcceptedErasure>> {
         let user_id = actor.user_id();
         Box::pin(async move {

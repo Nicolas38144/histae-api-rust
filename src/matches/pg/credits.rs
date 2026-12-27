@@ -5,8 +5,8 @@ use crate::matches::{
     domain::{ContinuationQuota, FREE_WEEKLY_CREDITS, start_of_utc_week},
     store::MatchStoreError,
 };
-use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::{PgConnection, Row};
+use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 pub use crate::matches::domain::{ADVERTISING_STOCK_LIMIT, FREE_WEEKLY_CONTINUATION_LIMIT};
@@ -26,7 +26,7 @@ pub async fn lock_wallet(
 pub async fn quota_on(
     connection: &mut PgConnection,
     user_id: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<ContinuationQuota, MatchStoreError> {
     let plan = effective_plan_on(connection, user_id, now).await?;
     let row = sqlx::query(
@@ -99,7 +99,7 @@ pub(super) async fn reserve(
     connection: &mut PgConnection,
     match_id: Uuid,
     user_id: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<bool, MatchStoreError> {
     let quota = quota_on(connection, user_id, now).await?;
     let source = if quota.weekly_limit.is_none() {
@@ -126,8 +126,8 @@ pub(super) async fn debit(
     connection: &mut PgConnection,
     user_id: Uuid,
     source: &str,
-    reserved_week: NaiveDate,
-    now: DateTime<Utc>,
+    reserved_week: Date,
+    now: OffsetDateTime,
 ) -> Result<(), MatchStoreError> {
     if source == "premium" {
         return Ok(());
@@ -177,7 +177,7 @@ pub(super) async fn debit(
 pub(crate) async fn grant_advertising_credit(
     connection: &mut PgConnection,
     user_id: Uuid,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) -> Result<bool, DatabaseError> {
     let result = sqlx::query(
         "INSERT INTO continuation_wallet(user_id,advertising_credits,week_start)

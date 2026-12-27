@@ -4,8 +4,8 @@ use crate::infra::{
     crypto::{open_secret, seal_secret, sha256_hex},
     postgres::{Database, map_sqlx_error},
 };
-use chrono::{DateTime, Utc};
 use sqlx::Row;
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 const OBSERVED_AT_SQL: &str = r#"
@@ -116,7 +116,7 @@ impl StoreRepository {
             encryption,
         }
     }
-    pub async fn observed_at(&self) -> Result<DateTime<Utc>, StoreError> {
+    pub async fn observed_at(&self) -> Result<OffsetDateTime, StoreError> {
         sqlx::query_scalar(OBSERVED_AT_SQL)
             .fetch_one(self.database.pool())
             .await
@@ -174,7 +174,7 @@ impl StoreRepository {
         snapshot: StoreSnapshot,
         reference: String,
         expected_user: Option<Uuid>,
-        observed_at: DateTime<Utc>,
+        observed_at: OffsetDateTime,
     ) -> Result<Option<Uuid>, StoreError> {
         let encrypted = seal_secret(&reference, &self.encryption, PURPOSE)
             .map_err(|_| StoreError::Unavailable)?;
@@ -373,7 +373,7 @@ async fn enqueue(
 }
 
 impl super::StorePersistence for StoreRepository {
-    fn observed_at(&self) -> super::StoreFuture<'_, DateTime<Utc>> {
+    fn observed_at(&self) -> super::StoreFuture<'_, OffsetDateTime> {
         Box::pin(StoreRepository::observed_at(self))
     }
     fn purchase_account(
@@ -387,7 +387,7 @@ impl super::StorePersistence for StoreRepository {
         snapshot: StoreSnapshot,
         reference: String,
         expected_user: Option<Uuid>,
-        observed_at: DateTime<Utc>,
+        observed_at: OffsetDateTime,
     ) -> super::StoreFuture<'_, Option<Uuid>> {
         Box::pin(StoreRepository::apply(
             self,

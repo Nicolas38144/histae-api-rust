@@ -5,7 +5,6 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
-use chrono::{TimeZone as _, Utc};
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -485,11 +484,8 @@ async fn session_pagination_dates_and_errors_match_the_nest_contract() {
     let first = session_id();
     let second = Uuid::new_v4();
     let third = Uuid::new_v4();
-    let at = Utc
-        .with_ymd_and_hms(2026, 9, 20, 12, 34, 56)
-        .single()
-        .expect("timestamp")
-        + chrono::Duration::microseconds(123_456);
+    let at = time::macros::datetime!(2026-09-20 12:34:56 UTC)
+        + time::SignedDuration::microseconds(123_456);
     store.state.lock().expect("state").rows = vec![
         MobileSessionRow {
             id: first,

@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum RevenuePeriod {
@@ -33,8 +33,10 @@ impl RevenuePeriod {
 #[derive(Clone, Debug, Serialize)]
 pub struct AdminRevenue {
     pub period: RevenuePeriod,
-    pub period_start: Option<DateTime<Utc>>,
-    pub period_end: DateTime<Utc>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    pub period_start: Option<OffsetDateTime>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    pub period_end: OffsetDateTime,
     pub premium_subscriptions: i64,
     pub financial_rows: i64,
     pub gross_revenue_cents: i64,

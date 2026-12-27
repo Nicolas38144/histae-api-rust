@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 pub const REWARD_CREDITS: i32 = 1;
@@ -25,7 +25,8 @@ pub struct RewardIntent {
     pub id: Uuid,
     pub ad_unit: String,
     pub custom_data: String,
-    pub expires_at: DateTime<Utc>,
+    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    pub expires_at: OffsetDateTime,
     pub status: RewardStatus,
     pub reward_credits: i32,
 }

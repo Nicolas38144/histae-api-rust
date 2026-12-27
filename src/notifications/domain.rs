@@ -1,7 +1,7 @@
 use crate::localization::Language;
-use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 use crate::identity::mobile::domain::wire_timestamp;
@@ -37,8 +37,8 @@ pub struct DeviceRecord {
     pub platform: DevicePlatform,
     pub app_version: Option<String>,
     pub language: Option<Language>,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
 }
 
 #[derive(Clone)]
@@ -86,7 +86,7 @@ pub enum NotificationIntent {
     },
     MatchExpiring {
         match_id: Uuid,
-        expires_at: DateTime<Utc>,
+        expires_at: OffsetDateTime,
     },
     ContinuationRequested {
         match_id: Uuid,
@@ -101,7 +101,7 @@ pub enum NotificationIntent {
     },
     FirstPeriodEnding {
         match_id: Uuid,
-        expires_at: DateTime<Utc>,
+        expires_at: OffsetDateTime,
     },
     DataRequestReplied {
         request_id: Uuid,
@@ -118,12 +118,12 @@ pub enum NotificationIntent {
     DataRequestExportReady {
         request_id: Uuid,
         grant_id: Uuid,
-        expires_at: DateTime<Utc>,
+        expires_at: OffsetDateTime,
     },
     SupportCaseUpdated {
         case_id: Uuid,
-        updated_at: DateTime<Utc>,
-        case_expires_at: DateTime<Utc>,
+        updated_at: OffsetDateTime,
+        case_expires_at: OffsetDateTime,
     },
     NewSession {
         session_id: Uuid,
@@ -174,7 +174,7 @@ impl NotificationIntent {
                 expires_at,
             } => json!({
                 "match_id": match_id,
-                "expires_at": expires_at.to_rfc3339_opts(chrono::SecondsFormat::Micros, true),
+                "expires_at": crate::shared::datetime::wire_micros(*expires_at),
             }),
             Self::ContinuationRequested { match_id, actor_id } => {
                 json!({ "match_id": match_id, "actor_id": actor_id })
@@ -212,13 +212,13 @@ impl NotificationIntent {
                 updated_at,
                 ..
             } => {
-                json!({ "support_case_id": case_id, "updated_at": updated_at })
+                json!({ "support_case_id": case_id, "updated_at": crate::shared::datetime::rfc3339(*updated_at) })
             }
             Self::NewSession { session_id } => json!({ "session_id": session_id }),
         }
     }
 
-    pub fn expires_at(&self) -> Option<DateTime<Utc>> {
+    pub fn expires_at(&self) -> Option<OffsetDateTime> {
         match self {
             Self::MatchExpiring { expires_at, .. }
             | Self::FirstPeriodEnding { expires_at, .. }
@@ -228,10 +228,10 @@ impl NotificationIntent {
                 case_expires_at,
                 ..
             } => {
-                let retention = TimeDelta::seconds(self.kind().retention_seconds());
+                let retention = SignedDuration::seconds(self.kind().retention_seconds());
                 Some(
                     updated_at
-                        .checked_add_signed(retention)
+                        .checked_add(retention)
                         .map_or(*case_expires_at, |deadline| deadline.min(*case_expires_at)),
                 )
             }
@@ -328,7 +328,7 @@ mod notification_tests {
 
     #[test]
     fn support_notification_deadline_handles_timestamp_overflow() {
-        let boundary = DateTime::<Utc>::MAX_UTC;
+        let boundary = time::PrimitiveDateTime::MAX.assume_utc();
         let intent = NotificationIntent::SupportCaseUpdated {
             case_id: Uuid::new_v4(),
             updated_at: boundary,

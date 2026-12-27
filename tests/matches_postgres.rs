@@ -13,7 +13,6 @@ use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{TimeDelta, Utc};
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::matches::domain::{
@@ -23,6 +22,7 @@ use histae_api_rust::matches::domain::{
 use histae_api_rust::matches::pg::{PgMatchMessageRepository, PgMatchRepository};
 use histae_api_rust::matches::store::{MatchMessageStore, MatchStore, MatchStoreError};
 use sqlx::{Acquire as _, Row as _};
+use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
 
 #[derive(Debug)]
@@ -148,7 +148,7 @@ async fn approved_bio(database: &Database, user_id: Uuid) -> Result<(), Database
     Ok(())
 }
 
-fn record(first: Uuid, second: Uuid, expires_at: chrono::DateTime<Utc>) -> MatchRecord {
+fn record(first: Uuid, second: Uuid, expires_at: time::OffsetDateTime) -> MatchRecord {
     let [user1_id, user2_id] = if first < second {
         [first, second]
     } else {
@@ -162,7 +162,7 @@ fn record(first: Uuid, second: Uuid, expires_at: chrono::DateTime<Utc>) -> Match
         expires_at,
         purge_after: None,
         continuation_initiator_id: None,
-        created_at: Utc::now(),
+        created_at: OffsetDateTime::now_utc(),
         last_message_at: None,
     }
 }
@@ -232,7 +232,11 @@ async fn a_block_committed_during_match_creation_cannot_leave_an_active_match()
             .execute(&mut *barrier)
             .await?;
         let repository = PgMatchRepository::new(database.clone());
-        let pending = record(users[0], users[1], Utc::now() + TimeDelta::hours(24));
+        let pending = record(
+            users[0],
+            users[1],
+            OffsetDateTime::now_utc() + SignedDuration::hours(24),
+        );
         let match_id = pending.id;
         let creating = tokio::spawn(async move { repository.create(pending).await });
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -337,7 +341,7 @@ async fn creation_listing_and_reveal_keep_notifications_and_private_photo_rules_
     approved_bio(&database, second).await?;
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let match_record = record(first, second, Utc::now() + TimeDelta::hours(24));
+        let match_record = record(first, second, OffsetDateTime::now_utc() + SignedDuration::hours(24));
         repository
             .create(match_record.clone())
             .await
@@ -510,8 +514,16 @@ async fn continuation_quota_is_atomic_and_a_zero_limit_does_not_allocate_usage()
     let plans = vec![limited_plan, zero_plan];
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let first_match = record(initiator, peers[0], Utc::now() - TimeDelta::seconds(1));
-        let second_match = record(initiator, peers[1], Utc::now() - TimeDelta::seconds(1));
+        let first_match = record(
+            initiator,
+            peers[0],
+            OffsetDateTime::now_utc() - SignedDuration::seconds(1),
+        );
+        let second_match = record(
+            initiator,
+            peers[1],
+            OffsetDateTime::now_utc() - SignedDuration::seconds(1),
+        );
         repository
             .create(first_match.clone())
             .await
@@ -556,7 +568,11 @@ async fn continuation_quota_is_atomic_and_a_zero_limit_does_not_allocate_usage()
         .await?;
         assert_eq!(usage, 1);
 
-        let zero_match = record(peers[2], peers[0], Utc::now() - TimeDelta::seconds(1));
+        let zero_match = record(
+            peers[2],
+            peers[0],
+            OffsetDateTime::now_utc() - SignedDuration::seconds(1),
+        );
         repository
             .create(zero_match.clone())
             .await
@@ -603,7 +619,11 @@ async fn expiration_clock_is_read_after_waiting_for_the_match_lock()
     account(&database, second, "LockSecond").await?;
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let match_record = record(first, second, Utc::now() + TimeDelta::milliseconds(500));
+        let match_record = record(
+            first,
+            second,
+            OffsetDateTime::now_utc() + SignedDuration::milliseconds(500),
+        );
         repository
             .create(match_record.clone())
             .await
@@ -661,7 +681,7 @@ async fn message_creation_is_concurrently_idempotent_and_notifies_without_privat
     account(&database, second, "MessageSecond").await?;
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let match_record = record(first, second, Utc::now() + TimeDelta::hours(24));
+        let match_record = record(first, second, OffsetDateTime::now_utc() + SignedDuration::hours(24));
         matches
             .create(match_record.clone())
             .await
@@ -769,7 +789,11 @@ async fn message_pagination_keeps_microseconds_and_read_through_skips_own_messag
     account(&database, second, "PageSecond").await?;
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let match_record = record(first, second, Utc::now() + TimeDelta::hours(24));
+        let match_record = record(
+            first,
+            second,
+            OffsetDateTime::now_utc() + SignedDuration::hours(24),
+        );
         matches
             .create(match_record.clone())
             .await
@@ -808,7 +832,7 @@ async fn message_pagination_keeps_microseconds_and_read_through_skips_own_messag
         );
         assert_eq!(first_page[0].cursor_at, "2030-08-16T12:00:00.123900Z");
         let cursor = PageCursor {
-            at: chrono::DateTime::parse_from_rfc3339(&first_page[0].cursor_at)?.with_timezone(&Utc),
+            at: histae_api_rust::shared::datetime::parse_timestamp(&first_page[0].cursor_at)?,
             id: first_page[0].message.id,
         };
         let second_page = match messages
@@ -877,7 +901,11 @@ async fn expired_match_transition_commits_while_the_new_message_is_refused()
     account(&database, second, "ExpiredSecond").await?;
 
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let mut match_record = record(first, second, Utc::now() - TimeDelta::seconds(1));
+        let mut match_record = record(
+            first,
+            second,
+            OffsetDateTime::now_utc() - SignedDuration::seconds(1),
+        );
         match_record.status = MatchStatus::AwaitingContinuation;
         matches
             .create(match_record.clone())
@@ -930,7 +958,11 @@ async fn conversation_actions_recheck_the_callers_session_after_waiting()
     let second = Uuid::new_v4();
     account(&database, first, "Sender").await?;
     account(&database, second, "Recipient").await?;
-    let item = record(first, second, Utc::now() + TimeDelta::hours(24));
+    let item = record(
+        first,
+        second,
+        OffsetDateTime::now_utc() + SignedDuration::hours(24),
+    );
     matches.create(item.clone()).await?;
     let key = Uuid::new_v4();
     let family = Uuid::new_v4();
@@ -1034,7 +1066,11 @@ async fn participant_ban_and_deletion_while_waiting_prevent_message_creation()
         let second = Uuid::new_v4();
         account(&database, first, "Sender").await?;
         account(&database, second, "Recipient").await?;
-        let item = record(first, second, Utc::now() + TimeDelta::hours(24));
+        let item = record(
+            first,
+            second,
+            OffsetDateTime::now_utc() + SignedDuration::hours(24),
+        );
         matches.create(item.clone()).await?;
         let mut connection = database.acquire().await?;
         let mut tx = connection.begin().await?;
@@ -1086,7 +1122,7 @@ async fn ending_a_match_is_atomic_idempotent_and_revokes_all_mobile_conversation
     account(&database, first, "EndFirst").await?;
     account(&database, second, "EndSecond").await?;
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let item = record(first, second, Utc::now() + TimeDelta::hours(24));
+        let item = record(first, second, OffsetDateTime::now_utc() + SignedDuration::hours(24));
         matches.create(item.clone()).await.map_err(|_| FixtureError("create_end_match"))?;
         let key = Uuid::new_v4();
         let created = messages.create_message(Uuid::new_v4(), item.id, actor(first), "Before closure".to_owned(), key)
@@ -1100,9 +1136,9 @@ async fn ending_a_match_is_atomic_idempotent_and_revokes_all_mobile_conversation
         assert_ne!(left.changed, right.changed, "only one concurrent caller changes the match");
         assert_eq!(left.participant_ids, [item.user1_id, item.user2_id]);
         assert_eq!(right.participant_ids, left.participant_ids);
-        let deadline: chrono::DateTime<Utc> = sqlx::query_scalar("SELECT purge_after FROM match_init WHERE id = $1")
+        let deadline: time::OffsetDateTime = sqlx::query_scalar("SELECT purge_after FROM match_init WHERE id = $1")
             .bind(item.id).fetch_one(database.acquire().await?.as_mut()).await?;
-        assert!((deadline - Utc::now()).num_days() >= 29);
+        assert!((deadline - OffsetDateTime::now_utc()).whole_days() >= 29);
         for participant in [first, second] {
             assert!(!matches.record_end(item.id, actor(participant)).await.map_err(|_| FixtureError("end_retry"))?.expect("match").changed);
             assert!(matches.list_for_user(participant, 20, 0, None).await.map_err(|_| FixtureError("ended_list"))?.is_empty());
@@ -1124,7 +1160,7 @@ async fn ending_a_match_is_atomic_idempotent_and_revokes_all_mobile_conversation
             (SELECT count(*) FROM user_block WHERE blocker_id = ANY($2) OR blocked_id = ANY($2)) AS block_count FROM match_init WHERE id = $1")
             .bind(item.id).bind(vec![first, second]).fetch_one(database.acquire().await?.as_mut()).await?;
         assert_eq!(row.try_get::<String, _>("status")?, "ended");
-        assert_eq!(row.try_get::<chrono::DateTime<Utc>, _>("purge_after")?, deadline);
+        assert_eq!(row.try_get::<time::OffsetDateTime, _>("purge_after")?, deadline);
         assert_eq!(row.try_get::<i64, _>("message_count")?, 1);
         assert_eq!(row.try_get::<i64, _>("block_count")?, 0);
         Ok(())
@@ -1148,14 +1184,14 @@ async fn ending_pending_confirmed_and_expired_matches_preserves_retention_and_us
         sqlx::query("INSERT INTO continuation_usage (user_id, week_start, used_count) VALUES ($1, date_trunc('week', CURRENT_DATE)::date, 1)")
             .bind(first).execute(database.acquire().await?.as_mut()).await?;
         for status in [MatchStatus::AwaitingContinuation, MatchStatus::Confirmed, MatchStatus::Expired] {
-            let mut item = record(first, second, Utc::now() - TimeDelta::seconds(1));
+            let mut item = record(first, second, OffsetDateTime::now_utc() - SignedDuration::seconds(1));
             item.status = status;
-            item.purge_after = (status == MatchStatus::Expired).then(|| Utc::now() + TimeDelta::days(1));
+            item.purge_after = (status == MatchStatus::Expired).then(|| OffsetDateTime::now_utc() + SignedDuration::days(1));
             matches.create(item.clone()).await.map_err(|_| FixtureError("create_end_state"))?;
             assert!(matches.record_end(item.id, actor(second)).await.map_err(|_| FixtureError("end_state"))?.expect("match").changed);
-            let deadline: chrono::DateTime<Utc> = sqlx::query_scalar("SELECT purge_after FROM match_init WHERE id = $1")
+            let deadline: time::OffsetDateTime = sqlx::query_scalar("SELECT purge_after FROM match_init WHERE id = $1")
                 .bind(item.id).fetch_one(database.acquire().await?.as_mut()).await?;
-            if let Some(expected) = item.purge_after { assert_eq!(deadline.timestamp_micros(), expected.timestamp_micros()); }
+            if let Some(expected) = item.purge_after { assert_eq!(histae_api_rust::shared::datetime::unix_micros(deadline), histae_api_rust::shared::datetime::unix_micros(expected)); }
             let used: i16 = sqlx::query_scalar("SELECT used_count FROM continuation_usage WHERE user_id = $1").bind(first).fetch_one(database.acquire().await?.as_mut()).await?;
             assert_eq!(used, 1);
             sqlx::query("DELETE FROM match_init WHERE id = $1").bind(item.id).execute(database.acquire().await?.as_mut()).await?;
@@ -1181,7 +1217,7 @@ async fn messages_waiting_behind_a_closure_cannot_reopen_the_match()
     account(&database, first, "EndRaceFirst").await?;
     account(&database, second, "EndRaceSecond").await?;
     let test_result: Result<(), Box<dyn std::error::Error>> = async {
-        let item = record(first, second, Utc::now() + TimeDelta::hours(24));
+        let item = record(first, second, OffsetDateTime::now_utc() + SignedDuration::hours(24));
         matches.create(item.clone()).await.map_err(|_| FixtureError("create_end_race"))?;
         let mut connection = database.acquire().await?;
         let mut transaction = connection.begin().await?;
@@ -1237,7 +1273,11 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
     let result: Result<(), Box<dyn std::error::Error>> = async {
         let mut matches = Vec::new();
         for peer in &peers {
-            let m = record(owner, *peer, Utc::now() - TimeDelta::seconds(1));
+            let m = record(
+                owner,
+                *peer,
+                OffsetDateTime::now_utc() - SignedDuration::seconds(1),
+            );
             repository
                 .create(m.clone())
                 .await
@@ -1277,7 +1317,9 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
         let results = [a?, b?];
         assert!(results.contains(&ContinuationResult::Pending));
         assert!(results.contains(&ContinuationResult::QuotaReached));
-        let before = repository.quota_snapshot(owner, Utc::now()).await?;
+        let before = repository
+            .quota_snapshot(owner, OffsetDateTime::now_utc())
+            .await?;
         assert_eq!(
             (before.used, before.reserved, before.remaining),
             (0, 2, Some(0))
@@ -1295,7 +1337,13 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
             ContinuationResult::AlreadyConfirmed
         );
         for user in [owner, peers[0]] {
-            assert_eq!(repository.quota_snapshot(user, Utc::now()).await?.used, 1);
+            assert_eq!(
+                repository
+                    .quota_snapshot(user, OffsetDateTime::now_utc())
+                    .await?
+                    .used,
+                1
+            );
         }
         let confirmed: Vec<Uuid> = sqlx::query_scalar(
             "SELECT user_id FROM notification WHERE type='conversation_continued'
@@ -1318,7 +1366,9 @@ async fn free_credits_reserve_atomically_and_both_users_pay_only_at_confirmation
         repository
             .record_end(matches[reserved_index].id, actor(peers[reserved_index]))
             .await?;
-        let after = repository.quota_snapshot(owner, Utc::now()).await?;
+        let after = repository
+            .quota_snapshot(owner, OffsetDateTime::now_utc())
+            .await?;
         assert_eq!(
             (after.used, after.reserved, after.remaining),
             (1, 0, Some(1))
@@ -1343,7 +1393,7 @@ async fn decision_window_pauses_sends_keeps_history_and_never_reopens_old_matche
         account(&database, user, "Paused").await?;
     }
     let result: Result<(),Box<dyn std::error::Error>>=async {
-        let m=record(users[0],users[1],Utc::now()+TimeDelta::hours(24)); repository.create(m.clone()).await?;
+        let m=record(users[0],users[1],OffsetDateTime::now_utc()+SignedDuration::hours(24)); repository.create(m.clone()).await?;
         let key=Uuid::new_v4();
         assert!(matches!(messages.create_message(Uuid::new_v4(),m.id,actor(users[0]),"Before pause".into(),key).await?,MessageCreationResult::Available(_)));
         sqlx::query("UPDATE match_init SET expires_at=clock_timestamp()-INTERVAL '1 second' WHERE id=$1").bind(m.id).execute(database.acquire().await?.as_mut()).await?;
@@ -1378,19 +1428,19 @@ async fn advertising_stock_expires_at_week_reset_and_free_redemptions_stop_at_fi
             sqlx::query("INSERT INTO continuation_wallet(user_id,advertising_credits) VALUES($1,3)").bind(user).execute(database.acquire().await?.as_mut()).await?;
             sqlx::query("INSERT INTO continuation_usage(user_id,week_start,used_count,free_used_count) VALUES($1,date_trunc('week',clock_timestamp() AT TIME ZONE 'UTC')::date,2,2)").bind(user).execute(database.acquire().await?.as_mut()).await?;
         }
-        let m=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1)); repository.create(m.clone()).await?;
+        let m=record(users[0],users[1],OffsetDateTime::now_utc()-SignedDuration::seconds(1)); repository.create(m.clone()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[0]), 1).await?,ContinuationResult::Pending);
-        let reserved=repository.quota_snapshot(users[0],Utc::now()).await?;
+        let reserved=repository.quota_snapshot(users[0],OffsetDateTime::now_utc()).await?;
         assert_eq!((reserved.advertising_balance,reserved.advertising_remaining),(3,2));
         assert_eq!(repository.record_continuation(m.id,actor(users[1]), 1).await?,ContinuationResult::Confirmed);
-        assert_eq!(repository.quota_snapshot(users[0],Utc::now()).await?.advertising_balance,2);
+        assert_eq!(repository.quota_snapshot(users[0],OffsetDateTime::now_utc()).await?.advertising_balance,2);
         // Five successful continuations are a separate ceiling, even with stock.
         sqlx::query("UPDATE continuation_usage SET used_count=5 WHERE user_id=$1").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
-        let now=Utc::now();let quota=repository.quota_snapshot(users[0],now).await?;
+        let now=OffsetDateTime::now_utc();let quota=repository.quota_snapshot(users[0],now).await?;
         assert_eq!(quota.remaining,Some(0));assert_eq!(quota.advertising_balance,2);
-        let next_monday = (histae_api_rust::matches::domain::start_of_utc_week(now).expect("representable week") + TimeDelta::days(7))
-            .and_hms_opt(0,0,0).ok_or(FixtureError("weekly reset"))?.and_utc();
-        let before_reset = repository.quota_snapshot(users[0],next_monday-TimeDelta::microseconds(1)).await?;
+        let next_monday = (histae_api_rust::matches::domain::start_of_utc_week(now).expect("representable week") + SignedDuration::days(7))
+            .midnight().assume_utc();
+        let before_reset = repository.quota_snapshot(users[0],next_monday-SignedDuration::microseconds(1)).await?;
         assert_eq!((before_reset.used,before_reset.advertising_balance,before_reset.remaining), (5,2,Some(0)));
         let next=repository.quota_snapshot(users[0],next_monday).await?;
         assert_eq!((next.used,next.free_remaining,next.advertising_balance,next.remaining),(0,2,0,Some(2)));
@@ -1414,7 +1464,11 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
         account(&database, user, "Weekly free credit").await?;
     }
     let result = async {
-        let m = record(users[0], users[1], Utc::now() - TimeDelta::seconds(1));
+        let m = record(
+            users[0],
+            users[1],
+            OffsetDateTime::now_utc() - SignedDuration::seconds(1),
+        );
         repository.create(m.clone()).await?;
         assert_eq!(
             repository
@@ -1422,8 +1476,8 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
                 .await?,
             ContinuationResult::Pending
         );
-        let week = start_of_utc_week(Utc::now()).expect("representable week");
-        let previous_week = week - TimeDelta::days(7);
+        let week = start_of_utc_week(OffsetDateTime::now_utc()).expect("representable week");
+        let previous_week = week - SignedDuration::days(7);
         let mut connection = database.acquire().await?;
         sqlx::query(
             "INSERT INTO continuation_usage(user_id,week_start,used_count,free_used_count)
@@ -1443,7 +1497,9 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
         .await?;
         drop(connection);
 
-        let quota = repository.quota_snapshot(users[0], Utc::now()).await?;
+        let quota = repository
+            .quota_snapshot(users[0], OffsetDateTime::now_utc())
+            .await?;
         assert_eq!(
             (quota.used, quota.free_remaining, quota.reserved),
             (0, 2, 1)
@@ -1462,8 +1518,12 @@ async fn confirming_a_free_reservation_after_reset_charges_its_original_week()
         .fetch_all(database.acquire().await?.as_mut())
         .await?;
         assert_eq!(usage, [(1, 2), (1, 0)]);
-        let first = repository.quota_snapshot(users[0], Utc::now()).await?;
-        let second = repository.quota_snapshot(users[1], Utc::now()).await?;
+        let first = repository
+            .quota_snapshot(users[0], OffsetDateTime::now_utc())
+            .await?;
+        let second = repository
+            .quota_snapshot(users[1], OffsetDateTime::now_utc())
+            .await?;
         assert_eq!(
             (first.used, first.free_remaining, first.reserved),
             (1, 2, 0)
@@ -1494,7 +1554,7 @@ async fn previous_week_advertising_reservations_require_fresh_agreement()
         sqlx::query("INSERT INTO continuation_usage(user_id,week_start,used_count,free_used_count) VALUES($1,date_trunc('week',clock_timestamp() AT TIME ZONE 'UTC')::date,2,2)")
             .bind(users[0]).execute(&mut *connection).await?;
         drop(connection);
-        let m = record(users[0], users[1], Utc::now()-TimeDelta::seconds(1));
+        let m = record(users[0], users[1], OffsetDateTime::now_utc()-SignedDuration::seconds(1));
         repository.create(m.clone()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?, ContinuationResult::Pending);
         let mut connection = database.acquire().await?;
@@ -1507,7 +1567,7 @@ async fn previous_week_advertising_reservations_require_fresh_agreement()
                 .bind(users[0]).execute(&mut *connection).await?;
         }
         drop(connection);
-        let quota = repository.quota_snapshot(users[0], Utc::now()).await?;
+        let quota = repository.quota_snapshot(users[0], OffsetDateTime::now_utc()).await?;
         assert_eq!((quota.free_remaining, quota.advertising_balance, quota.reserved, quota.remaining), (2,0,0,Some(2)));
         let listed = repository.list_for_user(users[0],20,0,None).await?;
         assert!(!listed.iter().find(|row|row.record.id==m.id).ok_or(FixtureError("weekly match"))?.my_continued);
@@ -1520,10 +1580,10 @@ async fn previous_week_advertising_reservations_require_fresh_agreement()
         sqlx::query("UPDATE continuation_reservation SET source='advertising',week_start=week_start-7 WHERE match_id=$1 AND user_id=$2")
             .bind(m.id).bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[1]),1).await?, ContinuationResult::Pending);
-        for user in users { assert_eq!(repository.quota_snapshot(user,Utc::now()).await?.used,0); }
+        for user in users { assert_eq!(repository.quota_snapshot(user,OffsetDateTime::now_utc()).await?.used,0); }
         assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?, ContinuationResult::Confirmed);
         for user in users {
-            let quota = repository.quota_snapshot(user,Utc::now()).await?;
+            let quota = repository.quota_snapshot(user,OffsetDateTime::now_utc()).await?;
             assert_eq!((quota.used,quota.free_remaining,quota.advertising_balance),(1,1,0));
         }
         Ok(())
@@ -1553,11 +1613,11 @@ async fn advertising_rewards_reset_old_balances_without_carrying_late_proofs()
     for user in users {
         account(&database, user, "Weekly reward").await?;
     }
-    let proof = |intent_id: Uuid, event: chrono::DateTime<Utc>| Callback {
+    let proof = |intent_id: Uuid, event: time::OffsetDateTime| Callback {
         intent_id,
         ad_unit: "5224354917".into(),
         transaction_id: intent_id.simple().to_string(),
-        timestamp_ms: event.timestamp_millis(),
+        timestamp_ms: histae_api_rust::shared::datetime::unix_millis(event),
         reward_amount: 1,
         reward_item: "continuation_credit".into(),
     };
@@ -1565,20 +1625,20 @@ async fn advertising_rewards_reset_old_balances_without_carrying_late_proofs()
         sqlx::query("INSERT INTO continuation_wallet(user_id,advertising_credits,week_start) VALUES($1,3,date_trunc('week',clock_timestamp() AT TIME ZONE 'UTC')::date-7),($2,2,date_trunc('week',clock_timestamp() AT TIME ZONE 'UTC')::date)")
             .bind(users[0]).bind(users[1]).execute(database.acquire().await?.as_mut()).await?;
         let intent = rewards.create(users[0],RewardPlatform::Android).await?;
-        let event=Utc::now();
+        let event=OffsetDateTime::now_utc();
         let (a,b)=tokio::join!(rewards.complete(proof(intent.id,event)),rewards.complete(proof(intent.id,event)));
         a?;b?;
         assert_eq!(
             rewards.status(users[0], intent.id).await?.status,
             RewardStatus::Credited
         );
-        assert_eq!(repository.quota_snapshot(users[0],Utc::now()).await?.advertising_balance,1);
-        let sunday = start_of_utc_week(Utc::now()).expect("representable week").and_hms_opt(0,0,0).ok_or(FixtureError("week"))?.and_utc()-TimeDelta::minutes(1);
+        assert_eq!(repository.quota_snapshot(users[0],OffsetDateTime::now_utc()).await?.advertising_balance,1);
+        let sunday = start_of_utc_week(OffsetDateTime::now_utc()).expect("representable week").midnight().assume_utc()-SignedDuration::minutes(1);
         let id=Uuid::new_v4();
         // Stretch this fixture's intent window to exercise a prior-week proof on
         // every test day, without changing the host or PostgreSQL clock.
         sqlx::query("INSERT INTO advertising_reward_intent(id,user_id,ad_unit,created_at,expires_at) VALUES($1,$2,$3,$4,clock_timestamp()+INTERVAL '15 minutes')")
-            .bind(id).bind(users[1]).bind(&config.advertising.android_ad_unit).bind(sunday-TimeDelta::minutes(1))
+            .bind(id).bind(users[1]).bind(&config.advertising.android_ad_unit).bind(sunday-SignedDuration::minutes(1))
             .execute(database.acquire().await?.as_mut()).await?;
         rewards.complete(proof(id,sunday)).await?;
         rewards.complete(proof(id,sunday)).await?;
@@ -1594,10 +1654,10 @@ async fn advertising_rewards_reset_old_balances_without_carrying_late_proofs()
             discarded,
             "a stale proof is consumed without claiming a credit grant"
         );
-        assert_eq!(repository.quota_snapshot(users[1],Utc::now()).await?.advertising_balance,2);
+        assert_eq!(repository.quota_snapshot(users[1],OffsetDateTime::now_utc()).await?.advertising_balance,2);
         let intent = rewards.create(users[1],RewardPlatform::Android).await?;
-        rewards.complete(proof(intent.id,Utc::now())).await?;
-        assert_eq!(repository.quota_snapshot(users[1],Utc::now()).await?.advertising_balance,3);
+        rewards.complete(proof(intent.id,OffsetDateTime::now_utc())).await?;
+        assert_eq!(repository.quota_snapshot(users[1],OffsetDateTime::now_utc()).await?.advertising_balance,3);
         Ok(())
     }.await;
     let cleaned = cleanup(&database, &users, &[]).await;
@@ -1629,7 +1689,7 @@ async fn advertising_rewards_are_bound_unique_capped_and_cancellable()
         intent_id: id,
         ad_unit: "5224354917".into(),
         transaction_id: format!("{prefix}{transaction}"),
-        timestamp_ms: Utc::now().timestamp_millis(),
+        timestamp_ms: histae_api_rust::shared::datetime::unix_millis(OffsetDateTime::now_utc()),
         reward_amount: 1,
         reward_item: "continuation_credit".into(),
     };
@@ -1667,7 +1727,7 @@ async fn advertising_rewards_are_bound_unique_capped_and_cancellable()
         );
         let repo = PgMatchRepository::new(database.clone());
         assert_eq!(
-            repo.quota_snapshot(users[0], Utc::now())
+            repo.quota_snapshot(users[0], OffsetDateTime::now_utc())
                 .await?
                 .advertising_balance,
             1
@@ -1738,17 +1798,17 @@ async fn final_agreement_rechecks_plans_and_consents_without_partial_debits()
     }
     let result: Result<(),Box<dyn std::error::Error>>=async {
         sqlx::query("INSERT INTO user_subscription(user_id,plan) VALUES($1,'premium')").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
-        let m=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1));repository.create(m.clone()).await?;
+        let m=record(users[0],users[1],OffsetDateTime::now_utc()-SignedDuration::seconds(1));repository.create(m.clone()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[0]),0).await?,ContinuationResult::Pending);
         sqlx::query("DELETE FROM user_subscription WHERE user_id=$1").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[1]),1).await?,ContinuationResult::Pending);
-        assert_eq!(repository.quota_snapshot(users[1],Utc::now()).await?.used,0);
+        assert_eq!(repository.quota_snapshot(users[1],OffsetDateTime::now_utc()).await?.used,0);
         let continued: bool=sqlx::query_scalar("SELECT continued FROM match_state WHERE match_id=$1 AND user_id=$2").bind(m.id).bind(users[0]).fetch_one(database.acquire().await?.as_mut()).await?;
         assert!(!continued);
         sqlx::query("UPDATE user_consent SET withdrawn_at=clock_timestamp() WHERE user_id=$1 AND consent_type='privacy_notice_acknowledgement'").bind(users[1]).execute(database.acquire().await?.as_mut()).await?;
         assert!(repository.record_continuation(m.id,actor(users[0]),1).await.is_err());
-        assert_eq!(repository.quota_snapshot(users[0],Utc::now()).await?.used,0);
-        assert_eq!(repository.quota_snapshot(users[1],Utc::now()).await?.used,0);
+        assert_eq!(repository.quota_snapshot(users[0],OffsetDateTime::now_utc()).await?.used,0);
+        assert_eq!(repository.quota_snapshot(users[1],OffsetDateTime::now_utc()).await?.used,0);
         Ok(())
     }.await;
     let cleaned = cleanup(&database, &users, &[]).await;
@@ -1785,14 +1845,14 @@ async fn credits_export_and_erasure_include_own_data_and_release_partner_reserva
         std::env::temp_dir().join(format!("histae-credit-export-{}.json", Uuid::new_v4()));
     let result: Result<(),Box<dyn std::error::Error>>=async {
         sqlx::query("INSERT INTO continuation_wallet(user_id,advertising_credits) VALUES($1,2),($2,1)").bind(users[0]).bind(users[1]).execute(database.acquire().await?.as_mut()).await?;
-        let partner_match=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1));repository.create(partner_match.clone()).await?;
-        let own_match=record(users[0],users[2],Utc::now()-TimeDelta::seconds(1));repository.create(own_match.clone()).await?;
+        let partner_match=record(users[0],users[1],OffsetDateTime::now_utc()-SignedDuration::seconds(1));repository.create(partner_match.clone()).await?;
+        let own_match=record(users[0],users[2],OffsetDateTime::now_utc()-SignedDuration::seconds(1));repository.create(own_match.clone()).await?;
         assert_eq!(repository.record_continuation(partner_match.id,actor(users[1]),1).await?,ContinuationResult::Pending);
         assert_eq!(repository.record_continuation(own_match.id,actor(users[0]),1).await?,ContinuationResult::Pending);
         let own_reward=rewards.create(users[0], RewardPlatform::Android).await?;
         let partner_reward=rewards.create(users[1], RewardPlatform::Android).await?;
         let transaction=Uuid::new_v4().simple().to_string();
-        rewards.complete(Callback { intent_id:own_reward.id,ad_unit:"5224354917".into(),transaction_id:transaction.clone(),timestamp_ms:Utc::now().timestamp_millis(),reward_amount:1,reward_item:"continuation_credit".into() }).await?;
+        rewards.complete(Callback { intent_id:own_reward.id,ad_unit:"5224354917".into(),transaction_id:transaction.clone(),timestamp_ms:histae_api_rust::shared::datetime::unix_millis(OffsetDateTime::now_utc()),reward_amount:1,reward_item:"continuation_credit".into() }).await?;
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
@@ -1814,10 +1874,10 @@ async fn credits_export_and_erasure_include_own_data_and_release_partner_reserva
         let remaining: i64=sqlx::query_scalar("SELECT (SELECT count(*) FROM continuation_wallet WHERE user_id=$1)+(SELECT count(*) FROM advertising_reward_intent WHERE user_id=$1)+(SELECT count(*) FROM continuation_reservation WHERE match_id=ANY($2))")
             .bind(users[0]).bind(vec![own_match.id,partner_match.id]).fetch_one(database.acquire().await?.as_mut()).await?;
         assert_eq!(remaining,0);
-        let peer=repository.quota_snapshot(users[1],Utc::now()).await?;
+        let peer=repository.quota_snapshot(users[1],OffsetDateTime::now_utc()).await?;
         assert_eq!((peer.free_remaining,peer.advertising_balance,peer.reserved),(2,1,0));
         assert_eq!(rewards.status(users[1],partner_reward.id).await?.status, RewardStatus::Pending);
-        assert_eq!(rewards.complete(Callback { intent_id:own_reward.id,ad_unit:"5224354917".into(),transaction_id:transaction,timestamp_ms:Utc::now().timestamp_millis(),reward_amount:1,reward_item:"continuation_credit".into() }).await.unwrap_err(),RewardError::NotFound);
+        assert_eq!(rewards.complete(Callback { intent_id:own_reward.id,ad_unit:"5224354917".into(),transaction_id:transaction,timestamp_ms:histae_api_rust::shared::datetime::unix_millis(OffsetDateTime::now_utc()),reward_amount:1,reward_item:"continuation_credit".into() }).await.unwrap_err(),RewardError::NotFound);
         Ok(())
     }.await;
     let _ = tokio::fs::remove_file(export_path).await;
@@ -1840,7 +1900,7 @@ async fn subscription_changes_wait_with_confirmation_and_require_fresh_paid_agre
     }
     let result: Result<(),Box<dyn std::error::Error>>=async {
         sqlx::query("INSERT INTO user_subscription(user_id,plan) VALUES($1,'premium')").bind(users[0]).execute(database.acquire().await?.as_mut()).await?;
-        let m=record(users[0],users[1],Utc::now()-TimeDelta::seconds(1));repository.create(m.clone()).await?;
+        let m=record(users[0],users[1],OffsetDateTime::now_utc()-SignedDuration::seconds(1));repository.create(m.clone()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[0]),0).await?,ContinuationResult::Pending);
         let mut connection=database.acquire().await?;let mut downgrade=connection.begin().await?;
         sqlx::query("DELETE FROM user_subscription WHERE user_id=$1").bind(users[0]).execute(&mut *downgrade).await?;
@@ -1855,9 +1915,9 @@ async fn subscription_changes_wait_with_confirmation_and_require_fresh_paid_agre
         }
         downgrade.commit().await?;
         assert_eq!(task.await??,ContinuationResult::Pending);
-        for user in users { assert_eq!(repository.quota_snapshot(user,Utc::now()).await?.used,0); }
+        for user in users { assert_eq!(repository.quota_snapshot(user,OffsetDateTime::now_utc()).await?.used,0); }
         assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?,ContinuationResult::Confirmed);
-        for user in users { assert_eq!(repository.quota_snapshot(user,Utc::now()).await?.used,1); }
+        for user in users { assert_eq!(repository.quota_snapshot(user,OffsetDateTime::now_utc()).await?.used,1); }
         Ok(())
     }.await;
     let cleaned = cleanup(&database, &users, &[]).await;

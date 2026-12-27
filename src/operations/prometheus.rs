@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use chrono::{DateTime, Utc};
+use time::OffsetDateTime;
 
 use super::metrics::{DURATION_BUCKETS_MS, MetricsSnapshot, OperationalMetrics};
 use super::status::{PersistentSnapshot, PersistentStatus, QueueSnapshot};
@@ -53,7 +53,7 @@ impl MetricsRenderer for PrometheusExporter {
                     &snapshot,
                     self.postgres_max,
                     self.otp_ttl,
-                    Utc::now(),
+                    OffsetDateTime::now_utc(),
                 );
             }
             Ok(output)
@@ -283,7 +283,7 @@ fn render_persistent(
     snapshot: &PersistentSnapshot,
     postgres_max: u32,
     otp_ttl: Duration,
-    now: DateTime<Utc>,
+    now: OffsetDateTime,
 ) {
     render_queue(out, "store_billing", &snapshot.store_billing.queue, now);
     gauge(
@@ -491,8 +491,10 @@ fn render_persistent(
             };
             let reference = entry.finished_at.unwrap_or(entry.started_at);
             (entry.status.as_str() == "running"
-                && now.signed_duration_since(entry.started_at).num_seconds() > interval)
-                || now.signed_duration_since(reference).num_seconds() > interval.saturating_mul(2)
+                && crate::shared::datetime::signed_between(now, entry.started_at).whole_seconds()
+                    > interval)
+                || crate::shared::datetime::signed_between(now, reference).whole_seconds()
+                    > interval.saturating_mul(2)
         });
         gauge(
             out,
@@ -545,13 +547,15 @@ fn render_persistent(
             "histae_maintenance_last_success_timestamp_seconds",
             "Unix timestamp of the last successful maintenance pass.",
             job.and_then(|entry| entry.last_succeeded_at)
-                .map_or(0.0, |value| value.timestamp_millis() as f64 / 1_000.0),
+                .map_or(0.0, |value| {
+                    crate::shared::datetime::unix_millis(value) as f64 / 1_000.0
+                }),
             &labels,
         );
     }
 }
 
-fn render_queue(out: &mut String, name: &str, queue: &QueueSnapshot, now: DateTime<Utc>) {
+fn render_queue(out: &mut String, name: &str, queue: &QueueSnapshot, now: OffsetDateTime) {
     for (status, value) in [
         ("pending", queue.pending),
         ("processing", queue.processing),
@@ -576,9 +580,12 @@ fn render_queue(out: &mut String, name: &str, queue: &QueueSnapshot, now: DateTi
     );
 }
 
-fn age(value: Option<DateTime<Utc>>, now: DateTime<Utc>) -> f64 {
+fn age(value: Option<OffsetDateTime>, now: OffsetDateTime) -> f64 {
     value.map_or(0.0, |then| {
-        now.signed_duration_since(then).num_milliseconds().max(0) as f64 / 1_000.0
+        crate::shared::datetime::signed_between(now, then)
+            .whole_milliseconds()
+            .max(0) as f64
+            / 1_000.0
     })
 }
 

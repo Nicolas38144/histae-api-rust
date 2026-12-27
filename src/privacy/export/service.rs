@@ -1,3 +1,4 @@
+use crate::shared::datetime::wire_millis as wire_timestamp;
 use std::fs::{DirBuilder, OpenOptions};
 use std::future::Future;
 use std::io;
@@ -8,11 +9,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::Bytes;
-use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::Stream;
 use futures_util::task::AtomicWaker;
 use serde::Serialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::fs::File;
 use tokio::io::{AsyncSeekExt as _, AsyncWriteExt as _, SeekFrom};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, TryAcquireError};
@@ -184,7 +185,7 @@ impl JsonExportWriter {
 
 #[derive(Clone, Debug)]
 pub struct ExportSnapshot {
-    pub snapshot_at: DateTime<Utc>,
+    pub snapshot_at: OffsetDateTime,
     pub account: Value,
     pub profile: Value,
     pub photo_key: Option<String>,
@@ -301,13 +302,13 @@ impl DataExportService {
         let mut writer = JsonExportWriter::new(File::from_std(file), max_bytes);
         writer.start_object(None).await.map_err(map_build_error)?;
 
-        let discovery_started_at = Utc::now();
+        let discovery_started_at = OffsetDateTime::now_utc();
         let snapshot = self
             .store
             .write_snapshot(user_id, &mut writer, self.page_size)
             .await
             .map_err(map_build_error)?;
-        let discovery_completed_at = Utc::now();
+        let discovery_completed_at = OffsetDateTime::now_utc();
         let photo = self
             .photos
             .url_for_key(snapshot.photo_key)
@@ -331,7 +332,7 @@ impl DataExportService {
             .await
             .map_err(map_build_error)?;
 
-        let completed_at = Utc::now();
+        let completed_at = OffsetDateTime::now_utc();
         writer
             .property("exported_at", &wire_timestamp(completed_at))
             .await
@@ -561,10 +562,6 @@ fn remove_directory(path: &Path) {
             }
         }
     }
-}
-
-fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 #[cfg(test)]

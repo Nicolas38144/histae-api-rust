@@ -1,7 +1,7 @@
 use std::fmt;
 
-use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -161,8 +161,8 @@ pub struct PurgeResult {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ClaimWindow {
-    pub now: DateTime<Utc>,
-    pub stale_before: DateTime<Utc>,
+    pub now: OffsetDateTime,
+    pub stale_before: OffsetDateTime,
 }
 
 #[cfg(test)]

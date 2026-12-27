@@ -1,5 +1,6 @@
-use chrono::{DateTime, SecondsFormat, Utc};
+pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::profiles::domain::{ModerationReason, ModerationStatus};
@@ -84,10 +85,10 @@ pub struct ModerationRow {
     pub policy_version: String,
     pub version: i32,
     pub review_reason: Option<String>,
-    pub reviewed_at: Option<DateTime<Utc>>,
+    pub reviewed_at: Option<OffsetDateTime>,
     pub reviewed_by: Option<Uuid>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
     pub cursor_at: String,
     pub text_content: Option<String>,
     pub question: Option<String>,
@@ -131,10 +132,6 @@ pub enum ModerationReviewResult {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PageCursor {
-    pub at: DateTime<Utc>,
+    pub at: OffsetDateTime,
     pub id: Uuid,
-}
-
-pub fn wire_timestamp(value: DateTime<Utc>) -> String {
-    value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
