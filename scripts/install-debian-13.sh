@@ -59,11 +59,18 @@ if ! command -v rustup >/dev/null 2>&1; then
   curl -fsSL https://sh.rustup.rs -o "$rustup_installer"
   sh "$rustup_installer" -y --profile minimal --default-toolchain none
 fi
-rustup_cmd=$(command -v rustup)
-"$rustup_cmd" toolchain install 1.100.0 --profile minimal \
-  --component rustfmt --component clippy --component rust-src --component rust-analyzer
 project_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-(cd "$project_root" && "$rustup_cmd" override set 1.100.0)
+unset RUSTUP_TOOLCHAIN
+(
+  cd "$project_root"
+  if [[ ! -r rust-toolchain.toml ]]; then
+    echo 'Run this installer from a checkout containing rust-toolchain.toml.' >&2
+    exit 1
+  fi
+  # Older installers pinned this directory, masking future rust-toolchain.toml updates.
+  rustup override unset
+  rustup toolchain install --no-self-update
+)
 
 case "$(dpkg --print-architecture)" in
   amd64) node_arch=x64 ;;
@@ -104,8 +111,7 @@ if ! grep -Fqx "$profile_line" "$HOME/.profile"; then
 fi
 
 echo 'Installed tool versions:'
-"$rustup_cmd" run 1.100.0 rustc --version
-"$rustup_cmd" run 1.100.0 cargo --version
+(cd "$project_root" && rustc --version && cargo --version)
 node --version
 pnpm --version
 docker --version

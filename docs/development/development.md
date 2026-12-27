@@ -10,9 +10,18 @@ bash scripts/install-debian-13.sh
 source "$HOME/.profile"
 ```
 
-Sur une installation existante, vérifier la version avec `rustc --version` dans le dépôt.
-Si `rustup override list` indique une ancienne version imposée pour ce dossier,
-exécuter `rustup override unset` à sa racine pour suivre `rust-toolchain.toml`.
+Les anciennes versions de l’installateur imposaient une version de Rust au dossier du dépôt.
+Le script retire désormais ce réglage local. Pour mettre à jour uniquement Rust après un pull,
+exécuter ces commandes à la racine du dépôt avec le compte de développement.
+
+```bash
+rustup override unset
+rustup toolchain install --no-self-update
+rustup show active-toolchain
+```
+
+La dernière commande doit indiquer `rust-toolchain.toml`. Si elle mentionne la variable
+`RUSTUP_TOOLCHAIN`, exécuter `unset RUSTUP_TOOLCHAIN` dans ce terminal puis relancer les commandes.
 
 Le build Rust natif nécessite aussi les outils C et Perl pour OpenSSL. Le codec photo
 utilise Node et Sharp. Une image Docker inclut son runtime et les dépendances verrouillées.
