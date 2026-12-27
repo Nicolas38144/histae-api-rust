@@ -44,7 +44,7 @@ pub struct SmsSafetySnapshot {
     pub sends_last_24_hours: i64,
     pub spike_threshold_5_minutes: u32,
     pub traffic_spike: bool,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub updated_at: Option<OffsetDateTime>,
 }
 

@@ -1,7 +1,3 @@
-use crate::identity::mobile::MobileActor;
-use crate::shared::cursor;
-use crate::shared::datetime::wire_millis as wire_timestamp;
-use crate::shared::text::FREE_TEXT_MAX_CHARS;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -9,6 +5,11 @@ use std::sync::Arc;
 use serde::Serialize;
 use time::OffsetDateTime;
 use uuid::Uuid;
+
+use crate::identity::mobile::MobileActor;
+use crate::shared::cursor;
+use crate::shared::datetime::wire_millis;
+use crate::shared::text::FREE_TEXT_MAX_CHARS;
 
 use super::domain::{
     DataRequestStatus, DataRequestTransition, DataRequestType, normalized_request_text,
@@ -53,8 +54,8 @@ impl From<DataRequestRow> for DataRequest {
             details: row.details,
             response: row.response,
             status: row.status,
-            requested_at: wire_timestamp(row.requested_at),
-            completed_at: row.completed_at.map(wire_timestamp),
+            requested_at: wire_millis(row.requested_at),
+            completed_at: row.completed_at.map(wire_millis),
             handled_by: row.handled_by,
         }
     }
@@ -128,7 +129,7 @@ impl From<DataAccessLogRow> for DataAccessLog {
             accessor_role: row.accessor_role,
             action: row.action,
             reason: row.reason,
-            accessed_at: wire_timestamp(row.accessed_at),
+            accessed_at: wire_millis(row.accessed_at),
         }
     }
 }

@@ -1,5 +1,8 @@
 #![cfg(feature = "postgres-integration")]
 
+#[path = "support/clock.rs"]
+mod clock;
+
 #[path = "support/postgres_job_role.rs"]
 mod job_role;
 
@@ -14,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use clock::FixedClock;
 use histae_api_rust::config::{PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::infra::postgres_locks::AccountActivityPool;
@@ -27,7 +31,6 @@ use histae_api_rust::privacy::erasure::pg::PgErasureRepository;
 use histae_api_rust::privacy::erasure::{
     AccountDeletionError, AccountDeletionService, ErasureService, ErasureStepError,
 };
-use histae_api_rust::shared::clock::Clock;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -114,15 +117,6 @@ async fn cleanup(database: &Database, users: &[Uuid]) -> Result<(), DatabaseErro
         .await
         .map_err(map_sqlx_error)?;
     Ok(())
-}
-
-#[derive(Clone)]
-struct FixedClock(OffsetDateTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> OffsetDateTime {
-        self.0
-    }
 }
 
 struct UnusedPhotoProcessor;

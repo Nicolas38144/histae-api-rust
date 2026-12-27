@@ -382,14 +382,13 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<PageCursor>, Administrati
 mod tests {
     use std::sync::Mutex;
 
-    use time::OffsetDateTime;
-
     use super::*;
     use crate::administration::domain::{
         AdminUserDetailRow, AdminUserRow, BanResult, CursorMatchRow, CursorMessageRow,
     };
     use crate::administration::store::AdministrationStoreFuture;
     use crate::profiles::service::ProfilePhotoUrlFuture;
+    use crate::shared::clock::FixedClock;
 
     struct FakeStore {
         user: AdminUserRow,
@@ -595,14 +594,6 @@ mod tests {
 
     #[tokio::test]
     async fn admin_match_projection_uses_the_injected_clock() {
-        struct FixedClock(OffsetDateTime);
-
-        impl Clock for FixedClock {
-            fn now(&self) -> OffsetDateTime {
-                self.0
-            }
-        }
-
         let now = time::macros::datetime!(2030-01-01 12:00:00 UTC);
         let deadline = now + time::SignedDuration::days(20);
         let target = user();
@@ -652,7 +643,7 @@ mod tests {
         assert!(mobile_json.get("can_view_messages").is_none());
         assert_eq!(
             page.items[0].item.inactivity_expires_at,
-            Some(crate::identity::mobile::domain::wire_timestamp(deadline))
+            Some(crate::shared::datetime::wire_millis(deadline))
         );
     }
 

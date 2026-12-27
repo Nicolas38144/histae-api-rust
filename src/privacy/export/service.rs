@@ -1,4 +1,3 @@
-use crate::shared::datetime::wire_millis as wire_timestamp;
 use std::fs::{DirBuilder, OpenOptions};
 use std::future::Future;
 use std::io;
@@ -24,6 +23,7 @@ use uuid::Uuid;
 use crate::infra::postgres::DatabaseError;
 use crate::privacy::rights::DataRightsStore;
 use crate::profiles::service::ProfilePhotoUrlProvider;
+use crate::shared::datetime::wire_millis;
 
 pub const EXPORT_FILENAME: &str = "histae-data-export.json";
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
@@ -334,7 +334,7 @@ impl DataExportService {
 
         let completed_at = OffsetDateTime::now_utc();
         writer
-            .property("exported_at", &wire_timestamp(completed_at))
+            .property("exported_at", &wire_millis(completed_at))
             .await
             .map_err(map_build_error)?;
         writer
@@ -343,13 +343,13 @@ impl DataExportService {
                 &json!({
                     "postgres": {
                         "level": "repeatable_read",
-                        "snapshot_at": wire_timestamp(snapshot.snapshot_at),
+                        "snapshot_at": wire_millis(snapshot.snapshot_at),
                     },
                     "discovery": {
                         "level": "repeatable_read",
-                        "snapshot_at": wire_timestamp(snapshot.snapshot_at),
-                        "started_at": wire_timestamp(discovery_started_at),
-                        "completed_at": wire_timestamp(discovery_completed_at),
+                        "snapshot_at": wire_millis(snapshot.snapshot_at),
+                        "started_at": wire_millis(discovery_started_at),
+                        "completed_at": wire_millis(discovery_completed_at),
                         "rows": snapshot.discovery_rows,
                     }
                 }),

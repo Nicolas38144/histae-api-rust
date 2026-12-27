@@ -33,9 +33,9 @@ impl RevenuePeriod {
 #[derive(Clone, Debug, Serialize)]
 pub struct AdminRevenue {
     pub period: RevenuePeriod,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub period_start: Option<OffsetDateTime>,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub period_end: OffsetDateTime,
     pub premium_subscriptions: i64,
     pub financial_rows: i64,

@@ -1,9 +1,10 @@
-use crate::shared::cursor;
-pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use std::fmt;
 
 use time::OffsetDateTime;
 use uuid::Uuid;
+
+use crate::shared::cursor;
+use crate::shared::datetime::wire_millis;
 
 pub use crate::identity::admin_role::AdminRole;
 
@@ -143,6 +144,5 @@ pub fn decode_cursor(value: Option<&str>) -> Result<Option<EventCursor>, AdminDo
 }
 
 pub fn encode_cursor(cursor: &EventCursor) -> Result<String, AdminDomainError> {
-    cursor::encode(&wire_timestamp(cursor.at), cursor.id)
-        .map_err(|_| AdminDomainError::InvalidCursor)
+    cursor::encode(&wire_millis(cursor.at), cursor.id).map_err(|_| AdminDomainError::InvalidCursor)
 }

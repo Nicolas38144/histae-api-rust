@@ -55,10 +55,7 @@ impl ApiDto for MatchPath {
 #[serde(deny_unknown_fields)]
 struct MuteBody {
     muted: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::shared::datetime::deserialize_optional_timestamp"
-    )]
+    #[serde(default, with = "crate::shared::datetime::optional_timestamp")]
     muted_until: Option<OffsetDateTime>,
 }
 impl ApiDto for MuteBody {

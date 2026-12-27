@@ -70,15 +70,9 @@ pub struct ImportedNumber {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Observation {
     pub source: String,
-    #[serde(
-        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
-        serialize_with = "crate::shared::datetime::serialize_timestamp"
-    )]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub last_seen_at: OffsetDateTime,
-    #[serde(
-        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
-        serialize_with = "crate::shared::datetime::serialize_timestamp"
-    )]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub expires_at: OffsetDateTime,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -86,7 +80,7 @@ pub struct Entry {
     pub id: Option<Uuid>,
     pub phone_hint: String,
     pub decision: Decision,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub decision_until: Option<OffsetDateTime>,
     pub version: i64,
     pub blocked: bool,
@@ -95,9 +89,9 @@ pub struct Entry {
 #[derive(Clone, Debug, Serialize)]
 pub struct SourceStatus {
     pub source: String,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub last_attempt_at: Option<OffsetDateTime>,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub last_success_at: Option<OffsetDateTime>,
     pub last_error: Option<String>,
     pub imported_count: i32,

@@ -1,9 +1,9 @@
-use crate::shared::cursor;
-pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use std::fmt;
 
 use time::OffsetDateTime;
 use uuid::Uuid;
+
+use crate::shared::cursor;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccountRole {

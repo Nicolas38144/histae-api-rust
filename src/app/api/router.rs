@@ -101,7 +101,7 @@ impl ApiResources {
         let outbox = PgOutboxRepository::new(self.database.clone());
 
         let sessions = self.sessions.clone();
-        let token_service = TokenService::new(config.jwt.clone());
+        let token_service = TokenService::with_clock(config.jwt.clone(), Arc::clone(&clock));
         let mobile_service = MobileAuthService::new(token_service, sessions.clone());
         let mobile_auth = MobileAuthState::new(
             mobile_service.clone(),

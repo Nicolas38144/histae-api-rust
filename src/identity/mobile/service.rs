@@ -4,12 +4,13 @@ use std::sync::Arc;
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::domain::{ActiveAccount, RotationOutcome, decode_cursor, encode_cursor, wire_timestamp};
+use super::domain::{ActiveAccount, RotationOutcome, decode_cursor, encode_cursor};
 use super::play_review::NewReviewAccount;
 use super::refresh_recovery::{RefreshRecovery, RefreshRotation};
 use super::store::MobileSessionStore;
 use super::tokens::{TokenError, TokenService};
 use crate::infra::postgres::DatabaseError;
+use crate::shared::datetime::wire_millis;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MobileAuthError {
@@ -252,9 +253,9 @@ impl MobileAuthService {
             .into_iter()
             .map(|row| MobileSessionView {
                 id: row.id,
-                created_at: wire_timestamp(row.created_at),
-                last_refreshed_at: wire_timestamp(row.last_refreshed_at),
-                expires_at: wire_timestamp(row.expires_at),
+                created_at: wire_millis(row.created_at),
+                last_refreshed_at: wire_millis(row.last_refreshed_at),
+                expires_at: wire_millis(row.expires_at),
                 current: row.id == current_session_id,
             })
             .collect();

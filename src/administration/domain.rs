@@ -1,10 +1,10 @@
-pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use serde::{Deserialize, Serialize};
 use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::matches::domain::{MatchRecord, MessageRecord, PublicMatch};
 use crate::profiles::domain::{ConsentType, LookingFor, Sex};
+use crate::shared::datetime::wire_millis;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -82,8 +82,8 @@ impl AdminUserRow {
             user_id: self.id,
             role: self.role,
             is_banned: self.is_banned,
-            banned_at: self.banned_at.map(wire_timestamp),
-            created_at: wire_timestamp(self.created_at),
+            banned_at: self.banned_at.map(wire_millis),
+            created_at: wire_millis(self.created_at),
             firstname: self.firstname,
             birthdate: self.birthdate,
             sex: self.sex,

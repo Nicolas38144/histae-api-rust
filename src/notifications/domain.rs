@@ -1,10 +1,9 @@
 use crate::localization::Language;
+use crate::shared::datetime::wire_millis;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, SignedDuration};
 use uuid::Uuid;
-
-use crate::identity::mobile::domain::wire_timestamp;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -68,8 +67,8 @@ impl From<DeviceRecord> for PublicDevice {
             platform: value.platform,
             app_version: value.app_version,
             language: value.language,
-            created_at: wire_timestamp(value.created_at),
-            last_used_at: value.last_used_at.map(wire_timestamp),
+            created_at: wire_millis(value.created_at),
+            last_used_at: value.last_used_at.map(wire_millis),
         }
     }
 }

@@ -46,6 +46,6 @@ impl PreferenceChanges {
 #[derive(Clone, Debug, Serialize)]
 pub struct ConversationMute {
     pub muted: bool,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub muted_until: Option<OffsetDateTime>,
 }

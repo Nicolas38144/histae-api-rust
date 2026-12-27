@@ -4,11 +4,12 @@ use super::{
 };
 use crate::identity::admin_role::AdminRole;
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
-use crate::moderation::domain::{PageCursor, wire_timestamp};
+use crate::moderation::domain::PageCursor;
 use crate::outbox::{
     pg::PgOutboxRepository,
     types::{NewOutboxEvent, OutboxEventType},
 };
+use crate::shared::datetime::wire_millis;
 use sqlx::Row;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -176,12 +177,12 @@ fn map_admin_photo_row(row: &sqlx::postgres::PgRow) -> Result<AdminPhotoRow, Dat
             size_bytes: row.try_get("size_bytes").map_err(map_sqlx_error)?,
             width: row.try_get("width").map_err(map_sqlx_error)?,
             height: row.try_get("height").map_err(map_sqlx_error)?,
-            created_at: wire_timestamp(created_at),
-            updated_at: wire_timestamp(updated_at),
+            created_at: wire_millis(created_at),
+            updated_at: wire_millis(updated_at),
             outbox_status: row.try_get("outbox_status").map_err(map_sqlx_error)?,
             outbox_attempts: row.try_get("outbox_attempts").map_err(map_sqlx_error)?,
-            outbox_available_at: available_at.map(wire_timestamp),
-            outbox_locked_at: locked_at.map(wire_timestamp),
+            outbox_available_at: available_at.map(wire_millis),
+            outbox_locked_at: locked_at.map(wire_millis),
             outbox_last_error_code: row
                 .try_get("outbox_last_error_code")
                 .map_err(map_sqlx_error)?,

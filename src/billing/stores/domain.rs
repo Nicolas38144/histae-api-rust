@@ -39,15 +39,9 @@ pub struct StoreSnapshot {
     pub environment: String,
     pub billing_period: BillingPeriod,
     pub status: String,
-    #[serde(
-        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
-        serialize_with = "crate::shared::datetime::serialize_timestamp"
-    )]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub starts_at: OffsetDateTime,
-    #[serde(
-        deserialize_with = "crate::shared::datetime::deserialize_timestamp",
-        serialize_with = "crate::shared::datetime::serialize_timestamp"
-    )]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub expires_at: OffsetDateTime,
     pub auto_renew: bool,
     pub acknowledgement_required: bool,

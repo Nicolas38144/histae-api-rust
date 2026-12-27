@@ -17,6 +17,7 @@ use crate::http::extract::{ApiDto, ValidatedJson, ValidatedPath, ValidatedQuery}
 use crate::http::lifecycle::ClientIp;
 use crate::http::rate_limit::RateLimiter;
 use crate::http::router::HttpState;
+use crate::shared::datetime::wire_millis;
 
 use super::service::{
     AdminAuthError, AdminAuthService, AdminSessionView, AuthEventPage, AuthenticatedAdmin,
@@ -755,8 +756,8 @@ fn identity_view(identity: &AuthenticatedAdmin) -> AdminSessionView {
     AdminSessionView {
         user_id: identity.user_id,
         role: identity.role,
-        authenticated_at: super::domain::wire_timestamp(identity.authenticated_at),
-        expires_at: super::domain::wire_timestamp(identity.expires_at),
+        authenticated_at: wire_millis(identity.authenticated_at),
+        expires_at: wire_millis(identity.expires_at),
     }
 }
 

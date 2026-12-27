@@ -1,9 +1,9 @@
-pub use crate::shared::datetime::wire_millis as wire_timestamp;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::profiles::domain::{ModerationReason, ModerationStatus};
+use crate::shared::datetime::wire_millis;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -107,10 +107,10 @@ impl ModerationRow {
             policy_version: self.policy_version.clone(),
             version: self.version,
             review_reason: self.review_reason.clone(),
-            reviewed_at: self.reviewed_at.map(wire_timestamp),
+            reviewed_at: self.reviewed_at.map(wire_millis),
             reviewed_by: self.reviewed_by,
-            created_at: wire_timestamp(self.created_at),
-            updated_at: wire_timestamp(self.updated_at),
+            created_at: wire_millis(self.created_at),
+            updated_at: wire_millis(self.updated_at),
         }
     }
 }

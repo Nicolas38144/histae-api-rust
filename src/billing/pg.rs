@@ -3,6 +3,7 @@ use super::{
     store::{BillingStore, BillingStoreFuture},
 };
 use crate::infra::postgres::{Database, map_sqlx_error};
+use crate::shared::datetime::wire_millis;
 use sqlx::Row as _;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -43,7 +44,6 @@ impl BillingStore for PgBillingRepository {
 fn effective_subscription_view(
     row: &sqlx::postgres::PgRow,
 ) -> Result<SubscriptionView, BillingError> {
-    use crate::identity::mobile::domain::wire_timestamp;
     let provider: Option<String> = row.try_get("provider").map_err(map_sqlx_error)?;
     let provider = provider
         .map(|value| SubscriptionProvider::parse(&value).ok_or(BillingError::InvalidStoredData))
@@ -54,7 +54,7 @@ fn effective_subscription_view(
         Ok(row
             .try_get::<Option<OffsetDateTime>, _>(name)
             .map_err(map_sqlx_error)?
-            .map(wire_timestamp))
+            .map(wire_millis))
     };
     Ok(SubscriptionView {
         plan: if access_granted { "premium" } else { "free" },

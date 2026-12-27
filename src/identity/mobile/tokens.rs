@@ -12,23 +12,11 @@ use uuid::{Uuid, Variant, Version};
 
 use crate::config::JwtConfig;
 use crate::infra::crypto::sha256_hex;
+use crate::shared::clock::{Clock, SystemClock};
 
 pub const ACCESS_TOKEN_ISSUER: &str = "histae-api";
 pub const ACCESS_TOKEN_AUDIENCE: &str = "histae-app";
 pub const ACCESS_TOKEN_TYPE: &str = "access";
-
-pub trait Clock: Send + Sync {
-    fn now(&self) -> OffsetDateTime;
-}
-
-#[derive(Default)]
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> OffsetDateTime {
-        OffsetDateTime::now_utc()
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct NewRefreshToken {
@@ -282,6 +270,7 @@ mod tests {
     use sha2::Sha256;
 
     use crate::config::SecretString;
+    use crate::shared::clock::FixedClock;
 
     use super::*;
 
@@ -319,21 +308,15 @@ mod tests {
         );
     }
 
+    fn fixed_service() -> (TokenService, i64) {
+        let now = time::macros::datetime!(2030-01-01 00:00 UTC);
+        let service = TokenService::with_clock(config(), Arc::new(FixedClock(now)));
+        (service, now.unix_timestamp())
+    }
+
     #[test]
     fn rejects_expiry_equality_and_future_not_before_claims() {
-        struct Fixed(OffsetDateTime);
-        impl Clock for Fixed {
-            fn now(&self) -> OffsetDateTime {
-                self.0
-            }
-        }
-        let now = OffsetDateTime::now_utc().unix_timestamp();
-        let service = TokenService::with_clock(
-            config(),
-            Arc::new(Fixed(
-                OffsetDateTime::from_unix_timestamp(now).expect("clock"),
-            )),
-        );
+        let (service, now) = fixed_service();
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some("primary".to_owned());
         for (expiry, nbf, accepted) in [
@@ -411,19 +394,7 @@ mod tests {
 
     #[test]
     fn fractional_not_before_uses_the_injected_clock_without_rounding() {
-        struct Fixed(OffsetDateTime);
-        impl Clock for Fixed {
-            fn now(&self) -> OffsetDateTime {
-                self.0
-            }
-        }
-        let now = 2_000_000_000;
-        let service = TokenService::with_clock(
-            config(),
-            Arc::new(Fixed(
-                OffsetDateTime::from_unix_timestamp(now).expect("clock"),
-            )),
-        );
+        let (service, now) = fixed_service();
         let mut header = Header::new(Algorithm::HS256);
         header.kid = Some("primary".to_owned());
         for (nbf, accepted) in [(now as f64, true), (now as f64 + 0.1, false)] {

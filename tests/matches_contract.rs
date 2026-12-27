@@ -1,3 +1,6 @@
+#[path = "support/clock.rs"]
+mod clock;
+
 #[path = "support/match_actor.rs"]
 mod match_actor;
 use histae_api_rust::matches::store::MatchActor;
@@ -9,6 +12,7 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use clock::FixedClock;
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -34,7 +38,6 @@ use histae_api_rust::matches::store::{
 };
 use histae_api_rust::profiles::domain::Sex;
 use histae_api_rust::profiles::service::{ProfilePhotoUrlFuture, ProfilePhotoUrlProvider};
-use histae_api_rust::shared::clock::Clock;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tower::ServiceExt as _;
@@ -414,15 +417,6 @@ struct PhotoUrls;
 impl ProfilePhotoUrlProvider for PhotoUrls {
     fn url_for_key(&self, object_key: Option<String>) -> ProfilePhotoUrlFuture<'_> {
         Box::pin(async move { Ok(object_key.map(|key| format!("https://photos.invalid/{key}"))) })
-    }
-}
-
-#[derive(Clone, Copy)]
-struct FixedClock(OffsetDateTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> OffsetDateTime {
-        self.0
     }
 }
 

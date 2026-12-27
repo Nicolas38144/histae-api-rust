@@ -37,7 +37,9 @@ le lundi à 00 h UTC. Les périodes financières du dashboard restent calculées
 dans le fuseau `Europe/Paris`.
 
 Les [conversions partagées](../../src/shared/datetime.rs) préservent les formats des
-clients et des données persistées. Utiliser les adaptateurs Serde pour les champs JSON,
+clients et des données persistées. Pour les instants JSON, utiliser les adaptateurs Serde
+`datetime::timestamp` et `datetime::optional_timestamp` avec `#[serde(with = "...")]`.
+Ajouter `default` uniquement si le contrat accepte une clé absente. Utiliser
 `wire_millis` pour les champs à trois décimales et `wire_micros` lorsque les six décimales
 sont requises. Conserver la précision des curseurs PostgreSQL et les chaînes utilisées
 pour les identifiants de déduplication et le cycle de revue Google Play.

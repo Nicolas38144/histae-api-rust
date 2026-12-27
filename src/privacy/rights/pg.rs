@@ -1,7 +1,8 @@
-use crate::identity::mobile::MobileActor;
-use crate::shared::datetime::wire_millis as wire_timestamp;
 use sqlx::{Postgres, QueryBuilder, Row as _};
 use uuid::Uuid;
+
+use crate::identity::mobile::MobileActor;
+use crate::shared::datetime::wire_millis;
 
 use super::domain::{RequestReview, RequestReviewError};
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
@@ -360,7 +361,7 @@ fn map_admin_request_row(row: sqlx::postgres::PgRow) -> Result<AdminDataRequestR
         let attempts: i16 = row.try_get("event_attempts").map_err(map_sqlx_error)?;
         Some(ErasureProgress {
             step: row.try_get("erasure_step").map_err(map_sqlx_error)?,
-            updated_at: wire_timestamp(row.try_get("erasure_updated_at").map_err(map_sqlx_error)?),
+            updated_at: wire_millis(row.try_get("erasure_updated_at").map_err(map_sqlx_error)?),
             event_id: row.try_get("event_id").map_err(map_sqlx_error)?,
             status: row.try_get("event_status").map_err(map_sqlx_error)?,
             attempts: u16::try_from(attempts).map_err(|_| DatabaseError::QueryFailed)?,

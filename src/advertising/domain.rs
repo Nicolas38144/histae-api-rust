@@ -25,7 +25,7 @@ pub struct RewardIntent {
     pub id: Uuid,
     pub ad_unit: String,
     pub custom_data: String,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub expires_at: OffsetDateTime,
     pub status: RewardStatus,
     pub reward_credits: i32,

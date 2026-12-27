@@ -19,7 +19,7 @@ pub(super) enum ThreadAccess<'a> {
 #[derive(Serialize)]
 pub(super) struct ExportGrant {
     id: Uuid,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     expires_at: OffsetDateTime,
 }
 
@@ -581,7 +581,7 @@ pub(super) enum MessageOutcome {
 #[derive(Serialize)]
 pub(super) struct ReceiptStatus {
     status: String,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     completed_at: Option<OffsetDateTime>,
 }
 

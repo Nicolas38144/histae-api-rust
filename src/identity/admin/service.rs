@@ -17,11 +17,11 @@ use crate::identity::admin::webauthn::{
     WebauthnVerifier, validate_authentication_payload,
 };
 use crate::infra::postgres::{ConstraintKind, DatabaseError};
+use crate::shared::datetime::wire_millis;
 
 use super::domain::{
     ActiveSessionRow, AdminRole, AuthEventRow, ChallengePurpose, CredentialRevocation,
     CredentialRow, EventCursor, NewCredential, NewSession, decode_cursor, encode_cursor,
-    wire_timestamp,
 };
 use super::store::{AdminAuthStore, NewChallenge};
 
@@ -359,8 +359,8 @@ impl AdminAuthService {
                         device_type: row.device_type,
                         backed_up: row.backed_up,
                         transports: row.transports,
-                        created_at: wire_timestamp(row.created_at),
-                        last_used_at: row.last_used_at.map(wire_timestamp),
+                        created_at: wire_millis(row.created_at),
+                        last_used_at: row.last_used_at.map(wire_millis),
                         current: row.id == current_credential_id,
                     })
                     .collect()
@@ -382,9 +382,9 @@ impl AdminAuthService {
                         id: row.id,
                         credential_id: row.credential_id,
                         credential_name: row.credential_name,
-                        authenticated_at: wire_timestamp(row.authenticated_at),
-                        last_seen_at: wire_timestamp(row.last_seen_at),
-                        expires_at: wire_timestamp(row.expires_at),
+                        authenticated_at: wire_millis(row.authenticated_at),
+                        last_seen_at: wire_millis(row.last_seen_at),
+                        expires_at: wire_millis(row.expires_at),
                         current: row.id == current_session_id,
                     })
                     .collect()
@@ -738,8 +738,8 @@ fn session_view(row: &ActiveSessionRow) -> AdminSessionView {
     AdminSessionView {
         user_id: row.user_id,
         role: row.role,
-        authenticated_at: wire_timestamp(row.authenticated_at),
-        expires_at: wire_timestamp(row.expires_at),
+        authenticated_at: wire_millis(row.authenticated_at),
+        expires_at: wire_millis(row.expires_at),
     }
 }
 
@@ -749,7 +749,7 @@ fn event_view(row: AuthEventRow) -> AuthEventView {
         event_type: row.event_type,
         credential_id: row.credential_id,
         session_id: row.session_id,
-        created_at: wire_timestamp(row.created_at),
+        created_at: wire_millis(row.created_at),
     }
 }
 

@@ -366,6 +366,7 @@ fn encode_path_segment(value: &str) -> String {
 mod tests {
     use super::*;
     use crate::config::SecretString;
+    use crate::shared::clock::FixedClock;
 
     use std::sync::Mutex as StdMutex;
 
@@ -377,13 +378,6 @@ mod tests {
             language: Language::Fr,
             firstname: None,
             expires_at: now + SignedDuration::days(1),
-        }
-    }
-
-    struct FixedClock(OffsetDateTime);
-    impl Clock for FixedClock {
-        fn now(&self) -> OffsetDateTime {
-            self.0
         }
     }
 

@@ -3,8 +3,8 @@ use serde_json::Value;
 use time::{Date, OffsetDateTime};
 use uuid::Uuid;
 
-use crate::identity::mobile::domain::wire_timestamp;
 use crate::profiles::domain::Sex;
+use crate::shared::datetime::wire_millis;
 
 pub const ADVERTISING_STOCK_LIMIT: i32 = 3;
 pub const FREE_WEEKLY_CREDITS: i32 = 2;
@@ -173,8 +173,8 @@ impl From<MessageRecord> for PublicMessage {
             match_id: value.match_id,
             sender_id: value.sender_id,
             content: value.content,
-            created_at: wire_timestamp(value.created_at),
-            read_at: value.read_at.map(wire_timestamp),
+            created_at: wire_millis(value.created_at),
+            read_at: value.read_at.map(wire_millis),
         }
     }
 }
@@ -200,7 +200,7 @@ impl PublicMatch {
     pub fn from_record_at(value: MatchRecord, now: OffsetDateTime) -> Self {
         let archived = value.is_archived_at(now);
         let inactivity_expires_at =
-            (value.status == MatchStatus::Confirmed).then(|| wire_timestamp(value.expires_at));
+            (value.status == MatchStatus::Confirmed).then(|| wire_millis(value.expires_at));
         Self {
             id: value.id,
             user1_id: value.user1_id,
@@ -208,10 +208,10 @@ impl PublicMatch {
             status: value.status,
             archived,
             inactivity_expires_at,
-            expires_at: wire_timestamp(value.expires_at),
-            purge_after: value.purge_after.map(wire_timestamp),
-            created_at: wire_timestamp(value.created_at),
-            last_message_at: value.last_message_at.map(wire_timestamp),
+            expires_at: wire_millis(value.expires_at),
+            purge_after: value.purge_after.map(wire_millis),
+            created_at: wire_millis(value.created_at),
+            last_message_at: value.last_message_at.map(wire_millis),
         }
     }
 }
@@ -288,8 +288,8 @@ impl UserMatchRow {
                 id: message.id,
                 sender_id: message.sender_id,
                 content: message.content,
-                created_at: wire_timestamp(message.created_at),
-                read_at: message.read_at.map(wire_timestamp),
+                created_at: wire_millis(message.created_at),
+                read_at: message.read_at.map(wire_millis),
             }),
         }
     }

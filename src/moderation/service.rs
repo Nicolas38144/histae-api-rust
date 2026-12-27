@@ -182,8 +182,9 @@ mod tests {
     use time::OffsetDateTime;
 
     use super::*;
-    use crate::moderation::domain::{ModerationRow, wire_timestamp};
+    use crate::moderation::domain::ModerationRow;
     use crate::moderation::store::{ModerationStore, ModerationStoreFuture};
+    use crate::shared::datetime::wire_millis;
 
     #[test]
     fn normalizes_and_bounds_audit_reasons() {
@@ -296,7 +297,7 @@ mod tests {
             reviewed_by: None,
             created_at: now,
             updated_at: now,
-            cursor_at: wire_timestamp(now),
+            cursor_at: wire_millis(now),
             text_content: None,
             question: None,
             object_key: Some(format!("profile-photos/{user_id}/{case_id}.webp")),

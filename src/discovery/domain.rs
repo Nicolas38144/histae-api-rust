@@ -131,9 +131,9 @@ pub enum DiscoveryLocationStatus {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct DiscoveryLocation {
     pub status: DiscoveryLocationStatus,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub fresh_until: Option<OffsetDateTime>,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub discovery_until: Option<OffsetDateTime>,
 }
 

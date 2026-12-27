@@ -1,4 +1,3 @@
-use crate::shared::datetime::wire_millis as date_time;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -16,6 +15,7 @@ use crate::infra::postgres::{Database, DatabaseError, PoolStats, map_sqlx_error}
 use crate::operations::maintenance::{MaintenanceSnapshot, PgMaintenanceStatusRepository};
 use crate::operations::metrics::{DURATION_BUCKETS_MS, MAX_FINITE_BUCKET_MS, OperationalMetrics};
 use crate::operations::prometheus::resident_memory_bytes;
+use crate::shared::datetime::wire_millis;
 
 #[derive(Clone, Debug, Default)]
 pub struct QueueSnapshot {
@@ -239,7 +239,7 @@ impl OperationalStatusView {
             .collect::<Vec<_>>();
 
         Ok(json!({
-            "collected_at": date_time(now),
+            "collected_at": wire_millis(now),
             "since": system_time(metrics.started_at),
             "runtime": {
                 "runtime": "rust",
@@ -266,7 +266,7 @@ impl OperationalStatusView {
                 "processing": persistent.outbox.processing,
                 "dead_letter": persistent.outbox.dead_letter,
                 "discarded": persistent.outbox.discarded,
-                "oldest_pending_at": persistent.outbox.oldest_pending_at.map(date_time),
+                "oldest_pending_at": persistent.outbox.oldest_pending_at.map(wire_millis),
                 "notification_push": queue_value(&persistent.notification_push),
             },
             "store_billing": {
@@ -341,7 +341,7 @@ fn queue_value(queue: &QueueSnapshot) -> Value {
         "completed": queue.completed,
         "dead_letter": queue.dead_letter,
         "discarded": queue.discarded,
-        "oldest_pending_at": queue.oldest_pending_at.map(date_time),
+        "oldest_pending_at": queue.oldest_pending_at.map(wire_millis),
     })
 }
 
@@ -382,9 +382,9 @@ fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: OffsetDa
     json!({
         "job_name": name,
         "status": snapshot.status.as_str(),
-        "started_at": date_time(snapshot.started_at),
-        "finished_at": snapshot.finished_at.map(date_time),
-        "last_succeeded_at": snapshot.last_succeeded_at.map(date_time),
+        "started_at": wire_millis(snapshot.started_at),
+        "finished_at": snapshot.finished_at.map(wire_millis),
+        "last_succeeded_at": snapshot.last_succeeded_at.map(wire_millis),
         "duration_ms": snapshot.duration_ms,
         "processed_count": snapshot.processed_count,
         "batch_count": snapshot.batch_count,
@@ -423,7 +423,7 @@ fn percentile_upper_bound(buckets: &[u64; 11], total: u64) -> f64 {
 }
 
 fn system_time(value: SystemTime) -> String {
-    date_time(OffsetDateTime::from(value))
+    wire_millis(OffsetDateTime::from(value))
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ use super::domain::{
 use crate::identity::admin_role::AdminRole;
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use crate::profiles::domain::{ConsentType, LookingFor, Sex};
+use crate::shared::datetime::wire_millis;
 
 use super::store::{AdministrationStore, AdministrationStoreFuture};
 
@@ -208,7 +209,7 @@ impl AdministrationStore for PgAdministrationStore {
                                         .ok_or(DatabaseError::QueryFailed)?,
                                     granted,
                                     document_version,
-                                    updated_at: super::domain::wire_timestamp(
+                                    updated_at: wire_millis(
                                         crate::shared::datetime::parse_timestamp(&updated_at)
                                             .map_err(|_| DatabaseError::QueryFailed)?,
                                     ),
@@ -223,7 +224,7 @@ impl AdministrationStore for PgAdministrationStore {
                                     is_location_fresh: account
                                         .try_get("is_location_fresh")
                                         .map_err(map_sqlx_error)?,
-                                    updated_at: super::domain::wire_timestamp(updated_at),
+                                    updated_at: wire_millis(updated_at),
                                 })
                             })
                             .transpose()?;

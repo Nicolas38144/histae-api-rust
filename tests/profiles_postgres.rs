@@ -169,7 +169,7 @@ async fn presence_is_coarse_and_cell_changes_are_serialized_without_delaying_sam
         let mut connection = database.acquire().await?;
         sqlx::query("DELETE FROM user_presence WHERE user_id=$1").bind(user_id).execute(&mut *connection).await?;
         drop(connection);
-        let now = histae_api_rust::shared::datetime::from_unix_micros(histae_api_rust::shared::datetime::unix_micros(OffsetDateTime::now_utc())).expect("timestamp");
+        let now = OffsetDateTime::now_utc().truncate_to_microsecond();
         let input = |latitude, longitude, updated_at| PresenceInput { latitude, longitude, updated_at };
         assert_eq!(repository.upsert_presence(match_actor::actor(user_id), input(48.856613, 2.352222, now)).await?, WriteOutcome::Updated);
         let mut connection = database.acquire().await?;

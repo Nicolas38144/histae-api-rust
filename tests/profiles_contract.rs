@@ -1,3 +1,6 @@
+#[path = "support/clock.rs"]
+mod clock;
+
 use histae_api_rust::profiles::store::{ConsentSnapshot, PublishedEdition};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -5,6 +8,7 @@ use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use clock::FixedClock;
 use histae_api_rust::config::{
     Environment, JwtConfig, LegalConfig, LimitPolicy, SecretString, TrustProxy,
 };
@@ -31,9 +35,7 @@ use histae_api_rust::profiles::service::{
     ProfilePhotoUrlFuture, ProfilePhotoUrlProvider, ProfileService,
 };
 use histae_api_rust::profiles::store::{ProfileStore, ProfileStoreFuture};
-use histae_api_rust::shared::clock::Clock;
 use serde_json::{Value, json};
-use time::OffsetDateTime;
 use tower::ServiceExt as _;
 use url::Url;
 use uuid::Uuid;
@@ -323,15 +325,6 @@ impl ProfileStore for FakeProfileStore {
             state.last_consent_changes = changes;
             Self::result(&state, state.record_consents)
         })
-    }
-}
-
-#[derive(Clone)]
-struct FixedClock(OffsetDateTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> OffsetDateTime {
-        self.0
     }
 }
 

@@ -15,7 +15,7 @@ pub struct WebIdentity {
 #[derive(Serialize)]
 pub struct ChallengeView {
     pub challenge_id: Uuid,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub expires_at: OffsetDateTime,
     pub message: &'static str,
 }

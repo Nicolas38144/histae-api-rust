@@ -16,3 +16,13 @@ impl Clock for SystemClock {
         OffsetDateTime::now_utc()
     }
 }
+
+#[cfg(test)]
+pub(crate) struct FixedClock(pub OffsetDateTime);
+
+#[cfg(test)]
+impl Clock for FixedClock {
+    fn now(&self) -> OffsetDateTime {
+        self.0
+    }
+}

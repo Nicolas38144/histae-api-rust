@@ -1,9 +1,13 @@
+#[path = "support/clock.rs"]
+mod clock;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use clock::FixedClock;
 use histae_api_rust::config::{Environment, JwtConfig, LimitPolicy, SecretString, TrustProxy};
 use histae_api_rust::http::health::{DependencyProbe, ProbeFuture, Readiness};
 use histae_api_rust::http::rate_limit::RateLimiter;
@@ -22,7 +26,6 @@ use histae_api_rust::privacy::erasure::{
     AcceptedErasure, AcceptedErasureStatus, AccountDeletionFuture, AccountDeletionService,
     AccountDeletionStore, NewDeletionToken,
 };
-use histae_api_rust::shared::clock::Clock;
 use serde_json::Value;
 use time::{OffsetDateTime, SignedDuration};
 use tower::ServiceExt as _;
@@ -174,15 +177,6 @@ impl AccountDeletionStore for DeletionStore {
                 status: AcceptedErasureStatus::InProgress,
             }))
         })
-    }
-}
-
-#[derive(Clone)]
-struct FixedClock(OffsetDateTime);
-
-impl Clock for FixedClock {
-    fn now(&self) -> OffsetDateTime {
-        self.0
     }
 }
 

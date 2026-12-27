@@ -9,11 +9,11 @@ use super::domain::{
     DiscoveryCursor, DiscoverySettings, DiscoveryStatus, FeedCandidate, SwipeDecision,
 };
 use super::store::{DiscoveryRepository, DiscoveryStoreError, SwipeStore};
-use crate::identity::mobile::domain::wire_timestamp;
 use crate::infra::postgres::DatabaseError;
 use crate::infra::postgres_locks::AccountActivityError;
 use crate::matches::domain::PublicMatch;
 use crate::matches::service::{MatchError, MatchEventPublisher};
+use crate::shared::datetime::wire_millis;
 
 const MAX_FEED_BATCHES: usize = 20;
 
@@ -118,7 +118,7 @@ impl DiscoveryService {
         Ok(DiscoveryStatus {
             ready: required_actions.is_empty(),
             required_actions,
-            presence_expires_at: row.location.discovery_until.map(wire_timestamp),
+            presence_expires_at: row.location.discovery_until.map(wire_millis),
             location: row.location,
         })
     }

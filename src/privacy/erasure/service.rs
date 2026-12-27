@@ -125,7 +125,10 @@ impl AccountDeletionService {
         );
         let ttl = SignedDuration::try_from(self.token_ttl)
             .map_err(|_| AccountDeletionError::TimeOutOfRange)?;
-        let expires_at = millisecond_time(self.clock.now())?
+        let expires_at = self
+            .clock
+            .now()
+            .truncate_to_millisecond()
             .checked_add(ttl)
             .ok_or(AccountDeletionError::TimeOutOfRange)?;
         let stored = self
@@ -158,16 +161,11 @@ impl AccountDeletionService {
                 actor,
                 token_id,
                 sha256_hex(confirmation_token.as_bytes()),
-                millisecond_time(self.clock.now())?,
+                self.clock.now().truncate_to_millisecond(),
             )
             .await?
             .ok_or(AccountDeletionError::InvalidOrExpiredToken)
     }
-}
-
-fn millisecond_time(value: OffsetDateTime) -> Result<OffsetDateTime, AccountDeletionError> {
-    crate::shared::datetime::from_unix_millis(crate::shared::datetime::unix_millis(value))
-        .ok_or(AccountDeletionError::TimeOutOfRange)
 }
 
 pub fn valid_deletion_token(value: &str) -> bool {

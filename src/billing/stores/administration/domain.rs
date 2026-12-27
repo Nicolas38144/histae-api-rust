@@ -15,7 +15,7 @@ pub struct StoreFinanceImport {
 #[serde(deny_unknown_fields)]
 pub(super) struct FinanceRow {
     pub(super) row_id: String,
-    #[serde(deserialize_with = "crate::shared::datetime::deserialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub(super) paid_at: OffsetDateTime,
     pub(super) currency: String,
     pub(super) gross_cents: i64,
@@ -102,7 +102,7 @@ pub(super) struct StoreSource {
     pub(super) subscriptions: i64,
     pub(super) active_accounts: i64,
     pub(super) unacknowledged: i64,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_optional_timestamp")]
+    #[serde(with = "crate::shared::datetime::optional_timestamp")]
     pub(super) last_verified_at: Option<OffsetDateTime>,
 }
 
@@ -113,7 +113,7 @@ pub(super) struct StoreFinanceSummary {
     pub(super) gross_cents: i64,
     pub(super) net_cents: Option<i64>,
     pub(super) rows: i64,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub(super) last_imported_at: OffsetDateTime,
 }
 
@@ -123,10 +123,10 @@ pub(super) struct StoreSubscriptionSummary {
     pub(super) provider: StoreProvider,
     pub(super) billing_period: BillingPeriod,
     pub(super) status: String,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub(super) expires_at: OffsetDateTime,
     pub(super) auto_renew: bool,
-    #[serde(serialize_with = "crate::shared::datetime::serialize_timestamp")]
+    #[serde(with = "crate::shared::datetime::timestamp")]
     pub(super) verified_at: OffsetDateTime,
 }
 
