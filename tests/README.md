@@ -48,6 +48,12 @@ Seuls les push sur `main` alimentent le cache des dépendances Rust compilées d
 Cargo recompile le code du projet et exécute les tests à chaque passage. Le lancement
 hebdomadaire vérifie aussi la compilation sans ce cache.
 
+Le job `runtime` alimente les caches Docker sur les push sur `main`. Buildx conserve les couches
+de l’API, de PostgreSQL/PostGIS et du vérificateur de boutiques dans trois caches distincts.
+Le job `tests` utilise le cache PostgreSQL en lecture seule. Pour l’API, le Dockerfile compile
+les dépendances en mode `release` avant de copier `src/` et `db/`. Une modification de ces
+répertoires relance la compilation de l’API et de ses outils à partir des dépendances en cache.
+
 ## Contrôles sans stockages externes
 
 ```bash

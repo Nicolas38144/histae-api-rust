@@ -145,9 +145,18 @@ jobs:
       - name: Rust tests
         run: cargo test --locked --all-targets
 
+      - &setup-buildx
+        uses: docker/setup-buildx-action@v4
+
       - &build-postgres
         name: Build PostgreSQL with PostGIS
-        run: docker build -t histae-postgres:18.7-postgis3.7.0 docker/postgres
+        uses: docker/build-push-action@v7
+        with:
+          context: docker/postgres
+          tags: histae-postgres:18.7-postgis3.7.0
+          load: true
+          cache-from: type=gha,scope=histae-postgres
+          cache-to: ${{ env.SAVE_DOCKER_CACHE == 'true' && 'type=gha,scope=histae-postgres,ignore-error=true' || '' }}
 
       - name: PostgreSQL and PostGIS
         run: |
@@ -174,14 +183,34 @@ jobs:
     needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    # Only this job writes the shared caches, including the PostgreSQL cache read by tests.
+    env:
+      SAVE_DOCKER_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - *checkout
+      - *setup-buildx
       - *build-postgres
 
-      - name: Build runtime images
+      - name: Build API image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          tags: histae-api:ci
+          load: true
+          cache-from: type=gha,scope=histae-api-rust
+          cache-to: ${{ env.SAVE_DOCKER_CACHE == 'true' && 'type=gha,scope=histae-api-rust,mode=max,ignore-error=true' || '' }}
+
+      - name: Build store verifier image
+        uses: docker/build-push-action@v7
+        with:
+          context: services/store-verifier
+          tags: histae-store-verifier:ci
+          load: true
+          cache-from: type=gha,scope=histae-store-verifier
+          cache-to: ${{ env.SAVE_DOCKER_CACHE == 'true' && 'type=gha,scope=histae-store-verifier,ignore-error=true' || '' }}
+
+      - name: Test runtime images
         run: |
-          docker build -t histae-api:ci .
-          docker build -t histae-store-verifier:ci services/store-verifier
           docker run --rm --network none histae-store-verifier:ci node --test
           HISTAE_API_IMAGE=histae-api:ci bash scripts/verify-postgres-roles.sh
 

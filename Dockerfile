@@ -13,11 +13,14 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY Cargo.toml Cargo.lock LICENSE.md ./
+# Export compiled dependencies as a layer. BuildKit cache mounts stay on the runner.
+RUN mkdir src && touch src/lib.rs \
+    && cargo build --locked --release --lib \
+    && cargo clean --locked --release --package histae-api-rust
+
 COPY src ./src
 COPY db ./db
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/build/target \
-    cargo build --locked --release --bins \
+RUN cargo build --locked --release --bins \
     && mkdir -p /artifacts \
     && cp target/release/api target/release/outbox target/release/maintenance \
           target/release/admin-bootstrap target/release/db-migrate target/release/storage-init \
