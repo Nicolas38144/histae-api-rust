@@ -362,13 +362,12 @@ impl ProfileStore for PgProfileRepository {
                         .fetch_optional(&mut *connection)
                         .await
                         .map_err(map_sqlx_error)?;
-                        if let Some((firstname, birthdate, sex, _)) = &current {
-                            if firstname != &input.firstname
+                        if let Some((firstname, birthdate, sex, _)) = &current
+                            && (firstname != &input.firstname
                                 || *birthdate != input.birthdate
-                                || sex.as_deref() != input.sex.map(Sex::as_str)
-                            {
-                                return Ok(WriteOutcome::IdentityLocked);
-                            }
+                                || sex.as_deref() != input.sex.map(Sex::as_str))
+                        {
+                            return Ok(WriteOutcome::IdentityLocked);
                         }
                         let current_bio = current.and_then(|(_, _, _, bio)| bio);
                         let result = sqlx::query(

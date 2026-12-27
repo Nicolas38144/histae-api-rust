@@ -115,15 +115,27 @@ async fn reads_the_existing_schema_types_and_transaction_protocol()
         Duration::from_secs(30)
     );
 
+    // An out-of-range timestamp must fail decoding without panicking or
+    // invalidating the connection for the next query.
+    for sentinel in ["infinity", "-infinity"] {
+        let result = sqlx::query_scalar::<_, DateTime<Utc>>("SELECT $1::text::timestamptz")
+            .bind(sentinel)
+            .fetch_one(&mut *connection)
+            .await;
+        assert!(matches!(result, Err(sqlx::Error::ColumnDecode { .. })));
+    }
+
     let schema = format!("schema_probe_{}", Uuid::new_v4().simple());
     let mut schema_probe = connection.begin().await?;
     let schema_result: Result<(), Box<dyn std::error::Error>> = async {
-        sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
             .execute(&mut *schema_probe)
             .await?;
-        sqlx::query(&format!("SET LOCAL search_path TO {schema}, public"))
-            .execute(&mut *schema_probe)
-            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SET LOCAL search_path TO {schema}, public"
+        )))
+        .execute(&mut *schema_probe)
+        .await?;
         assert_eq!(
             verify_schema_compatibility_on(&mut schema_probe).await,
             Err(DatabaseError::SchemaObjectsMissing)

@@ -73,7 +73,7 @@ async fn budgets_are_atomic_durable_and_independent_of_otp_retention()
     let admin = Database::connect(&config).await?;
     let name = format!("histae_sms_test_{}", Uuid::new_v4().simple());
     let mut connection = admin.acquire().await?;
-    sqlx::query(&format!("CREATE DATABASE {name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mut *connection)
         .await?;
     config.database = name.clone();
@@ -94,7 +94,7 @@ async fn budgets_are_atomic_durable_and_independent_of_otp_retention()
     })
     .catch_unwind()
     .await;
-    let cleanup = sqlx::query(&format!("DROP DATABASE {name}"))
+    let cleanup = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
         .execute(&mut *connection)
         .await;
     drop(connection);

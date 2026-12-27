@@ -1498,8 +1498,12 @@ async fn previous_week_advertising_reservations_require_fresh_agreement()
         repository.create(m.clone()).await?;
         assert_eq!(repository.record_continuation(m.id,actor(users[0]),1).await?, ContinuationResult::Pending);
         let mut connection = database.acquire().await?;
-        for table in ["continuation_wallet", "continuation_usage", "continuation_reservation"] {
-            sqlx::query(&format!("UPDATE {table} SET week_start=week_start-7 WHERE user_id=$1"))
+        for statement in [
+            "UPDATE continuation_wallet SET week_start=week_start-7 WHERE user_id=$1",
+            "UPDATE continuation_usage SET week_start=week_start-7 WHERE user_id=$1",
+            "UPDATE continuation_reservation SET week_start=week_start-7 WHERE user_id=$1",
+        ] {
+            sqlx::query(statement)
                 .bind(users[0]).execute(&mut *connection).await?;
         }
         drop(connection);
@@ -1765,6 +1769,7 @@ async fn credits_export_and_erasure_include_own_data_and_release_partner_reserva
         },
         privacy::export::{DataExportStore, JsonExportWriter, pg::PgDataExportStore},
     };
+    #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     let database = Database::connect(&postgres_config()?).await?;
     let mut config = histae_api_rust::config::AppConfig::from_env()?;
@@ -1788,7 +1793,11 @@ async fn credits_export_and_erasure_include_own_data_and_release_partner_reserva
         let partner_reward=rewards.create(users[1], RewardPlatform::Android).await?;
         let transaction=Uuid::new_v4().simple().to_string();
         rewards.complete(Callback { intent_id:own_reward.id,ad_unit:"5224354917".into(),transaction_id:transaction.clone(),timestamp_ms:Utc::now().timestamp_millis(),reward_amount:1,reward_item:"continuation_credit".into() }).await?;
-        let file=std::fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&export_path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(&export_path)?;
         let mut writer=JsonExportWriter::new(tokio::fs::File::from_std(file),1024*1024);
         writer.start_object(None).await.map_err(|_|FixtureError("export_start"))?;
         PgDataExportStore::new(database.clone()).write_snapshot(users[0],&mut writer,1).await.map_err(|_|FixtureError("credit_export"))?;

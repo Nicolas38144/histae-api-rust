@@ -216,31 +216,26 @@ impl PgDataExportStore {
     ) -> Result<(), ExportBuildError> {
         let wallet=optional_json(connection,"SELECT jsonb_build_object('advertising_credits',advertising_credits,'week_start',week_start) FROM continuation_wallet WHERE user_id=$1",user_id).await?;
         writer.property("continuation_wallet", &wallet).await?;
-        for (name, table, column, cast) in [
+        for (name, statement) in [
             (
                 "continuation_usage",
-                "continuation_usage",
-                "week_start",
-                "date",
+                "SELECT to_jsonb(t)-'user_id' AS value, week_start::text AS cursor
+                FROM continuation_usage t WHERE user_id=$1
+                  AND ($2::text IS NULL OR week_start>$2::date)
+                ORDER BY week_start LIMIT $3",
             ),
             (
                 "continuation_reservations",
-                "continuation_reservation",
-                "match_id",
-                "uuid",
+                "SELECT to_jsonb(t)-'user_id' AS value, match_id::text AS cursor
+                FROM continuation_reservation t WHERE user_id=$1
+                  AND ($2::text IS NULL OR match_id>$2::uuid)
+                ORDER BY match_id LIMIT $3",
             ),
         ] {
             writer.start_array(name).await?;
             let mut cursor: Option<String> = None;
             loop {
-                // Identifiers are fixed above, never supplied by a request.
-                let statement = format!(
-                    "SELECT to_jsonb(t)-'user_id' AS value, {column}::text AS cursor
-                     FROM {table} t WHERE user_id=$1
-                       AND ($2::text IS NULL OR {column}>$2::{cast})
-                     ORDER BY {column} LIMIT $3"
-                );
-                let rows = sqlx::query(&statement)
+                let rows = sqlx::query(statement)
                     .bind(user_id)
                     .bind(cursor.as_deref())
                     .bind(i64::from(page_size))
@@ -609,7 +604,7 @@ impl PgDataExportStore {
         name: &str,
         user_id: Uuid,
         page_size: u32,
-        sql: &str,
+        sql: &'static str,
     ) -> Result<(), ExportBuildError> {
         writer.start_array(name).await?;
         let mut cursor: Option<(String, Uuid)> = None;
@@ -657,7 +652,7 @@ impl DataExportStore for PgDataExportStore {
 
 async fn optional_json(
     connection: &mut sqlx::PgConnection,
-    sql: &str,
+    sql: &'static str,
     user_id: Uuid,
 ) -> Result<Value, ExportBuildError> {
     sqlx::query_scalar::<_, Json<Value>>(sql)

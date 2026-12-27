@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use sqlx::PgConnection;
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
@@ -328,24 +329,30 @@ impl AdminAuthRepository {
         token_hash: [u8; 32],
         idle_ttl_millis: Option<i64>,
     ) -> Result<Option<ActiveSessionRow>, DatabaseError> {
-        let columns = "session.id,session.user_id,session.credential_id,account.role,session.authenticated_at,least(session.idle_expires_at,session.absolute_expires_at)";
-        let condition = "session.token_hash=$1 AND session.user_id=account.user_id AND session.credential_id=credential.id
+        const COLUMNS: &str = "session.id,session.user_id,session.credential_id,account.role,session.authenticated_at,least(session.idle_expires_at,session.absolute_expires_at)";
+        const CONDITION: &str = "session.token_hash=$1 AND session.user_id=account.user_id AND session.credential_id=credential.id
                AND credential.user_id=session.user_id AND credential.revoked_at IS NULL
                AND session.revoked_at IS NULL AND session.idle_expires_at>clock_timestamp() AND session.absolute_expires_at>clock_timestamp()
                AND account.role IN ('admin','superadmin') AND account.deleted_at IS NULL AND NOT account.is_banned";
-        let sql = if idle_ttl_millis.is_some() {
+        static TOUCH: LazyLock<String> = LazyLock::new(|| {
             format!("WITH locked AS MATERIALIZED (
                  SELECT id FROM admin_session WHERE token_hash=$1 FOR UPDATE
              )
              UPDATE admin_session AS session SET last_seen_at=clock_timestamp(), idle_expires_at=least(session.absolute_expires_at,clock_timestamp()+$2::bigint*interval '1 millisecond')
-             FROM locked,user_account account,admin_webauthn_credential credential WHERE session.id=locked.id AND {condition} RETURNING {columns}")
-        } else {
+             FROM locked,user_account account,admin_webauthn_credential credential WHERE session.id=locked.id AND {CONDITION} RETURNING {COLUMNS}")
+        });
+        static READ: LazyLock<String> = LazyLock::new(|| {
             format!(
-                "SELECT {columns} FROM admin_session session,user_account account,admin_webauthn_credential credential WHERE {condition}"
+                "SELECT {COLUMNS} FROM admin_session session,user_account account,admin_webauthn_credential credential WHERE {CONDITION}"
             )
+        });
+        let sql = if idle_ttl_millis.is_some() {
+            TOUCH.as_str()
+        } else {
+            READ.as_str()
         };
         let mut query =
-            sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>)>(&sql)
+            sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, DateTime<Utc>, DateTime<Utc>)>(sql)
                 .bind(token_hash.as_slice());
         if let Some(ttl) = idle_ttl_millis {
             query = query.bind(ttl);

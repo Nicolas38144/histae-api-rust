@@ -192,9 +192,16 @@ impl PhotoCodec {
         script: &Path,
         directory: &Path,
     ) -> Result<ProcessedPhoto, PhotoCodecError> {
-        let mut child = Command::new(executable)
+        let mut command = Command::new(executable);
+        command
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        // Node requires SystemRoot on Windows, even for an isolated worker.
+        #[cfg(windows)]
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            command.env("SystemRoot", root);
+        }
+        let mut child = command
             .arg(script)
             .arg(upload.filename)
             .arg(upload.mime_type)
@@ -425,7 +432,7 @@ fn is_heif(body: &[u8]) -> bool {
     let box_size = u32::from_be_bytes(*size) as usize;
     box_size >= 16
         && body.get(8..box_size).is_some_and(|brands| {
-            brands.chunks_exact(4).any(|brand| {
+            brands.as_chunks::<4>().0.iter().any(|brand| {
                 matches!(
                     brand,
                     b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"hevm" | b"hevs"

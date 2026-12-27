@@ -155,14 +155,13 @@ async fn detail(
         .await
         .map_err(moderation_error)?;
     let catalog = locale.catalog(false).await?;
-    if let Some(prompt) = &mut detail.question {
-        if let Some(entry) = catalog
+    if let Some(prompt) = &mut detail.question
+        && let Some(entry) = catalog
             .questions
             .values()
             .find(|entry| entry.base == *prompt)
-        {
-            *prompt = entry.name(locale.language).to_owned();
-        }
+    {
+        *prompt = entry.name(locale.language).to_owned();
     }
     Ok(Json(detail))
 }

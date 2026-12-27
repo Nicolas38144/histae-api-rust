@@ -137,18 +137,17 @@ pub(crate) async fn localized_plans(
     }
     let mut response = PlanCatalog::new(plans);
     for offer in &mut response.offers {
-        if let Some(period) = offer.billing_period {
-            if let Some(plan) = response
+        if let Some(period) = offer.billing_period
+            && let Some(plan) = response
                 .plans
                 .iter()
                 .find(|plan| plan.code == offer.plan_code)
-            {
-                offer.display_name = crate::localization::copy::offer(
-                    locale.language,
-                    &plan.display_name,
-                    period == crate::billing::domain::BillingPeriod::Annual,
-                );
-            }
+        {
+            offer.display_name = crate::localization::copy::offer(
+                locale.language,
+                &plan.display_name,
+                period == crate::billing::domain::BillingPeriod::Annual,
+            );
         }
     }
     Ok(response)

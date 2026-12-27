@@ -46,20 +46,18 @@ impl LocalizationService {
         *self.cache.write().await = None;
     }
     pub async fn catalog(&self, fresh: bool) -> Result<Arc<CatalogSnapshot>, DatabaseError> {
-        if !fresh {
-            if let Some(cached) = &*self.cache.read().await {
-                if cached.at.elapsed() < Duration::from_secs(15) {
-                    return Ok(cached.value.clone());
-                }
-            }
+        if !fresh
+            && let Some(cached) = &*self.cache.read().await
+            && cached.at.elapsed() < Duration::from_secs(15)
+        {
+            return Ok(cached.value.clone());
         }
         let _refresh = self.refresh.lock().await;
-        if !fresh {
-            if let Some(cached) = &*self.cache.read().await {
-                if cached.at.elapsed() < Duration::from_secs(15) {
-                    return Ok(cached.value.clone());
-                }
-            }
+        if !fresh
+            && let Some(cached) = &*self.cache.read().await
+            && cached.at.elapsed() < Duration::from_secs(15)
+        {
+            return Ok(cached.value.clone());
         }
         let catalog = Arc::new(self.store.catalog().await?);
         *self.cache.write().await = Some(CachedCatalog {

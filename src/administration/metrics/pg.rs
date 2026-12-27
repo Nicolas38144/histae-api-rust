@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use super::{
     domain::*,
     store::{AdminMetricsStore, MetricsFuture},
@@ -17,8 +19,9 @@ impl PgAdminMetricsRepository {
     }
 
     async fn revenue_impl(&self, period: RevenuePeriod) -> Result<AdminRevenue, DatabaseError> {
-        let query = format!("{REVENUE_CTES_SQL} SELECT * FROM revenue");
-        let row = sqlx::query(&query)
+        static REVENUE: LazyLock<String> =
+            LazyLock::new(|| format!("{REVENUE_CTES_SQL} SELECT * FROM revenue"));
+        let row = sqlx::query(REVENUE.as_str())
             .bind(period.as_str())
             .fetch_one(self.database.pool())
             .await
@@ -32,8 +35,9 @@ impl PgAdminMetricsRepository {
     ) -> Result<AdminBusinessMetrics, DatabaseError> {
         // One snapshot and one pool acquisition; account totals and plan distribution
         // share a scan, and active consents are joined instead of probed per account.
-        let query = format!("{REVENUE_CTES_SQL}{METRICS_SQL}");
-        let row = sqlx::query(&query)
+        static METRICS: LazyLock<String> =
+            LazyLock::new(|| [REVENUE_CTES_SQL, METRICS_SQL].concat());
+        let row = sqlx::query(METRICS.as_str())
             .bind(period.as_str())
             .bind(
                 Utc::now()

@@ -67,37 +67,28 @@ async fn apply_locked(
             .fetch_one(&mut *connection)
             .await
             .map_err(map_sqlx_error)?;
+    // Keep the exact bytes used for migration checksums, including the baseline newline.
+    static BASELINE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("{SCHEMA}\n{SEED}"));
+    static LEGAL_CONTENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        include_str!("../../db/012_legal_content.sql").replace(
+            "__LEGAL_SEED__",
+            include_str!("../../db/012_legal_seed.json"),
+        )
+    });
     let versions = [
-        (1_i32, format!("{SCHEMA}\n{SEED}")),
-        (3, include_str!("../../db/003_consent_proof.sql").to_owned()),
-        (4, include_str!("../../db/004_realtime.sql").to_owned()),
-        (5, include_str!("../../db/005_consistency.sql").to_owned()),
-        (
-            6,
-            include_str!("../../db/006_legal_versions.sql").to_owned(),
-        ),
-        (7, include_str!("../../db/007_legal_catalog.sql").to_owned()),
-        (
-            8,
-            include_str!("../../db/008_legal_review_reference.sql").to_owned(),
-        ),
-        (9, include_str!("../../db/009_authorization.sql").to_owned()),
-        (10, include_str!("../../db/010_profile_lock.sql").to_owned()),
-        (
-            11,
-            include_str!("../../db/011_legal_archive.sql").to_owned(),
-        ),
-        (
-            12,
-            include_str!("../../db/012_legal_content.sql").replace(
-                "__LEGAL_SEED__",
-                include_str!("../../db/012_legal_seed.json"),
-            ),
-        ),
-        (
-            13,
-            include_str!("../../db/013_legal_dashboard.sql").to_owned(),
-        ),
+        (1_i32, BASELINE.as_str()),
+        (3, include_str!("../../db/003_consent_proof.sql")),
+        (4, include_str!("../../db/004_realtime.sql")),
+        (5, include_str!("../../db/005_consistency.sql")),
+        (6, include_str!("../../db/006_legal_versions.sql")),
+        (7, include_str!("../../db/007_legal_catalog.sql")),
+        (8, include_str!("../../db/008_legal_review_reference.sql")),
+        (9, include_str!("../../db/009_authorization.sql")),
+        (10, include_str!("../../db/010_profile_lock.sql")),
+        (11, include_str!("../../db/011_legal_archive.sql")),
+        (12, LEGAL_CONTENT.as_str()),
+        (13, include_str!("../../db/013_legal_dashboard.sql")),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -170,7 +161,7 @@ async fn apply_locked(
                 .map_err(map_sqlx_error)?;
         }
         if *version != 1 {
-            tx.execute(sqlx::raw_sql(sql))
+            tx.execute(sqlx::raw_sql(*sql))
                 .await
                 .map_err(map_sqlx_error)?;
         }

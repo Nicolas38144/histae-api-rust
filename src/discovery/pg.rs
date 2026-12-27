@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 use chrono::TimeDelta;
 use serde_json::Value;
@@ -42,12 +42,14 @@ impl PgDiscoveryRepository {
         cursor: Option<DiscoveryCursor>,
     ) -> Result<DiscoveryBatch, DiscoveryStoreError> {
         let mut connection = self.database.acquire().await?;
-        let query = format!(
-            "{VIEWER_SQL}{FEED_GEOGRAPHY_SQL}{GEO_JOIN_SQL}{SPATIAL_FILTER_SQL}{FEED_PAGE_SQL}{FEED_RESULT_SQL_PREFIX}{PAGE_CONTENT_SQL}{FEED_RESULT_SQL_SUFFIX}"
-        );
+        static FEED: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{VIEWER_SQL}{FEED_GEOGRAPHY_SQL}{GEO_JOIN_SQL}{SPATIAL_FILTER_SQL}{FEED_PAGE_SQL}{FEED_RESULT_SQL_PREFIX}{PAGE_CONTENT_SQL}{FEED_RESULT_SQL_SUFFIX}"
+            )
+        });
         let mut radius_km = cursor.map_or(0.1, |position| (position.distance_km + 0.1).max(0.1));
         loop {
-            let rows = sqlx::query(&query)
+            let rows = sqlx::query(FEED.as_str())
                 .bind(user_id)
                 .bind(cursor.map(|position| position.distance_km))
                 .bind(cursor.map(|position| position.id))
@@ -192,14 +194,14 @@ impl DiscoveryRepository for PgDiscoveryRepository {
                     .map(|batch| batch.candidates);
             }
             let mut connection = self.database.acquire().await?;
-            let query = {
+            static CANDIDATE: LazyLock<String> = LazyLock::new(|| {
                 // Swipe eligibility deliberately ignores previous swipe decisions:
                 // the service still needs to resolve retries and expired decisions.
                 format!(
                     "{VIEWER_SQL}{TARGET_SETS_SQL}{CANDIDATE_COLUMNS_SQL}{GEO_JOIN_SQL}{CANDIDATE_PAGE_SQL}{PAGE_CONTENT_SQL}"
                 )
-            };
-            let rows = sqlx::query(&query)
+            });
+            let rows = sqlx::query(CANDIDATE.as_str())
                 .bind(user_id)
                 .bind(cursor.map(|value| value.distance_km))
                 .bind(cursor.map(|value| value.id))
@@ -296,11 +298,13 @@ async fn swipe_on(
     }
     let now = lock_session(connection, actor).await?;
     // Re-evaluate the exact targeted candidate query on a fresh snapshot after waiting.
-    let query = format!(
-        "{VIEWER_SQL}{TARGET_SETS_SQL}{CANDIDATE_COLUMNS_SQL}{GEO_JOIN_SQL}{CANDIDATE_PAGE_SQL}
+    static ELIGIBILITY: LazyLock<String> = LazyLock::new(|| {
+        format!(
+            "{VIEWER_SQL}{TARGET_SETS_SQL}{CANDIDATE_COLUMNS_SQL}{GEO_JOIN_SQL}{CANDIDATE_PAGE_SQL}
               SELECT EXISTS(SELECT FROM viewer), EXISTS(SELECT FROM page)"
-    );
-    let (ready, available): (bool, bool) = sqlx::query_as(&query)
+        )
+    });
+    let (ready, available): (bool, bool) = sqlx::query_as(ELIGIBILITY.as_str())
         .bind(actor_id)
         .bind(None::<f64>)
         .bind(None::<Uuid>)

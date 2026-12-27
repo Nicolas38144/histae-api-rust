@@ -36,45 +36,49 @@ References: [Valkey licensing](https://valkey.io/topics/introduction/),
 
 ## Recorded package metadata
 
-465 package-version entries are recorded in [THIRD_PARTY_LICENSES.json](THIRD_PARTY_LICENSES.json). These counts include build/test and optional packages and may repeat a package across nested tools. They do not describe the contents of a production artifact.
+Cargo entries follow the lockfile and the licenses declared in the corresponding crate manifests. The review date above refers to the original review.
+
+451 package-version entries are recorded in [THIRD_PARTY_LICENSES.json](THIRD_PARTY_LICENSES.json). These counts include build/test and optional packages and may repeat a package across nested tools. They do not describe the contents of a production artifact.
 
 | Declared license expression | Entries |
 | --- | ---: |
 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | 1 |
-| `(MIT OR Apache-2.0) AND Unicode-3.0` | 1 |
+| `(MIT OR Apache-2.0) AND Unicode-3.0` | 2 |
 | `0BSD` | 1 |
 | `Apache-2.0` | 23 |
 | `Apache-2.0 AND ISC` | 1 |
 | `Apache-2.0 AND LGPL-3.0-or-later` | 3 |
 | `Apache-2.0 AND LGPL-3.0-or-later AND MIT` | 1 |
 | `Apache-2.0 OR BSL-1.0` | 1 |
-| `Apache-2.0 OR BSL-1.0 OR MIT` | 2 |
+| `Apache-2.0 OR BSL-1.0 OR MIT` | 1 |
 | `Apache-2.0 OR ISC OR MIT` | 3 |
-| `Apache-2.0 OR MIT` | 27 |
+| `Apache-2.0 OR MIT` | 25 |
+| `Apache-2.0 OR MIT OR Zlib` | 1 |
 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 3 |
 | `Apache-2.0/MIT` | 1 |
 | `BSD-2-Clause` | 1 |
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | 2 |
 | `BSD-3-Clause` | 3 |
+| `BSL-1.0` | 1 |
 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | 1 |
-| `CDLA-Permissive-2.0` | 3 |
+| `CDLA-Permissive-2.0` | 2 |
 | `ISC` | 7 |
 | `ISC AND (Apache-2.0 OR ISC)` | 1 |
 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | 1 |
 | `LGPL-3.0` | 1 |
 | `LGPL-3.0-or-later` | 10 |
-| `MIT` | 110 |
+| `MIT` | 109 |
 | `MIT AND BSD-3-Clause` | 1 |
-| `MIT OR Apache-2.0` | 205 |
+| `MIT OR Apache-2.0` | 194 |
 | `MIT OR Apache-2.0 OR LGPL-2.1-or-later` | 2 |
 | `MIT OR Apache-2.0 OR Zlib` | 1 |
-| `MIT/Apache-2.0` | 18 |
+| `MIT/Apache-2.0` | 15 |
 | `MPL-2.0` | 4 |
 | `Unicode-3.0` | 18 |
 | `Unlicense OR MIT` | 4 |
 | `Unlicense/MIT` | 2 |
 | `Zlib` | 1 |
-| `Zlib OR Apache-2.0 OR MIT` | 1 |
+| `Zlib OR Apache-2.0 OR MIT` | 3 |
 
 ## Release responsibilities and limits
 

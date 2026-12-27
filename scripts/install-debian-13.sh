@@ -60,10 +60,10 @@ if ! command -v rustup >/dev/null 2>&1; then
   sh "$rustup_installer" -y --profile minimal --default-toolchain none
 fi
 rustup_cmd=$(command -v rustup)
-"$rustup_cmd" toolchain install 1.88.0 --profile minimal \
+"$rustup_cmd" toolchain install 1.100.0 --profile minimal \
   --component rustfmt --component clippy --component rust-src --component rust-analyzer
 project_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-(cd "$project_root" && "$rustup_cmd" override set 1.88.0)
+(cd "$project_root" && "$rustup_cmd" override set 1.100.0)
 
 case "$(dpkg --print-architecture)" in
   amd64) node_arch=x64 ;;
@@ -104,8 +104,8 @@ if ! grep -Fqx "$profile_line" "$HOME/.profile"; then
 fi
 
 echo 'Installed tool versions:'
-"$rustup_cmd" run 1.88.0 rustc --version
-"$rustup_cmd" run 1.88.0 cargo --version
+"$rustup_cmd" run 1.100.0 rustc --version
+"$rustup_cmd" run 1.100.0 cargo --version
 node --version
 pnpm --version
 docker --version

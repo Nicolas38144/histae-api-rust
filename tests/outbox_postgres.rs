@@ -87,7 +87,7 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
         .map_err(|error| FixtureError(error.safe_code()))?;
     let name = format!("histae_outbox_test_{}", Uuid::new_v4().simple());
     let mut connection = admin.acquire().await?;
-    sqlx::query(&format!("CREATE DATABASE {name}"))
+    sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
         .execute(&mut *connection)
         .await?;
     config.database = name.clone();
@@ -119,7 +119,7 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
     .catch_unwind()
     .await;
     // This identifier can only be the database created above, on the verified local server.
-    let cleanup = sqlx::query(&format!("DROP DATABASE {name}"))
+    let cleanup = sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {name}")))
         .execute(&mut *connection)
         .await;
     drop(connection);

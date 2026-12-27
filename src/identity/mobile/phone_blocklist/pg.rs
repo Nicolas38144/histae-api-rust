@@ -11,6 +11,7 @@ use crate::{
     infra::postgres::{Database, DatabaseError, map_sqlx_error},
 };
 use sqlx::{PgConnection, Row};
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 pub use super::pg_import::{import, record_failure};
@@ -129,11 +130,13 @@ impl PgPhoneBlocklist {
             .fetch_one(&mut *connection)
             .await
             .map_err(map_sqlx_error)?;
-        let query = format!(
-            "{} ORDER BY e.created_at DESC,e.id DESC LIMIT $1 OFFSET $2",
-            queries::ENTRY
-        );
-        let entries = sqlx::query(&query)
+        static LIST: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{} ORDER BY e.created_at DESC,e.id DESC LIMIT $1 OFFSET $2",
+                queries::ENTRY
+            )
+        });
+        let entries = sqlx::query(LIST.as_str())
             .bind(i64::from(limit))
             .bind(i64::from(offset))
             .fetch_all(&mut *connection)
@@ -151,7 +154,9 @@ impl PgPhoneBlocklist {
     }
 
     pub async fn lookup(&self, key: PhoneKey) -> Result<Entry, PolicyError> {
-        let row = sqlx::query(&format!("{} WHERE e.phone_hash=$1", queries::ENTRY))
+        static LOOKUP: LazyLock<String> =
+            LazyLock::new(|| format!("{} WHERE e.phone_hash=$1", queries::ENTRY));
+        let row = sqlx::query(LOOKUP.as_str())
             .bind(key.hash)
             .fetch_optional(self.database.pool())
             .await

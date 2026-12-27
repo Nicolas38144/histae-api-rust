@@ -95,12 +95,14 @@ pub(super) async fn snapshot(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let sql = format!(
-        "{} {}",
-        crate::administration::metrics::REVENUE_CTES_SQL,
-        FINANCE_SQL
-    );
-    let finance = sqlx::query(&sql)
+    static FINANCE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        format!(
+            "{} {}",
+            crate::administration::metrics::REVENUE_CTES_SQL,
+            FINANCE_SQL
+        )
+    });
+    let finance = sqlx::query(FINANCE.as_str())
         .bind(period.as_str())
         .fetch_all(db)
         .await

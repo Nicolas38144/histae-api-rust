@@ -72,7 +72,7 @@ impl NotificationPreferenceRepository {
         user: Uuid,
         match_id: Uuid,
     ) -> Result<Option<ConversationMute>, DatabaseError> {
-        let row = sqlx::query(&queries::READ_MUTE)
+        let row = sqlx::query(queries::READ_MUTE.as_str())
             .bind(user)
             .bind(match_id)
             .fetch_optional(self.database.pool())
@@ -98,7 +98,7 @@ impl NotificationPreferenceRepository {
                     ).bind(match_id).bind(actor.user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
                     if member.is_none() {return Ok(None);}
                     crate::identity::pg_guards::lock_actor(connection, actor).await?;
-                    let row = sqlx::query(&queries::WRITE_MUTE)
+                    let row = sqlx::query(queries::WRITE_MUTE.as_str())
                         .bind(actor.user_id)
                         .bind(match_id)
                         .bind(muted)

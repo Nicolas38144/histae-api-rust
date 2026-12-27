@@ -154,8 +154,8 @@ Prometheus, leur validation avec `promtool` et les essais contrôlés d’Alertm
 
 Pour les avis Rust, le [workflow RustSec](../.github/workflows/rustsec.yml)
 installe l’outil isolément puis exécute `bash scripts/audit-rust.sh`.
-Voir la [politique de contrôle](../docs/development/backend-audit.md#dépendances-et-politique-daudit)
-avant toute modification des exclusions.
+Le contrôle vérifie que les pilotes MySQL et SQLite de SQLx restent inactifs sur
+toutes les cibles, puis analyse tout le fichier `Cargo.lock` sans exclure d’avis.
 
 ## Scénarios par fonctionnalité
 

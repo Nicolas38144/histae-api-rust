@@ -219,23 +219,23 @@ async fn operational_queues_equal_independent_counts() -> Result<(), Box<dyn std
     );
     let snapshot = repository.snapshot().await?;
     let mut connection = database.acquire().await?;
-    for (condition, actual) in [
-        ("true", snapshot.outbox),
-        (
-            "event_type = 'notification.push'",
-            snapshot.notification_push,
-        ),
+    for (event_type, actual) in [
+        (None, snapshot.outbox),
+        (Some("notification.push"), snapshot.notification_push),
     ] {
         type Counts = (i64, i64, i64, i64, i64, Option<chrono::DateTime<Utc>>);
-        let query = format!(
+        let expected: Counts = sqlx::query_as(
             "SELECT count(*) FILTER (WHERE status='pending')::bigint,
             count(*) FILTER (WHERE status='processing')::bigint,
             count(*) FILTER (WHERE status='completed')::bigint,
             count(*) FILTER (WHERE status='dead_letter')::bigint,
             count(*) FILTER (WHERE status='discarded')::bigint,
-            min(available_at) FILTER (WHERE status='pending') FROM outbox_event WHERE {condition}"
-        );
-        let expected: Counts = sqlx::query_as(&query).fetch_one(&mut *connection).await?;
+            min(available_at) FILTER (WHERE status='pending') FROM outbox_event
+            WHERE $1::text IS NULL OR event_type = $1",
+        )
+        .bind(event_type)
+        .fetch_one(&mut *connection)
+        .await?;
         assert_eq!(
             (
                 actual.pending,

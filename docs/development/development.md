@@ -3,12 +3,16 @@
 Prévoir Docker avec le plugin Compose, Python 3 et les utilitaires `curl`, `jq` et `openssl`.
 Sur Debian 13, le script [install-debian-13.sh](../../scripts/install-debian-13.sh) installe les
 outils Docker et de compilation avec un compte disposant de `sudo`. Le
-[toolchain](../../rust-toolchain.toml) fixe Rust 1.88.0 et les composants de développement.
+[toolchain](../../rust-toolchain.toml) fixe Rust 1.100.0 et les composants de développement.
 
 ```bash
 bash scripts/install-debian-13.sh
 source "$HOME/.profile"
 ```
+
+Sur une installation existante, vérifier la version avec `rustc --version` dans le dépôt.
+Si `rustup override list` indique une ancienne version imposée pour ce dossier,
+exécuter `rustup override unset` à sa racine pour suivre `rust-toolchain.toml`.
 
 Le build Rust natif nécessite aussi les outils C et Perl pour OpenSSL. Le codec photo
 utilise Node et Sharp. Une image Docker inclut son runtime et les dépendances verrouillées.

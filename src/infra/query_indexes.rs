@@ -3,7 +3,18 @@
 
 use super::postgres::{DatabaseError, map_sqlx_error};
 
-const INDEXES: &[(&str, &str)] = &[
+// SQL identifiers cannot be bound. Build the DDL only from string literals.
+macro_rules! index_statements {
+    ($(($name:literal, $definition:literal $(,)?)),* $(,)?) => {
+        &[$((
+            $name,
+            concat!("DROP INDEX CONCURRENTLY ", $name),
+            concat!("CREATE INDEX CONCURRENTLY IF NOT EXISTS ", $name, " ON ", $definition),
+        )),*]
+    };
+}
+
+const INDEXES: &[(&str, &str, &str)] = index_statements![
     (
         "idx_refresh_recovery_expiry",
         "refresh_tokens (rotated_at, id) WHERE rotation_result IS NOT NULL",
@@ -90,7 +101,7 @@ pub(super) async fn apply(connection: &mut sqlx::PgConnection) -> Result<(), Dat
     // builds are allowed, while waiting for conflicting DDL remains bounded.
     sqlx::query("SELECT set_config('statement_timeout', '0', false), set_config('lock_timeout', '5s', false)")
         .execute(&mut *connection).await.map_err(map_sqlx_error)?;
-    for &(name, definition) in INDEXES {
+    for &(name, drop_sql, create_sql) in INDEXES {
         let valid: Option<bool> = sqlx::query_scalar(
             "SELECT index.indisvalid FROM pg_index index
              JOIN pg_class relation ON relation.oid = index.indexrelid
@@ -107,17 +118,15 @@ pub(super) async fn apply(connection: &mut sqlx::PgConnection) -> Result<(), Dat
         // An interrupted concurrent build can leave an invalid index behind.
         // IF NOT EXISTS alone would skip it forever; retry must repair it.
         if valid == Some(false) {
-            sqlx::query(&format!("DROP INDEX CONCURRENTLY {name}"))
+            sqlx::query(drop_sql)
                 .execute(&mut *connection)
                 .await
                 .map_err(map_sqlx_error)?;
         }
-        sqlx::query(&format!(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {definition}"
-        ))
-        .execute(&mut *connection)
-        .await
-        .map_err(map_sqlx_error)?;
+        sqlx::query(create_sql)
+            .execute(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
     }
     Ok(())
 }

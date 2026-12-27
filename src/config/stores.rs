@@ -103,7 +103,8 @@ mod tests {
                 ("STORE_VERIFIER_CA_FILE", ca),
             ])
         };
-        let ca = "/tmp/ca.crt";
+        let path = std::env::temp_dir().join("ca.crt");
+        let ca = path.to_str().expect("temporary path");
         assert_eq!(
             load(
                 &source("http://store-verifier:8080", ca),
