@@ -81,7 +81,8 @@ Le log `postgres_migration_completed` indique `processed_count=1` à l’initial
 Le pool SQLx est borné par `POSTGRES_POOL_MAX`, avec des timeouts de connexion, requête et transaction inactive.
 Dans Compose, le service API reçoit `HISTAE_API_POSTGRES_POOL_MAX` (30 par défaut) comme valeur de
 `POSTGRES_POOL_MAX`. Cette variable permet de régler le pool API indépendamment des autres processus.
-L’API utilise aussi un pool de sessions de verrous d’activité pouvant aller jusqu’à quatre connexions.
+L’API et chaque worker outbox ont en plus un pool de quatre sessions de verrous d’activité chacun.
+Aux valeurs par défaut, compter au maximum 34 connexions par API et 24 par worker outbox, plus 20 par maintenance, 20 par migration et 2 pour la synchronisation des numéros si ces tâches se chevauchent. Prévoir une marge pour l’administration et les autres clients.
 Additionner les besoins de tous les processus avant d’ajuster `max_connections` ou de répliquer les workers.
 Les verrous advisory exigent des sessions PostgreSQL stables : un pooler en mode transaction ne peut pas
 remplacer directement cette connexion de session.

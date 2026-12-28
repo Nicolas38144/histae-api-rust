@@ -4,7 +4,7 @@ use super::ApiError;
 use super::callbacks::{Callback, CallbackSlots};
 use axum::{
     RequestExt,
-    body::{Body, Bytes},
+    body::{Body, Bytes, HttpBody, to_bytes},
     extract::{FromRequest, Request, State},
     http::{Method, StatusCode, header},
     middleware::Next,
@@ -34,7 +34,16 @@ impl Default for BodySlots {
 
 pub async fn middleware(State(slots): State<BodySlots>, request: Request, next: Next) -> Response {
     if matches!(*request.method(), Method::GET | Method::HEAD) {
-        return next.run(request).await;
+        // The usual empty GET (including SSE) never acquires an upload slot.
+        if request.body().is_end_stream() {
+            return next.run(request).await;
+        }
+        let (parts, body) = request.into_parts();
+        return match timeout(BODY_READ_TIMEOUT, to_bytes(body, 0)).await {
+            Ok(Ok(_)) => next.run(Request::from_parts(parts, Body::empty())).await,
+            Ok(Err(_)) => ApiError::invalid_body().into_response(),
+            Err(_) => read_timeout().into_response(),
+        };
     }
     let slots = match request.extensions().get::<Callback>() {
         Some(callback) => slots.callbacks.for_callback(*callback),
@@ -45,30 +54,44 @@ pub async fn middleware(State(slots): State<BodySlots>, request: Request, next: 
         }
         None => &slots.general,
     };
-    let Ok(slot) = slots.try_acquire() else {
+    // Keep the reservation until the handler finishes, including cancellation.
+    let Ok(_slot) = slots.try_acquire() else {
         return ApiError::busy("request_body_capacity_reached").into_response();
     };
-    let request = validate(request).await;
-    drop(slot);
-    match request {
+    match validate(request).await {
         Ok(request) => next.run(request).await,
         Err(error) => error.into_response(),
     }
 }
 
 async fn validate(request: Request) -> Result<Request, ApiError> {
-    let (parts, body) = request.with_limited_body().into_parts();
-    let content_type = parts
+    let (mut parts, body) = request.with_limited_body().into_parts();
+    if parts
+        .headers
+        .get_all(header::CONTENT_TYPE)
+        .iter()
+        .nth(1)
+        .is_some()
+    {
+        return Err(ApiError::invalid_body());
+    }
+    let media_type = parts
         .headers
         .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
+        .map(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|value| value.parse::<mime::Mime>().ok())
+                .ok_or_else(|| {
+                    ApiError::invalid_body_with_status(StatusCode::UNSUPPORTED_MEDIA_TYPE)
+                })
+        })
+        .transpose()?;
+    let content_type = media_type.as_ref().map_or("", mime::Mime::essence_str);
     if !content_type.is_empty()
         && !matches!(
-            content_type.as_str(),
+            content_type,
             "application/json" | "text/plain" | "multipart/form-data"
         )
     {
@@ -81,17 +104,11 @@ async fn validate(request: Request) -> Result<Request, ApiError> {
         Bytes::from_request(Request::new(body), &()),
     )
     .await
-    .map_err(|_| {
-        ApiError::new(
-            StatusCode::REQUEST_TIMEOUT,
-            "request_body_timeout",
-            "The request body took too long to arrive.",
-        )
-    })?
+    .map_err(|_| read_timeout())?
     .map_err(|error| ApiError::invalid_body_with_status(error.status()))?;
     if content_type == "application/json" {
-        serde_json::from_slice::<serde_json::Value>(&bytes)
-            .map_err(|_| ApiError::invalid_body())?;
+        let value = super::json::ParsedJson::parse(&bytes).map_err(|_| ApiError::invalid_body())?;
+        parts.extensions.insert(value);
     } else if (!bytes.is_empty() || !content_type.is_empty())
         && content_type != "text/plain"
         && content_type != "multipart/form-data"
@@ -101,4 +118,12 @@ async fn validate(request: Request) -> Result<Request, ApiError> {
         ));
     }
     Ok(Request::from_parts(parts, Body::from(bytes)))
+}
+
+fn read_timeout() -> ApiError {
+    ApiError::new(
+        StatusCode::REQUEST_TIMEOUT,
+        "request_body_timeout",
+        "The request body took too long to arrive.",
+    )
 }

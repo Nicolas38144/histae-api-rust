@@ -38,7 +38,7 @@ References: [Valkey licensing](https://valkey.io/topics/introduction/),
 
 Cargo entries follow the lockfile and the licenses declared in the corresponding crate manifests. The review date above refers to the original review.
 
-442 package-version entries are recorded in [THIRD_PARTY_LICENSES.json](THIRD_PARTY_LICENSES.json). These counts include build/test and optional packages and may repeat a package across nested tools. They do not describe the contents of a production artifact.
+441 package-version entries are recorded in [THIRD_PARTY_LICENSES.json](THIRD_PARTY_LICENSES.json). These counts include build/test and optional packages and may repeat a package across nested tools. They do not describe the contents of a production artifact.
 
 | Declared license expression | Entries |
 | --- | ---: |
@@ -67,7 +67,7 @@ Cargo entries follow the lockfile and the licenses declared in the corresponding
 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | 1 |
 | `LGPL-3.0` | 1 |
 | `LGPL-3.0-or-later` | 10 |
-| `MIT` | 109 |
+| `MIT` | 108 |
 | `MIT AND BSD-3-Clause` | 1 |
 | `MIT OR Apache-2.0` | 185 |
 | `MIT OR Apache-2.0 OR LGPL-2.1-or-later` | 2 |

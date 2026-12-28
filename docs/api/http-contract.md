@@ -35,8 +35,8 @@ Les tableaux donnent les **chemins complets**, préfixe `/api` inclus. Seules le
 
 Les corps sont JSON, sauf l’upload photo multipart. Les champs inconnus sont refusés. Dans les tableaux, `?` signifie « facultatif », `A | B` indique les valeurs admises et une liste de noms représente les champs d’un objet, pas un exemple JSON littéral. Une réponse `204` n’a pas de corps.
 
-- Corps JSON : **1 Mio** maximum ; les limites métier peuvent être plus petites.
-- Lecture du corps limitée à **10 secondes** (`408 request_body_timeout`). Par instance, au plus 256 requêtes en traitement et 64 requêtes avec lecture du corps. La saturation retourne `503` avec `Retry-After`.
+- Le corps JSON est limité à **1 Mio** et 16 384 valeurs, objets et tableaux compris. Les clés dupliquées et les corps non vides sur GET ou HEAD sont refusés. Les limites métier peuvent être plus petites.
+- Lecture du corps limitée à **10 secondes** (`408 request_body_timeout`). Par instance, les routes ordinaires admettent 256 requêtes en traitement. Les méthodes autres que GET et HEAD gardent une place jusqu’au retour du gestionnaire. Les capacités sont distinctes pour les corps ordinaires (64), les photos (8), chaque store (4) et les autres callbacks (8 partagées). La saturation retourne `503` avec `Retry-After`.
 - Photos : **500 000 octets** maximum en entrée et après conversion WebP.
 - Dates de naissance : date calendrier stricte `YYYY-MM-DD`, jamais un timestamp.
 - Horodatages : ISO 8601 avec fuseau ; traiter les curseurs comme des chaînes opaques.
@@ -88,7 +88,8 @@ Le client doit interpréter `error.code`, pas le texte de `message`. Aucune stac
 | 400 | Corps, paramètre, curseur ou clé d’idempotence invalide. |
 | 401 | Authentification absente, expirée ou invalide. |
 | 403 | Autorisation, onboarding, consentement ou quota insuffisant. |
-| 404 | Ressource absente ou non accessible au demandeur. |
+| 404 | Route inconnue (`route_not_found`), ressource absente ou non accessible au demandeur. |
+| 405 | Méthode indisponible sur un chemin connu (`method_not_allowed`). L’en-tête `Allow` liste les méthodes de cette route, dont HEAD pour GET. |
 | 409 | Conflit d’état, de version ou d’idempotence. |
 | 410 | Match expiré. |
 | 413 | Taille du fichier ou du corps dépassée. |
@@ -97,9 +98,13 @@ Le client doit interpréter `error.code`, pas le texte de `message`. Aucune stac
 
 Une limite globale par IP s’ajoute aux limites dédiées. Les seuils par défaut indiqués ci-dessous sont configurables. Le dépassement renvoie `rate_limit_exceeded`. Si Valkey est indisponible, la protection bloque les requêtes avec `rate_limit_unavailable`. Les webhooks Apple, Google Play, Sweego et AdMob ont chacun leur propre limite à la place de la limite globale.
 
+La fenêtre fixe commence au premier appel pour chaque clé. Deux rafales peuvent se suivre à la frontière. Le délai `Retry-After` sur dépassement est arrondi à la seconde supérieure, avec un minimum d’une seconde. Un compteur invalide ou une expiration manquante produit un 503. Aucun quota distribué ne bascule vers la mémoire locale. En développement, la mémoire est limitée à 32 partitions de 2 048 clés. Une partition pleine refuse une nouvelle identité sans effacer un compteur actif.
+
 ### Pagination
 
-Sauf indication contraire, `limit` vaut 20, entre 1 et 100. Les collections paginées exposent `next_cursor` : le réutiliser avec les mêmes filtres, jusqu’à `null`. Ne pas le décoder ni le reconstruire avec les dates ou distances arrondies affichées. Le curseur du feed est chiffré, lié à l'utilisateur et expire après 15 minutes ; en cas de `invalid_cursor`, recommencer sans curseur. La rotation de la clé JWT active invalide ces curseurs.
+Sauf indication contraire, `limit` vaut 20, entre 1 et 100. Les collections paginées exposent `next_cursor` : le réutiliser avec les mêmes filtres, jusqu’à `null`. Ne pas le décoder ni le reconstruire avec les dates ou distances arrondies affichées. Le curseur du feed est chiffré, lié à l'utilisateur et expire après 15 minutes ; en cas de `invalid_cursor`, recommencer sans curseur. La rotation JWT laisse ces curseurs valides. Une rotation de la clé de découverte les invalide.
+
+Dans le feed, une page vide avec `next_cursor` non nul indique que la recherche a atteint sa limite avant de pouvoir conclure. Continuer avec ce curseur, même sans profil affiché. Seul un curseur nul indique la fin. Les positions peuvent changer entre deux pages. Dédupliquer les profils par `user_id` côté client.
 
 `offset` est déprécié ; seules les routes qui le mentionnent l’acceptent. Avec un curseur, il doit être nul. Les curseurs évitent les décalages d’offset, mais **ne figent pas un instantané** : un nouveau message, un changement de statut ou de position peut modifier l’ordre ou l’éligibilité pendant le parcours. Dédupliquer les identifiants côté client et rafraîchir la liste si nécessaire.
 
@@ -151,7 +156,7 @@ Pour lier un code à sa demande, envoyer `challenge_bound: true` et conserver en
 
 Le challenge est obligatoire en production. Sans `challenge_bound: true` à l’envoi ou sans `challenge_id` à la vérification, l’API renvoie `400 otp_challenge_required`. En développement et en test, définir `MOBILE_OTP_REQUIRE_CHALLENGE=true` pour reproduire ce comportement.
 
-Le compte de revue Google Play utilise un code réutilisable pour un seul numéro fictif pendant la fenêtre configurée. Son `/send` conserve le délai de renvoi et enregistre une intention sans téléphone chiffré ni SMS/outbox. La première création exige `registration: true` dans la dernière intention encore valide. La date de fin borne aussi les sessions existantes. Les quotas et validations s’appliquent aux comptes de revue. [Accès de revue Google Play](../features/google-play-review.md)
+Le compte de revue Google Play utilise un code réutilisable pour un seul numéro fictif pendant la fenêtre configurée. Chaque connexion de production exige le dernier `challenge_id` valide du numéro, à usage unique. Son `/send` conserve le délai de renvoi et enregistre une intention sans téléphone chiffré ni SMS/outbox. La première création exige `registration: true` dans la dernière intention encore valide. La date de fin borne aussi les sessions existantes. Les quotas et validations s’appliquent aux comptes de revue. [Accès de revue Google Play](../features/google-play-review.md)
 
 Pour une inscription, le client envoie `registration: true`. Les deux parcours répondent de manière générique : un numéro déjà enregistré en inscription, ou inconnu en connexion, ouvre le même écran de code, mais ne reçoit aucun SMS. Aucun renseignement sur l’existence du compte ni sur la livraison n’est exposé par cette route.
 

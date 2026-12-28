@@ -11,9 +11,6 @@ impl SecretString {
     pub fn expose_secret(&self) -> &str {
         &self.0
     }
-    pub(super) fn as_bytes(&self) -> &[u8] {
-        self.0.as_bytes()
-    }
 }
 
 impl fmt::Debug for SecretString {
@@ -290,6 +287,7 @@ pub struct AppConfig {
     pub port: u16,
     pub postgres: PostgresConfig,
     pub jwt: JwtConfig,
+    pub discovery_cursor_key: SecretString,
     pub account_deletion_token_ttl: Duration,
     pub phone: PhoneConfig,
     pub play_review: Option<PlayReviewConfig>,

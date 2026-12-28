@@ -118,6 +118,7 @@ async fn review_sessions_cannot_outlive_the_window_or_a_closed_cycle()
     let database = Database::connect(&local_config()?).await?;
     let tokens = token_service();
     let mut account = NewReviewAccount {
+        challenge_id: None,
         user_id: Uuid::new_v4(),
         phone_hash: format!("review-{}", Uuid::new_v4()),
         encrypted_phone: vec![1, 2, 3],

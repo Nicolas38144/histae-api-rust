@@ -10,7 +10,7 @@ x-monitoring-logging: &monitoring-logging
 services:
   # Séries temporelles persistantes ; limiter aussi la rétention sur disque.
   prometheus:
-    image: prom/prometheus:v3.17.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     logging: *monitoring-logging
     restart: unless-stopped
     command:
@@ -51,7 +51,7 @@ services:
 
   # Groupe les alertes ; le canal de notification est configuré par l'exploitation.
   alertmanager:
-    image: prom/alertmanager:v0.35.1
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
     logging: *monitoring-logging
     restart: unless-stopped
     command:
@@ -80,7 +80,7 @@ services:
 
   # Dashboard privé, authentification obligatoire et mot de passe monté comme secret.
   grafana:
-    image: grafana/grafana:13.4.1
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
     logging: *monitoring-logging
     restart: unless-stopped
     environment:

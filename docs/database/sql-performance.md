@@ -30,8 +30,8 @@ entre positions GPS précises. La réponse publique est réduite à des paliers 
 conserve la précision interne nécessaire au tri et à la pagination.
 
 L’index GiST sur les coordonnées existantes préfiltre la fenêtre avec `ST_DWithin` sur la sphère.
-Le rayon commence à 100 mètres, ou après la distance du curseur, puis double jusqu’à obtenir le lot
-ou atteindre la distance maximale du lecteur. Une marge conservatrice du préfiltre évite les omissions
+Le rayon commence à 100 mètres, ou après la distance du curseur, puis quadruple jusqu’à obtenir le lot
+ou atteindre la distance maximale du lecteur. La septième et dernière tentative couvre toute la distance autorisée. Une marge conservatrice du préfiltre évite les omissions
 liées aux différences de calcul ; la formule Haversine existante et le rayon exact décident de l’éligibilité.
 La requête matérialise les candidats de cette fenêtre et leur distance exacte, puis les trie
 selon `(distance_km, user_id)`. Le curseur et la distance maximale du lecteur sont appliqués à cet ordre.
@@ -50,15 +50,16 @@ aucune décision d’autorisation ou de consentement et ne change pas le chiffre
 
 Les profils détaillés, traits et réponses modérées sont chargés après la sélection de page.
 Pour une page de 20, le service commence avec 21 candidats et augmente les lots si la revérification
-des swipes concurrents en rejette. Le budget maximal de candidats parcourus est conservé et le curseur
-avance au-delà des rejets. Les objets retenus sont déplacés sans clonage supplémentaire.
+des swipes concurrents en rejette. Une page est limitée à six lots, 1 024 candidats renvoyés au service et cinq secondes de sélection, revérification incluse.
+Ces plafonds ne bornent pas les lignes examinées par PostgreSQL. Le délai SQL reste indépendant et une requête peut finir après l’annulation du traitement Rust.
+En cas de budget épuisé, le curseur avance au-delà des rejets. Si une ligne supplémentaire est visible, la reprise se fait après la dernière ligne affichée pour préserver cette ligne supplémentaire.
 Les prérequis du feed sont renvoyés par la sélection PostgreSQL, y compris lorsque sa page est vide,
 ce qui supprime la lecture de readiness séparée sur les requêtes valides. L’authentification continue
 à contrôler compte, famille de session, révocation et onboarding dans sa requête existante.
 En cas d’échec de la sélection fusionnée, une vérification des prérequis conserve les catégories
 d’erreur antérieures ; elle ajoute une lecture uniquement sur ce chemin d’échec.
 La validation d’un swipe garde sa requête ciblée et ses règles de replay des décisions.
-La formule de distance et le curseur chiffré restent compatibles avec les pages existantes.
+La formule de distance reste identique. Pour la première bascule de clé, voir les [secrets de production](../deployment/production-secrets.md#clé-des-curseurs).
 
 Dans le plan PostgreSQL, vérifier la propagation de l’ordre du CTE géographique au parcours de page
 et l’arrêt des jointures détaillées après une page complète. Dans une zone peu éligible, le rayon peut atteindre

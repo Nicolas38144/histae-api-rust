@@ -18,7 +18,7 @@ pub const ACCESS_TOKEN_ISSUER: &str = "histae-api";
 pub const ACCESS_TOKEN_AUDIENCE: &str = "histae-app";
 pub const ACCESS_TOKEN_TYPE: &str = "access";
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct NewRefreshToken {
     pub id: Uuid,
     pub jti: Uuid,
@@ -28,10 +28,22 @@ pub struct NewRefreshToken {
     pub expires_at: OffsetDateTime,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+impl std::fmt::Debug for NewRefreshToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewRefreshToken").finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Eq, PartialEq)]
 pub struct ParsedRefreshToken {
     pub jti: Uuid,
     pub hash: String,
+}
+
+impl std::fmt::Debug for ParsedRefreshToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ParsedRefreshToken").finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

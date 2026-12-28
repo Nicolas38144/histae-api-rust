@@ -435,20 +435,20 @@ impl SweegoWebhookService {
         }
     }
 
-    pub async fn handle(
+    pub(crate) async fn handle(
         &self,
-        body: &[u8],
+        body: crate::http::extract::SignedJson,
         headers: &SweegoWebhookHeaders,
     ) -> Result<(), SweegoWebhookError> {
         if self.provider != SmsProvider::Sweego || self.secret.expose_secret().is_empty() {
             self.metrics.record(WebhookMetric::Disabled);
             return Err(SweegoWebhookError::Disabled);
         }
-        if verify_signature(body, headers, &self.secret, UtcMillis::now()).is_err() {
+        if verify_signature(body.bytes(), headers, &self.secret, UtcMillis::now()).is_err() {
             self.metrics.record(WebhookMetric::InvalidSignature);
             return Err(SweegoWebhookError::InvalidSignature);
         }
-        let value = serde_json::from_slice(body).map_err(|_| {
+        let value = body.into_value().map_err(|_| {
             self.metrics.record(WebhookMetric::InvalidEvent);
             SweegoWebhookError::InvalidEvent
         })?;

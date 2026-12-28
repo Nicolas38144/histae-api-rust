@@ -44,6 +44,7 @@ async fn database() -> TestResult<(Database, TokenService)> {
 
 fn review_account() -> NewReviewAccount {
     NewReviewAccount {
+        challenge_id: None,
         user_id: Uuid::new_v4(),
         phone_hash: format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()),
         encrypted_phone: vec![1, 2, 3],
@@ -65,10 +66,21 @@ async fn signup_intent(
     account: &NewReviewAccount,
     registration: bool,
 ) -> TestResult<Uuid> {
+    Ok(record_intent(database, account, registration, false)
+        .await?
+        .0)
+}
+
+async fn record_intent(
+    database: &Database,
+    account: &NewReviewAccount,
+    registration: bool,
+    challenge_bound: bool,
+) -> TestResult<(Uuid, Option<Uuid>)> {
     let id = Uuid::new_v4();
-    PgOtpRequestStore::new(database.clone())
+    let receipt = PgOtpRequestStore::new(database.clone())
         .record_review(NewOtpRequest {
-            challenge_bound: false,
+            challenge_bound,
             id,
             phone_hash: account.phone_hash.clone(),
             encrypted_phone: Vec::new(),
@@ -78,7 +90,7 @@ async fn signup_intent(
             cooldown: std::time::Duration::from_secs(60),
         })
         .await?;
-    Ok(id)
+    Ok((id, receipt.challenge_id))
 }
 
 async fn remove(database: &Database, phone_hash: &str) -> TestResult {
@@ -333,6 +345,87 @@ async fn expired_signup_intents_cannot_create_a_review_account() -> TestResult {
         assert!(review_sessions(&database).create_review_session(account.clone(), tokens.new_refresh_token()?).await?.is_none());
         Ok(())
     }.await;
+    remove(&database, &account.phone_hash).await?;
+    result
+}
+
+#[tokio::test]
+async fn review_expiring_after_token_creation_rolls_back_registration() -> TestResult {
+    let (database, tokens) = database().await?;
+    let mut account = review_account();
+    let mut token = tokens.new_refresh_token()?;
+    // Model a request admitted just before expiry, then delayed before obtaining
+    // the database lock. No wall-clock sleeps or races in this regression.
+    token.created_at -= time::SignedDuration::minutes(2);
+    account.expires_at = token.created_at + time::SignedDuration::minutes(1);
+    signup_intent(&database, &account, true).await?;
+    let result: TestResult = async {
+        let session = review_sessions(&database)
+            .create_review_session(account.clone(), token)
+            .await?;
+        assert!(session.is_none());
+        let present: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM user_account WHERE phone_number_hash=$1)",
+        )
+        .bind(&account.phone_hash)
+        .fetch_one(database.acquire().await?.as_mut())
+        .await?;
+        assert!(!present);
+        Ok(())
+    }
+    .await;
+    remove(&database, &account.phone_hash).await?;
+    result
+}
+
+#[tokio::test]
+async fn review_challenge_is_bound_to_the_latest_intent_and_consumed_once() -> TestResult {
+    let (database, tokens) = database().await?;
+    let sessions = review_sessions(&database);
+    let mut account = review_account();
+    let result: TestResult = async {
+        let (_, previous) = record_intent(&database, &account, true, true).await?;
+        sqlx::query(
+            "UPDATE mobile_otp_request SET created_at=created_at-INTERVAL '61 seconds',
+            resend_at=resend_at-INTERVAL '61 seconds' WHERE phone_hash=$1",
+        )
+        .bind(&account.phone_hash)
+        .execute(database.acquire().await?.as_mut())
+        .await?;
+        let (intent, challenge) = record_intent(&database, &account, true, true).await?;
+        assert!(challenge.is_some());
+        for wrong in [None, previous, Some(Uuid::new_v4())] {
+            account.challenge_id = wrong;
+            assert!(
+                sessions
+                    .create_review_session(account.clone(), tokens.new_refresh_token()?)
+                    .await?
+                    .is_none()
+            );
+        }
+        account.challenge_id = challenge;
+        let (first, second) = tokio::try_join!(
+            sessions.create_review_session(account.clone(), tokens.new_refresh_token()?),
+            sessions.create_review_session(account.clone(), tokens.new_refresh_token()?)
+        )?;
+        assert_ne!(first.is_some(), second.is_some());
+        assert!(
+            sessions
+                .create_review_session(account.clone(), tokens.new_refresh_token()?)
+                .await?
+                .is_none()
+        );
+        let cooldown: bool = sqlx::query_scalar(
+            "SELECT resend_at>clock_timestamp() AND expires_at<=clock_timestamp()
+             FROM mobile_otp_request WHERE id=$1",
+        )
+        .bind(intent)
+        .fetch_one(database.acquire().await?.as_mut())
+        .await?;
+        assert!(cooldown);
+        Ok(())
+    }
+    .await;
     remove(&database, &account.phone_hash).await?;
     result
 }

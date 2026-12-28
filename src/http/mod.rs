@@ -3,6 +3,7 @@ pub(crate) mod callbacks;
 pub mod error;
 pub mod extract;
 pub mod health;
+mod json;
 pub mod lifecycle;
 pub mod rate_limit;
 pub mod router;

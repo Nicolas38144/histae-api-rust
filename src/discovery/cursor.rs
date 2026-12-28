@@ -31,7 +31,7 @@ impl FeedCursorCodec {
         if secret.expose_secret().len() < 32 {
             return Err(DiscoveryError::Unavailable);
         }
-        // Domain separation: never use the JWT signing key directly for encryption.
+        // Bind the dedicated cursor secret to this protocol version.
         let mut derivation = Hmac::<Sha256>::new_from_slice(secret.expose_secret().as_bytes())
             .map_err(|_| DiscoveryError::Unavailable)?;
         derivation.update(KEY_CONTEXT);

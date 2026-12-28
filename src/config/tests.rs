@@ -316,6 +316,13 @@ fn validates_bounds_and_url_origins() {
 fn accepts_the_complete_production_provider_configuration() {
     let source = base(&[
         ("ENV", "production"),
+        ("PHONE_HASH_KEY", "0123456789abcdef0123456789abcdef"),
+        ("PHONE_ENCRYPTION_KEY", "fedcba9876543210fedcba9876543210"),
+        ("JWT_SECRET", "test-signing-key-with-at-least-32-bytes"),
+        (
+            "DISCOVERY_CURSOR_KEY",
+            "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        ),
         ("MOBILE_OTP_REQUIRE_CHALLENGE", "false"),
         ("POSTGRES_SSLMODE", "require"),
         ("RATE_LIMIT_STORE", "valkey"),
@@ -514,5 +521,90 @@ fn translated_legal_urls_are_validated_and_report_the_actual_document_language()
             .expect_err("unsafe URL");
         assert_eq!(error.variable, "TERMS_OF_SERVICE_URL_EN");
         assert!(!error.to_string().contains(url));
+    }
+}
+
+#[test]
+fn rejects_unbounded_proxy_trust_and_invalid_database_settings() {
+    for value in ["0.0.0.0/0", "::/0", "127.0.0.1,", "not-an-ip"] {
+        assert!(trust_proxy(value, Environment::Production).is_err());
+    }
+    for (name, value) in [
+        ("POSTGRES_SSLMODE", "requre"),
+        ("POSTGRES_STATEMENT_TIMEOUT", "2147483648ms"),
+        ("POSTGRES_IDLE_TRANSACTION_TIMEOUT", "0ms"),
+    ] {
+        assert_eq!(
+            AppConfig::from_source(&base(&[(name, value)]))
+                .unwrap_err()
+                .variable,
+            name
+        );
+    }
+}
+
+#[test]
+fn cursor_keys_must_be_independent_and_production_requires_one() {
+    const KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    const NAME: &str = "DISCOVERY_CURSOR_KEY";
+    let config = AppConfig::from_source(&base(&[(NAME, KEY)])).unwrap();
+    assert_eq!(config.discovery_cursor_key.expose_secret(), KEY);
+    assert!(!format!("{config:?}").contains(KEY));
+    assert_eq!(
+        discovery::cursor_key(
+            &base(&[]),
+            Environment::Production,
+            &config.jwt,
+            &[1; 32],
+            &[2; 32]
+        )
+        .unwrap_err(),
+        ConfigError::missing(NAME)
+    );
+    for overrides in [
+        vec![(NAME, "bad")],
+        vec![(
+            NAME,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )],
+        vec![(NAME, KEY), ("DISCOVERY_CURSOR_KEY_FILE", "/unreadable")],
+        vec![(NAME, KEY), ("JWT_SECRET", KEY)],
+        vec![(NAME, KEY), ("PHONE_HASH_KEY", KEY)],
+        vec![(NAME, KEY), ("PHONE_ENCRYPTION_KEY", KEY)],
+    ] {
+        assert_eq!(
+            AppConfig::from_source(&base(&overrides))
+                .unwrap_err()
+                .variable,
+            NAME
+        );
+    }
+    let path = std::env::temp_dir().join(format!("histae-key-{}", uuid::Uuid::new_v4()));
+    let file = base(&[("DISCOVERY_CURSOR_KEY_FILE", path.to_str().unwrap())]);
+    assert!(AppConfig::from_source(&file).is_err());
+    std::fs::write(&path, format!("{KEY}\n")).unwrap();
+    assert_eq!(
+        AppConfig::from_source(&file)
+            .unwrap()
+            .discovery_cursor_key
+            .expose_secret(),
+        KEY
+    );
+    std::fs::write(&path, format!("{KEY}\nmore")).unwrap();
+    assert!(AppConfig::from_source(&file).is_err());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn rejects_obvious_production_key_placeholders_including_encoded_bytes() {
+    for value in [
+        "00".repeat(32),
+        "ab".repeat(16),
+        "REPLACE_WITH_STRONG_SECRET_BEFORE_DEPLOYMENT".to_owned(),
+    ] {
+        assert_eq!(
+            validation::validate_production_key(&value, "JWT_SECRET"),
+            Err(ConfigError::invalid("JWT_SECRET"))
+        );
     }
 }

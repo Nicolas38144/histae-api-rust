@@ -1,9 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::future::Future;
+use std::hash::{BuildHasher as _, RandomState};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tokio::sync::Mutex;
 
 use axum::http::StatusCode;
 use hmac::{Hmac, KeyInit as _, Mac};
@@ -50,14 +52,24 @@ pub struct RateLimiter {
 
 #[derive(Clone)]
 enum Backend {
-    Memory(Arc<Mutex<MemoryState>>),
+    Memory(Arc<MemoryStore>),
     External(Arc<dyn FixedWindowStore>),
+}
+
+const SHARDS: usize = 32;
+const MAX_ENTRIES_PER_SHARD: usize = 2_048;
+const CLEANUP_BUDGET: usize = 16;
+
+#[derive(Default)]
+struct MemoryStore {
+    hash: RandomState,
+    shards: [Mutex<MemoryState>; SHARDS],
 }
 
 #[derive(Default)]
 struct MemoryState {
-    entries: HashMap<String, MemoryEntry>,
-    operations_since_sweep: u16,
+    entries: HashMap<Arc<str>, MemoryEntry>,
+    expirations: BTreeSet<(Instant, Arc<str>)>,
 }
 
 struct MemoryEntry {
@@ -65,11 +77,78 @@ struct MemoryEntry {
     expires_at: Instant,
 }
 
+impl MemoryStore {
+    async fn increment(
+        &self,
+        key: String,
+        window: Duration,
+    ) -> Result<FixedWindowIncrement, ApiError> {
+        let index = self.hash.hash_one(&key) as usize & (SHARDS - 1);
+        let mut shard = self.shards.get(index).ok_or_else(unavailable)?.lock().await;
+        shard.increment(&key, window, Instant::now())
+    }
+}
+
+impl MemoryState {
+    fn increment(
+        &mut self,
+        key: &str,
+        window: Duration,
+        now: Instant,
+    ) -> Result<FixedWindowIncrement, ApiError> {
+        // Each live key owns exactly one deadline. Never evict a live quota.
+        for _ in 0..CLEANUP_BUDGET {
+            if self.expirations.first().is_none_or(|(end, _)| *end > now) {
+                break;
+            }
+            if let Some((_, expired)) = self.expirations.pop_first() {
+                self.entries.remove(&expired);
+            }
+        }
+        // The requested key may still be in a backlog of simultaneous expirations.
+        if self
+            .entries
+            .get(key)
+            .is_some_and(|entry| entry.expires_at <= now)
+            && let Some((old, entry)) = self.entries.remove_entry(key)
+        {
+            self.expirations.remove(&(entry.expires_at, old));
+        }
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.count = entry.count.checked_add(1).ok_or_else(unavailable)?;
+            let remaining = entry.expires_at.saturating_duration_since(now);
+            return Ok(FixedWindowIncrement {
+                count: entry.count,
+                ttl_millis: i64::try_from(remaining.as_nanos().div_ceil(1_000_000))
+                    .map_err(|_| unavailable())?,
+            });
+        }
+        if self.entries.len() >= MAX_ENTRIES_PER_SHARD {
+            return Err(unavailable());
+        }
+        let expires_at = now.checked_add(window).ok_or_else(unavailable)?;
+        let ttl_millis = i64::try_from(window.as_millis()).map_err(|_| unavailable())?;
+        let key: Arc<str> = Arc::from(key);
+        self.expirations.insert((expires_at, Arc::clone(&key)));
+        self.entries.insert(
+            key,
+            MemoryEntry {
+                count: 1,
+                expires_at,
+            },
+        );
+        Ok(FixedWindowIncrement {
+            count: 1,
+            ttl_millis,
+        })
+    }
+}
+
 impl RateLimiter {
     pub fn memory(key: &SecretString) -> Self {
         Self {
             key: Arc::from(key.expose_secret().as_bytes()),
-            backend: Backend::Memory(Arc::new(Mutex::new(MemoryState::default()))),
+            backend: Backend::Memory(Arc::new(MemoryStore::default())),
         }
     }
 
@@ -92,19 +171,23 @@ impl RateLimiter {
         error_code: &'static str,
     ) -> Result<(), ApiError> {
         let storage_key = self.storage_key(name, identity)?;
-        let retry_after = match &self.backend {
-            Backend::Memory(state) => memory_increment(state, storage_key, policy)?,
-            Backend::External(store) => {
-                let result = store
-                    .increment(&storage_key, policy.window)
-                    .await
-                    .map_err(|_| unavailable())?;
-                (result.count > policy.max).then_some(result.ttl_millis)
-            }
+        let window_ms = i64::try_from(policy.window.as_millis()).map_err(|_| unavailable())?;
+        if window_ms == 0 || !policy.window.subsec_nanos().is_multiple_of(1_000_000) {
+            return Err(unavailable());
+        }
+        let result = match &self.backend {
+            Backend::Memory(store) => store.increment(storage_key, policy.window).await?,
+            Backend::External(store) => store
+                .increment(&storage_key, policy.window)
+                .await
+                .map_err(|_| unavailable())?,
         };
-        if let Some(milliseconds) = retry_after {
-            let positive = milliseconds.max(1) as u64;
-            let seconds = positive.div_ceil(1_000).max(1);
+        // Negative PTTL means missing key or missing expiry. Zero is the final millisecond.
+        if result.count == 0 || result.ttl_millis < 0 {
+            return Err(unavailable());
+        }
+        if result.count > policy.max {
+            let seconds = (result.ttl_millis as u64).div_ceil(1_000).max(1);
             return Err(ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 error_code,
@@ -128,42 +211,6 @@ impl RateLimiter {
         }
         Ok(format!("histae:rate-limit:{name}:{hex}"))
     }
-}
-
-fn memory_increment(
-    state: &Mutex<MemoryState>,
-    key: String,
-    policy: &LimitPolicy,
-) -> Result<Option<i64>, ApiError> {
-    let now = Instant::now();
-    let mut state = state.lock().map_err(|_| unavailable())?;
-    state.operations_since_sweep = state
-        .operations_since_sweep
-        .checked_add(1)
-        .ok_or_else(unavailable)?;
-    if state.operations_since_sweep >= 256 {
-        state.operations_since_sweep = 0;
-        state.entries.retain(|_, entry| entry.expires_at > now);
-    }
-    let expires_at = now.checked_add(policy.window).ok_or_else(unavailable)?;
-    let entry = state.entries.entry(key).or_insert_with(|| MemoryEntry {
-        count: 0,
-        expires_at,
-    });
-    if now >= entry.expires_at {
-        *entry = MemoryEntry {
-            count: 0,
-            expires_at,
-        };
-    }
-    entry.count = entry.count.saturating_add(1);
-    if entry.count <= policy.max {
-        return Ok(None);
-    }
-    let remaining = entry.expires_at.saturating_duration_since(now);
-    Ok(Some(
-        i64::try_from(remaining.as_millis()).unwrap_or(i64::MAX),
-    ))
 }
 
 fn unavailable() -> ApiError {
@@ -211,6 +258,54 @@ mod tests {
             .expect_err("second request must be limited");
         assert_eq!(error.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(error.code(), "message_rate_limit_exceeded");
+    }
+
+    #[test]
+    fn saturation_never_evicts_active_quotas_and_expiry_is_bounded() {
+        let mut state = MemoryState::default();
+        let now = Instant::now();
+        let window = Duration::from_secs(2);
+        for id in 0..MAX_ENTRIES_PER_SHARD {
+            state.increment(&id.to_string(), window, now).unwrap();
+        }
+        assert_eq!(
+            state.increment("new", window, now).unwrap_err(),
+            unavailable()
+        );
+        let next = state
+            .increment("0", window, now + Duration::from_micros(1))
+            .unwrap();
+        assert_eq!((next.count, next.ttl_millis), (2, 2000));
+        let reset = state.increment("999", window, now + window).unwrap();
+        assert_eq!(reset.count, 1);
+        assert_eq!(state.entries.len(), MAX_ENTRIES_PER_SHARD - CLEANUP_BUDGET);
+        assert_eq!(state.expirations.len(), state.entries.len());
+    }
+
+    #[tokio::test]
+    async fn concurrent_callers_share_the_same_counter() {
+        let limiter = RateLimiter::memory(&key());
+        let mut calls = tokio::task::JoinSet::new();
+        for _ in 0..32 {
+            let limiter = limiter.clone();
+            calls.spawn(async move {
+                let policy = LimitPolicy {
+                    max: 3,
+                    window: Duration::from_secs(60),
+                };
+                limiter
+                    .enforce("messages", "same", &policy, "limited")
+                    .await
+            });
+        }
+        let mut accepted = 0;
+        while let Some(call) = calls.join_next().await {
+            match call.unwrap() {
+                Ok(()) => accepted += 1,
+                Err(error) => assert_eq!(error.status(), StatusCode::TOO_MANY_REQUESTS),
+            }
+        }
+        assert_eq!(accepted, 3);
     }
 
     #[test]

@@ -619,7 +619,11 @@ fn fixture_with_options(otp_limit: u64, review_enabled: bool, require_challenge:
         auth,
         SecretString::new("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".to_owned()),
     )
-    .with_play_review(review_enabled.then(review_config), hash_key.clone());
+    .with_play_review(
+        review_enabled.then(review_config),
+        hash_key.clone(),
+        Arc::new(histae_api_rust::shared::clock::SystemClock),
+    );
     let limiter = RateLimiter::memory(&hash_key);
     let otp_policy = LimitPolicy {
         max: otp_limit,

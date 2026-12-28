@@ -223,9 +223,13 @@ async fn expired_banned_and_deleted_accounts_cannot_use_website_privacy() -> Tes
             "UPDATE user_account SET deleted_at=clock_timestamp() WHERE user_id=$1",
         ] {
             sqlx::query(query).bind(f.user).execute(&mut *f.db.acquire().await?).await?;
-            for (method,path) in [("GET","/api/web/account/session"),("POST","/api/web/privacy/deletion-token"),("DELETE","/api/web/privacy/data")] {
-                let (status, _, _) = f.send(f.request(method,path,Some(&f.cookie),"{}")).await?;
-                assert_eq!(status, StatusCode::UNAUTHORIZED);
+            for (method, path, body) in [
+                ("GET", "/api/web/account/session", ""),
+                ("POST", "/api/web/privacy/deletion-token", "{}"),
+                ("DELETE", "/api/web/privacy/data", "{}"),
+            ] {
+                let (status, _, _) = f.send(f.request(method, path, Some(&f.cookie), body)).await?;
+                assert_eq!(status, StatusCode::UNAUTHORIZED, "{method} {path}");
             }
             sqlx::query("UPDATE web_account_session SET expires_at=clock_timestamp()+INTERVAL '30 minutes' WHERE user_id=$1").bind(f.user).execute(&mut *f.db.acquire().await?).await?;
             sqlx::query("UPDATE user_account SET is_banned=false WHERE user_id=$1").bind(f.user).execute(&mut *f.db.acquire().await?).await?;

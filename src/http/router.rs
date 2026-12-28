@@ -1,16 +1,14 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::handler::Handler;
-use axum::http::{HeaderName, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware;
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Router};
 use tower::ServiceBuilder;
-use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::config::{Environment, LimitPolicy, TrustProxy};
 
@@ -78,8 +76,7 @@ impl HttpState {
         let cors_origins = cors_origins
             .iter()
             .map(|origin| {
-                // AllowOrigin::list panics on a wildcard. Never broaden the
-                // configured list to all origins on a configuration error.
+                // CORS must use explicit origins.
                 if origin.trim() == "*" {
                     return Err(HttpBuildError::InvalidCorsOrigin);
                 }
@@ -143,43 +140,15 @@ pub fn build_router(routes: Router<HttpState>, state: HttpState) -> Router {
     } else {
         routes
     };
-    let fallback = not_found.layer(common_layers);
-    let mut router = routes
-        .fallback(fallback.clone())
-        .method_not_allowed_fallback(fallback);
-    if !cors_origins.is_empty() {
-        let cors_state = CorsResponseState {
-            origins: Arc::clone(&cors_origins),
-        };
-        let cors = CorsLayer::new()
-            .allow_origin(AllowOrigin::list(cors_origins.iter().cloned()))
-            .allow_methods([
-                Method::GET,
-                Method::POST,
-                Method::PUT,
-                Method::PATCH,
-                Method::DELETE,
-                Method::OPTIONS,
-            ])
-            .allow_headers([
-                const { HeaderName::from_static("accept-language") },
-                const { HeaderName::from_static("authorization") },
-                const { HeaderName::from_static("content-type") },
-                const { HeaderName::from_static("idempotency-key") },
-                const { HeaderName::from_static("x-request-id") },
-            ])
-            .expose_headers([
-                const { HeaderName::from_static("retry-after") },
-                const { HeaderName::from_static("x-request-id") },
-            ])
-            .max_age(Duration::from_secs(600));
-        router = router.layer(cors);
-        router = router.layer(middleware::from_fn_with_state(
-            cors_state,
-            normalize_cors_response,
-        ));
+    let router = routes
+        .fallback(not_found.layer(common_layers.clone()))
+        .method_not_allowed_fallback(method_not_allowed.layer(common_layers));
+    if cors_origins.is_empty() {
+        return router.with_state(state);
     }
-    router.with_state(state)
+    router
+        .layer(middleware::from_fn_with_state(cors_origins, cors_response))
+        .with_state(state)
 }
 
 async fn ready(
@@ -192,33 +161,38 @@ async fn not_found() -> Response {
     ApiError::route_not_found().into_response()
 }
 
-#[derive(Clone)]
-struct CorsResponseState {
-    origins: Arc<[HeaderValue]>,
+// Axum computes Allow from the registered MethodRouter, including implicit HEAD.
+async fn method_not_allowed() -> Response {
+    ApiError::new(
+        StatusCode::METHOD_NOT_ALLOWED,
+        "method_not_allowed",
+        "This method is not allowed for this route.",
+    )
+    .into_response()
 }
 
-async fn normalize_cors_response(
-    State(state): State<CorsResponseState>,
+async fn cors_response(
+    State(origins): State<Arc<[HeaderValue]>>,
     request: Request,
     next: Next,
 ) -> Response {
+    let mut values = request.headers().get_all(header::ORIGIN).iter();
+    let origin = values
+        .next()
+        .filter(|value| values.next().is_none() && origins.contains(value))
+        .cloned();
     let has_origin = request.headers().contains_key(header::ORIGIN);
-    let is_preflight = request.method() == Method::OPTIONS
+    let preflight = request.method() == Method::OPTIONS
         && has_origin
         && request
             .headers()
             .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD);
-    if is_preflight {
+    let mut response = if preflight {
         let mut response = StatusCode::NO_CONTENT.into_response();
         let headers = response.headers_mut();
-        headers.insert(header::VARY, const { HeaderValue::from_static("Origin") });
-        headers.insert(
-            header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            const { HeaderValue::from_static("Retry-After, X-Request-ID") },
-        );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
-            const { HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS") },
+            const { HeaderValue::from_static("GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS") },
         );
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
@@ -232,26 +206,20 @@ async fn normalize_cors_response(
             header::ACCESS_CONTROL_MAX_AGE,
             const { HeaderValue::from_static("600") },
         );
-        if let Some(origin) = request.headers().get(header::ORIGIN)
-            && state.origins.iter().any(|allowed| allowed == origin)
-        {
-            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
-        }
-        return response;
-    }
-
-    let mut response = next.run(request).await;
+        response
+    } else {
+        next.run(request).await
+    };
+    let headers = response.headers_mut();
+    headers.append(header::VARY, const { HeaderValue::from_static("Origin") });
     if has_origin {
-        let vary = if response.headers().contains_key(header::CONTENT_LANGUAGE) {
-            const { HeaderValue::from_static("Origin, Accept-Language") }
-        } else {
-            const { HeaderValue::from_static("Origin") }
-        };
-        response.headers_mut().insert(header::VARY, vary);
-        response.headers_mut().insert(
+        headers.insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
             const { HeaderValue::from_static("Retry-After, X-Request-ID") },
         );
+    }
+    if let Some(origin) = origin {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     }
     response
 }

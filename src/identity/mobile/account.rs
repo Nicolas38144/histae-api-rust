@@ -195,9 +195,11 @@ impl MobileLoginService {
         mut self,
         config: Option<PlayReviewConfig>,
         hash_key: SecretString,
+        clock: Arc<dyn crate::shared::clock::Clock>,
     ) -> Self {
-        self.review = config
-            .map(|config| PlayReviewAccess::new(config, hash_key, self.encryption_key.clone()));
+        self.review = config.map(|config| {
+            PlayReviewAccess::new(config, hash_key, self.encryption_key.clone(), clock)
+        });
         self
     }
 
@@ -218,7 +220,7 @@ impl MobileLoginService {
             .as_ref()
             .filter(|review| review.matches_phone(phone))
         {
-            let account = review.authorize(phone, code)?;
+            let account = review.authorize(phone, code, challenge)?;
             return self
                 .authentication
                 .issue_review_token_pair(account)

@@ -316,6 +316,14 @@ impl SwipeStore for FakeSwipes {
     }
 }
 
+fn cursor_codec() -> FeedCursorCodec {
+    FeedCursorCodec::new(
+        &SecretString::new("cursor-key-for-discovery-tests".repeat(2)),
+        Arc::new(SystemClock),
+    )
+    .expect("cursor codec")
+}
+
 fn jwt_config() -> JwtConfig {
     let secret = SecretString::new("jwt-signing-secret-0123456789abcdef".to_owned());
     JwtConfig {
@@ -386,7 +394,7 @@ fn app_with_feed_ads(
             ..swipes
         }),
         Arc::new(NoopMatchEventPublisher),
-        FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
+        cursor_codec(),
     );
     let mut discovery_state =
         DiscoveryHttpState::new(service, limiter.clone(), policy.clone(), policy.clone());
@@ -725,7 +733,7 @@ async fn adaptive_feed_refills_after_concurrent_swipes_without_skipping_pages() 
         }),
         Arc::new(swipes),
         Arc::new(NoopMatchEventPublisher),
-        FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
+        cursor_codec(),
     );
     let mut cursor = None;
     let mut actual = Vec::new();
@@ -760,7 +768,7 @@ async fn unready_feed_keeps_precedence_over_an_invalid_cursor() {
         }),
         Arc::new(FakeSwipes::default()),
         Arc::new(NoopMatchEventPublisher),
-        FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
+        cursor_codec(),
     );
     assert_eq!(
         service.feed(user_id(), 20, Some("invalid")).await,
@@ -828,7 +836,7 @@ async fn combined_feed_preserves_readiness_and_candidate_failure_categories() {
             Arc::new(FailedCombinedRepository { readiness_failed }),
             Arc::new(FakeSwipes::default()),
             Arc::new(NoopMatchEventPublisher),
-            FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor"),
+            cursor_codec(),
         );
         assert_eq!(service.feed(user_id(), 20, None).await, Err(expected));
     }
@@ -852,7 +860,7 @@ async fn identical_like_replay_recovers_after_match_creation_failure() {
         }),
         Arc::new(swipes.clone()),
         Arc::new(NoopMatchEventPublisher),
-        FeedCursorCodec::new(&jwt_config().secret, Arc::new(SystemClock)).expect("cursor codec"),
+        cursor_codec(),
     );
 
     let first = service
@@ -1017,5 +1025,83 @@ async fn discovery_pause_is_authenticated_persistent_and_blocks_new_discovery() 
     assert_eq!(
         json_response(response).await["profiles"][0]["user_id"],
         target.to_string()
+    );
+}
+
+fn bounded_feed(rows: Vec<DiscoveryCandidateRow>, swipes: FakeSwipes) -> DiscoveryService {
+    DiscoveryService::new(
+        Arc::new(FakeRepository {
+            paused: Arc::new(AtomicBool::new(false)),
+            ready: true,
+            candidates: rows,
+        }),
+        Arc::new(swipes),
+        Arc::new(NoopMatchEventPublisher),
+        cursor_codec(),
+    )
+}
+
+#[tokio::test]
+async fn empty_bounded_page_resumes_after_the_last_excluded_candidate() {
+    // Limit one exhausts six batches (2, 4, 8, 16, 32, 50). Limit 100
+    // reaches the candidate cap before the batch cap.
+    for (limit, excluded) in [(1, 112), (100, 1024)] {
+        let rows: Vec<_> = (0..=excluded)
+            .map(|i| candidate(Uuid::new_v4(), 1.0 + f64::from(i) * 0.001))
+            .collect();
+        let swipes = FakeSwipes::default();
+        for row in &rows[..excluded as usize] {
+            swipes
+                .rows
+                .lock()
+                .unwrap()
+                .insert((user_id(), row.user_id), SwipeDecision::Pass);
+        }
+        let last = rows[excluded as usize].user_id;
+        let boundary = rows[excluded as usize - 1].user_id;
+        let service = bounded_feed(rows, swipes);
+        let first = service.feed(user_id(), limit, None).await.unwrap();
+        assert!(first.profiles.is_empty());
+        let cursor = first.next_cursor.expect("scan budget exhausted");
+        assert_eq!(
+            cursor_codec()
+                .decode(user_id(), Some(&cursor))
+                .unwrap()
+                .unwrap()
+                .id,
+            boundary
+        );
+        let next = service.feed(user_id(), limit, Some(&cursor)).await.unwrap();
+        assert_eq!(next.profiles.len(), 1);
+        assert_eq!(next.profiles[0].user_id, last);
+        assert!(next.next_cursor.is_none());
+    }
+}
+
+#[tokio::test]
+async fn moving_rows_do_not_repeat_and_non_progressing_batches_are_rejected() {
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let service = bounded_feed(
+        vec![
+            candidate(first, 1.0),
+            candidate(first, 1.5),
+            candidate(second, 2.0),
+        ],
+        FakeSwipes::default(),
+    );
+    let page = service.feed(user_id(), 1, None).await.unwrap();
+    assert_eq!(page.profiles[0].user_id, first);
+    let cursor = page.next_cursor.unwrap();
+    let page = service.feed(user_id(), 1, Some(&cursor)).await.unwrap();
+    assert_eq!(page.profiles[0].user_id, second);
+    assert!(page.next_cursor.is_none());
+    let service = bounded_feed(
+        vec![candidate(first, 1.0), candidate(first, 1.0)],
+        FakeSwipes::default(),
+    );
+    assert_eq!(
+        service.feed(user_id(), 1, None).await,
+        Err(DiscoveryError::Unavailable)
     );
 }

@@ -16,7 +16,11 @@ pub(super) fn load(
         user: source.required("POSTGRES_USER")?,
         password: SecretString::new(source.required("POSTGRES_PASSWORD")?),
         database: source.required("POSTGRES_DB")?,
-        tls: source.or("POSTGRES_SSLMODE", "disable")? != "disable",
+        tls: match source.or("POSTGRES_SSLMODE", "disable")?.as_str() {
+            "disable" => false,
+            "require" | "verify-ca" | "verify-full" => true,
+            _ => return Err(ConfigError::invalid("POSTGRES_SSLMODE")),
+        },
         max_connections: integer(
             &source.or("POSTGRES_POOL_MAX", "20")?,
             "POSTGRES_POOL_MAX",
@@ -49,5 +53,17 @@ pub(super) fn load(
         return Err(ConfigError::invalid("POSTGRES_SSLMODE"));
     }
 
+    // PostgreSQL represents these GUCs as signed 32-bit milliseconds.
+    for (name, value) in [
+        ("POSTGRES_STATEMENT_TIMEOUT", postgres.statement_timeout),
+        (
+            "POSTGRES_IDLE_TRANSACTION_TIMEOUT",
+            postgres.idle_transaction_timeout,
+        ),
+    ] {
+        if i32::try_from(value.as_millis()).is_err() {
+            return Err(ConfigError::invalid(name));
+        }
+    }
     Ok(postgres)
 }

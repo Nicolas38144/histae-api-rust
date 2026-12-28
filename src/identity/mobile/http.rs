@@ -1,6 +1,6 @@
+use crate::http::extract::SignedJson;
 use crate::localization::http::Locale;
 use crate::shared::validation::uuid_all;
-use axum::body::Bytes;
 use axum::extract::{Extension, FromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, StatusCode, header};
@@ -293,7 +293,7 @@ async fn sweego_webhook(
     Extension(state): Extension<SweegoHttpState>,
     Extension(ClientIp(client_ip)): Extension<ClientIp>,
     headers: HeaderMap,
-    body: Bytes,
+    body: SignedJson,
 ) -> Result<Json<WebhookResponse>, ApiError> {
     state
         .limiter
@@ -317,7 +317,7 @@ async fn sweego_webhook(
     };
     state
         .webhooks
-        .handle(&body, &webhook_headers)
+        .handle(body, &webhook_headers)
         .await
         .map_err(sweego_error)?;
     Ok(Json(WebhookResponse { received: true }))

@@ -37,6 +37,21 @@ async fn converts_a_photo_through_the_private_worker_socket()
             }
         })
         .await?;
+        // A trickle of bytes keeps an idle timeout alive. The absolute deadline
+        // must close that connection and free the only slot for a real upload.
+        use tokio::io::AsyncWriteExt as _;
+        let mut slow = tokio::net::UnixStream::connect(&socket).await?;
+        slow.write_all(b"POST /jpeg HTTP/1.1\r\nHost: local\r\nContent-Length: 100\r\n\r\na")
+            .await?;
+        tokio::time::timeout(Duration::from_secs(8), async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if slow.write_all(b"a").await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await?;
         let body = include_bytes!("fixtures/photos/sample.jpg");
         let codec = PhotoCodec::with_socket(&socket)?;
         let image = codec

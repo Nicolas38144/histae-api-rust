@@ -124,7 +124,11 @@ impl RedisService {
         window: Duration,
     ) -> Result<FixedWindowIncrement, RedisError> {
         let inner = self.inner()?;
-        let window_millis = u64::try_from(window.as_millis()).unwrap_or(u64::MAX);
+        let window_millis =
+            i64::try_from(window.as_millis()).map_err(|_| RedisError::InvalidConfiguration)?;
+        if window_millis == 0 || !window.subsec_nanos().is_multiple_of(1_000_000) {
+            return Err(RedisError::InvalidConfiguration);
+        }
         let mut manager = inner.manager.clone();
         let (count, _, ttl_millis): (u64, bool, i64) = command_with_timeout(inner, async move {
             // NX assigns a deadline once without extending the current window.

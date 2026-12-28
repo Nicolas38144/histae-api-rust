@@ -360,8 +360,8 @@ impl OutboxConfig {
         postgres.application_name = "histae-outbox";
         let encryption_key = source.required("PHONE_ENCRYPTION_KEY")?;
         let hash_key = source.required("PHONE_HASH_KEY")?;
-        if phone_key_bytes(&encryption_key, "PHONE_ENCRYPTION_KEY")?
-            == phone_key_bytes(&hash_key, "PHONE_HASH_KEY")?
+        if phone_key_bytes(&encryption_key, "PHONE_ENCRYPTION_KEY", environment)?
+            == phone_key_bytes(&hash_key, "PHONE_HASH_KEY", environment)?
         {
             return Err(ConfigError::conflict("PHONE_KEYS"));
         }
@@ -426,7 +426,7 @@ impl MigrationConfig {
         let mut postgres = super::database::load(&source, environment)?;
         postgres.application_name = "histae-migrate";
         let key = source.required("PHONE_HASH_KEY")?;
-        phone_key_bytes(&key, "PHONE_HASH_KEY")?;
+        phone_key_bytes(&key, "PHONE_HASH_KEY", environment)?;
         Ok(Self {
             postgres,
             phone_hash_key: SecretString::new(key),

@@ -1,5 +1,7 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde::Serialize;
 use uuid::Uuid;
@@ -15,7 +17,9 @@ use crate::matches::domain::PublicMatch;
 use crate::matches::service::{MatchError, MatchEventPublisher};
 use crate::shared::datetime::wire_millis;
 
-const MAX_FEED_BATCHES: usize = 20;
+const MAX_FEED_BATCHES: usize = 6;
+const MAX_FEED_CANDIDATES: usize = 1_024;
+const FEED_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiscoveryError {
@@ -132,6 +136,17 @@ impl DiscoveryService {
         if !(1..=100).contains(&limit) {
             return Err(DiscoveryError::InvalidFeedRequest);
         }
+        tokio::time::timeout(FEED_TIMEOUT, self.select_page(user_id, limit, raw_cursor))
+            .await
+            .map_err(|_| DiscoveryError::Unavailable)?
+    }
+
+    async fn select_page(
+        &self,
+        user_id: Uuid,
+        limit: u32,
+        raw_cursor: Option<&str>,
+    ) -> Result<FeedPage, DiscoveryError> {
         let mut cursor = match self.cursors.decode(user_id, raw_cursor) {
             Ok(cursor) => cursor,
             Err(error) => {
@@ -140,25 +155,17 @@ impl DiscoveryService {
                 return Err(error);
             }
         };
-        let mut visible = Vec::new();
-        let mut batch_size = limit
-            .checked_add(1)
-            .ok_or(DiscoveryError::InvalidFeedRequest)?;
-        let maximum_batch = 50_u32.max(
-            batch_size
-                .checked_mul(4)
-                .ok_or(DiscoveryError::InvalidFeedRequest)?,
-        );
-        let mut remaining_scan = (maximum_batch as usize)
-            .checked_mul(MAX_FEED_BATCHES)
-            .ok_or(DiscoveryError::InvalidFeedRequest)?;
-        let mut database_exhausted = false;
-
-        while remaining_scan > 0 {
-            if visible.len() > limit as usize {
+        let mut seen: HashSet<Uuid> = cursor.iter().map(|position| position.id).collect();
+        let mut visible = Vec::with_capacity((limit as usize).saturating_add(1));
+        let mut batch_size = limit.saturating_add(1);
+        let maximum_batch = 50_u32.max(batch_size.saturating_mul(4));
+        let mut remaining = MAX_FEED_CANDIDATES;
+        let mut exhausted = false;
+        for _ in 0..MAX_FEED_BATCHES {
+            if remaining == 0 || visible.len() > limit as usize {
                 break;
             }
-            let requested = batch_size.min(remaining_scan as u32);
+            let requested = batch_size.min(remaining as u32);
             let batch = match self.repository.feed_batch(user_id, requested, cursor).await {
                 Ok(batch) => batch,
                 Err(_) => {
@@ -171,63 +178,69 @@ impl DiscoveryService {
             if !batch.ready {
                 return Err(DiscoveryError::NotReady);
             }
-            let candidates = batch.candidates;
-            if candidates.is_empty() {
-                database_exhausted = true;
-                break;
+            let count = batch.candidates.len();
+            if count > requested as usize {
+                return Err(DiscoveryError::Unavailable);
             }
-            let ids = candidates
-                .iter()
-                .map(|candidate| candidate.user_id)
-                .collect();
-            // PostgreSQL also excludes swipes before pagination. Recheck here to
-            // catch a decision committed after that query and support other stores.
-            let swiped = self
-                .swipes
-                .swiped_target_ids(user_id, ids)
-                .await
-                .map_err(|_| DiscoveryError::Unavailable)?;
-            let count = candidates.len();
-            remaining_scan = remaining_scan.saturating_sub(count);
-            if let Some(last) = candidates.last() {
+            remaining = remaining.saturating_sub(count);
+            exhausted = count < requested as usize;
+            let mut candidates = Vec::with_capacity(count);
+            for row in batch.candidates {
+                if !row.distance_km.is_finite()
+                    || row.distance_km < 0.0
+                    || cursor.is_some_and(|last| {
+                        (row.distance_km, row.user_id) <= (last.distance_km, last.id)
+                    })
+                {
+                    return Err(DiscoveryError::Unavailable);
+                }
                 cursor = Some(DiscoveryCursor {
-                    distance_km: last.distance_km,
-                    id: last.user_id,
+                    distance_km: row.distance_km,
+                    id: row.user_id,
                 });
+                // A position change may move a previously seen profile past the boundary.
+                if seen.insert(row.user_id) {
+                    candidates.push(row);
+                }
             }
-            visible.extend(
-                candidates
-                    .into_iter()
-                    .filter(|candidate| !swiped.contains(&candidate.user_id)),
-            );
-            if count < requested as usize {
-                database_exhausted = true;
+            if !candidates.is_empty() {
+                // SQL filters the snapshot. Keep the second read for intervening swipes.
+                let ids = candidates.iter().map(|row| row.user_id).collect();
+                let swiped = self
+                    .swipes
+                    .swiped_target_ids(user_id, ids)
+                    .await
+                    .map_err(|_| DiscoveryError::Unavailable)?;
+                visible.extend(
+                    candidates
+                        .into_iter()
+                        .filter(|row| !swiped.contains(&row.user_id)),
+                );
+            }
+            if exhausted {
                 break;
             }
             batch_size = batch_size.saturating_mul(2).min(maximum_batch);
         }
 
-        let has_more = visible.len() > limit as usize || !database_exhausted;
-        let page: Vec<_> = visible.into_iter().take(limit as usize).collect();
-        let next_cursor = if has_more {
-            if let Some(last) = page.last() {
-                Some(self.cursors.encode(
-                    user_id,
-                    DiscoveryCursor {
-                        distance_km: last.distance_km,
-                        id: last.user_id,
-                    },
-                )?)
-            } else {
-                cursor
-                    .map(|value| self.cursors.encode(user_id, value))
-                    .transpose()?
-            }
-        } else {
+        // Do not skip the lookahead row. If only excluded rows remain when the
+        // scan budget runs out, resume after the last examined candidate.
+        let resume = if visible.len() > limit as usize {
+            visible.truncate(limit as usize);
+            visible.last().map(|row| DiscoveryCursor {
+                distance_km: row.distance_km,
+                id: row.user_id,
+            })
+        } else if exhausted {
             None
+        } else {
+            cursor
         };
+        let next_cursor = resume
+            .map(|value| self.cursors.encode(user_id, value))
+            .transpose()?;
         Ok(FeedPage {
-            profiles: page.into_iter().map(FeedCandidate::from).collect(),
+            profiles: visible.into_iter().map(FeedCandidate::from).collect(),
             next_cursor,
         })
     }

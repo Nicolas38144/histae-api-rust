@@ -33,8 +33,9 @@ const server = createServer(async (request, response) => {
   if (!Number.isSafeInteger(length) || length <= 0) return reply(422);
   if (length > limit) return reply(413);
   busy = true;
+  // Bound total input time even when chunks keep the socket active.
+  const readDeadline = setTimeout(() => request.destroy(), 5_000);
   try {
-    request.setTimeout(5_000, () => request.destroy());
     const chunks = [];
     let size = 0;
     for await (const chunk of request) {
@@ -43,7 +44,8 @@ const server = createServer(async (request, response) => {
       chunks.push(chunk);
     }
     if (size !== length) return reply(422);
-    request.setTimeout(0);
+    clearTimeout(readDeadline);
+    if (response.destroyed) return;
     await new Promise(resolve => {
       const child = execFile(process.execPath, [path.join(__dirname, 'photo-codec-runner.cjs'), filename, 'application/octet-stream'], {
         cwd: path.join(__dirname, 'photo-codec'), env: {}, encoding: 'buffer',
@@ -64,6 +66,7 @@ const server = createServer(async (request, response) => {
   } catch {
     if (!response.destroyed) reply(503);
   } finally {
+    clearTimeout(readDeadline);
     busy = false;
   }
 });

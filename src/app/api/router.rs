@@ -130,7 +130,11 @@ impl ApiResources {
             mobile_service,
             config.phone.encryption_key.clone(),
         )
-        .with_play_review(config.play_review.clone(), config.phone.hash_key.clone());
+        .with_play_review(
+            config.play_review.clone(),
+            config.phone.hash_key.clone(),
+            Arc::clone(&clock),
+        );
         let sweego_webhook = SweegoWebhookService::new(
             &config.sms,
             otp_repository.clone(),
@@ -207,7 +211,7 @@ impl ApiResources {
                     .with_location_policy(config.location),
             ),
             match_events,
-            FeedCursorCodec::new(&config.jwt.secret, Arc::clone(&clock))
+            FeedCursorCodec::new(&config.discovery_cursor_key, Arc::clone(&clock))
                 .map_err(|_| "discovery_invalid_cursor_configuration")?,
         );
 

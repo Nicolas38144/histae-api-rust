@@ -116,12 +116,10 @@ impl AppConfig {
         }
         let encryption_raw = source.required("PHONE_ENCRYPTION_KEY")?;
         let hash_raw = source.required("PHONE_HASH_KEY")?;
-        let encryption_bytes = phone_key_bytes(&encryption_raw, "PHONE_ENCRYPTION_KEY")?;
-        let hash_bytes = phone_key_bytes(&hash_raw, "PHONE_HASH_KEY")?;
-        if encryption_bytes == hash_bytes
-            || encryption_bytes.as_slice() == jwt_raw.as_bytes()
-            || hash_bytes.as_slice() == jwt_raw.as_bytes()
-        {
+        let encryption_bytes =
+            phone_key_bytes(&encryption_raw, "PHONE_ENCRYPTION_KEY", environment)?;
+        let hash_bytes = phone_key_bytes(&hash_raw, "PHONE_HASH_KEY", environment)?;
+        if encryption_bytes == hash_bytes {
             return Err(ConfigError::conflict("JWT_PHONE_KEYS"));
         }
 
@@ -149,10 +147,20 @@ impl AppConfig {
             &jwt_raw,
             &source.or("JWT_PREVIOUS_KEYS", "{}")?,
         )?;
-        if verification_keys
-            .values()
-            .any(|key| key.as_bytes() == encryption_bytes || key.as_bytes() == hash_bytes)
-        {
+        if environment == Environment::Production {
+            for (kid, key) in &verification_keys {
+                let name = if kid == &active_kid {
+                    "JWT_SECRET"
+                } else {
+                    "JWT_PREVIOUS_KEYS"
+                };
+                validate_production_key(key.expose_secret(), name)?;
+            }
+        }
+        if verification_keys.values().any(|key| {
+            crate::shared::validation::phone_key(key.expose_secret())
+                .is_some_and(|bytes| bytes == encryption_bytes || bytes == hash_bytes)
+        }) {
             return Err(ConfigError::conflict("JWT_PHONE_KEYS"));
         }
         let jwt = JwtConfig {
@@ -162,6 +170,13 @@ impl AppConfig {
             access_ttl,
             refresh_ttl,
         };
+        let discovery_cursor_key = super::discovery::cursor_key(
+            source,
+            environment,
+            &jwt,
+            &encryption_bytes,
+            &hash_bytes,
+        )?;
         let account_deletion_token_ttl = duration(
             &source.or("ACCOUNT_DELETION_TOKEN_TTL", "10m")?,
             "ACCOUNT_DELETION_TOKEN_TTL",
@@ -208,6 +223,14 @@ impl AppConfig {
             return Err(ConfigError::invalid("METRICS_HOST"));
         }
         let metrics_token = source.or("METRICS_TOKEN", "")?;
+        if metrics_enabled
+            && metrics_token.eq_ignore_ascii_case(discovery_cursor_key.expose_secret())
+        {
+            return Err(ConfigError::conflict("METRICS_TOKEN"));
+        }
+        if metrics_enabled && environment == Environment::Production {
+            validate_production_key(&metrics_token, "METRICS_TOKEN")?;
+        }
         if metrics_enabled && metrics_token.len() < 32 {
             return Err(ConfigError::invalid("METRICS_TOKEN"));
         }
@@ -295,6 +318,7 @@ impl AppConfig {
             port,
             postgres,
             jwt,
+            discovery_cursor_key,
             account_deletion_token_ttl,
             play_review: super::play_review::load(source, &phone.hash_key)?,
             phone,

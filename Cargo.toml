@@ -37,6 +37,7 @@ hmac = "0.13.0"
 ipnet = "2.11.0"
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 log = "0.4.28"
+mime = "0.3.17"
 openssl = { version = "0.10.75", features = ["vendored"] }
 regex = "1.11.2"
 reqwest = { version = "0.13.5", default-features = false, features = ["cookies", "form", "json", "rustls", "stream"] }
@@ -52,7 +53,6 @@ time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1.47.1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.16", features = ["io", "rt"] }
 tower = { version = "0.5.2", features = ["util"] }
-tower-http = { version = "0.7.1", features = ["cors"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", default-features = false, features = ["env-filter", "fmt"] }
 url = "2.5.7"

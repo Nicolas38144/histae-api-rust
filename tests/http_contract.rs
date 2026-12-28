@@ -329,24 +329,27 @@ async fn live_health_preserves_body_head_routing_and_defensive_headers() {
             .is_empty()
     );
 
-    for request in [
-        Request::builder()
-            .method(Method::POST)
-            .uri("/health/live")
-            .body(Body::empty())
-            .expect("request"),
-        Request::builder()
-            .uri("/health/live/")
-            .body(Body::empty())
-            .expect("request"),
-    ] {
-        let response = app.clone().oneshot(request).await.expect("response");
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-        assert_eq!(
-            response_json(response).await,
-            json!({ "error": { "code": "route_not_found", "message": "This route is not available." } })
-        );
-    }
+    let method = app
+        .clone()
+        .oneshot(Request::post("/health/live").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(method.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(method.headers()[header::ALLOW], "GET,HEAD");
+    assert_eq!(
+        response_json(method).await,
+        json!({ "error": { "code": "method_not_allowed", "message": "This method is not allowed for this route." } })
+    );
+    let missing = app
+        .oneshot(Request::get("/health/live/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert!(!missing.headers().contains_key(header::ALLOW));
+    assert_eq!(
+        response_json(missing).await,
+        json!({ "error": { "code": "route_not_found", "message": "This route is not available." } })
+    );
 
     let observations = observer.0.lock().expect("observations");
     assert_eq!(observations[0].route(), "/health/live");
@@ -394,17 +397,22 @@ async fn http_metrics_group_routing_rejections_and_keep_registered_routes_visibl
         )
     };
 
-    for (method, path) in [
-        ("CUSTOM", "/fixture/status/401"),
-        ("ANNOTATE", "/missing"),
-        ("POST", "/fixture/status/401"),
-        ("GET", "/missing/one"),
-        ("GET", "/missing/two"),
+    for (method, path, status) in [
+        (
+            "CUSTOM",
+            "/fixture/status/401",
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+        ("ANNOTATE", "/missing", StatusCode::NOT_FOUND),
+        (
+            "POST",
+            "/fixture/status/401",
+            StatusCode::METHOD_NOT_ALLOWED,
+        ),
+        ("GET", "/missing/one", StatusCode::NOT_FOUND),
+        ("GET", "/missing/two", StatusCode::NOT_FOUND),
     ] {
-        assert_eq!(
-            send(method, path).await.expect("response").status(),
-            StatusCode::NOT_FOUND
-        );
+        assert_eq!(send(method, path).await.expect("response").status(), status);
     }
     for index in 0..ROUTES {
         assert_eq!(
@@ -753,7 +761,7 @@ async fn cors_preflight_matches_fastify_and_bypasses_the_http_lifecycle() {
     );
     assert_eq!(
         response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS],
-        "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+        "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
     );
     assert_eq!(
         response.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS],
@@ -1125,4 +1133,182 @@ fn cors_rejects_wildcards_before_constructing_the_router() {
         state,
         Err(histae_api_rust::http::router::HttpBuildError::InvalidCorsOrigin)
     ));
+}
+
+#[tokio::test]
+async fn cors_covers_routing_and_quota_errors_without_reflecting_ambiguous_origins() {
+    const ORIGIN: &str = "https://mobile.example";
+    let (app, _) = app(
+        None,
+        Environment::Test,
+        &[ORIGIN],
+        RateLimiter::memory(&hash_key()),
+        3,
+        Arc::new(Observations::default()),
+    );
+    let request = |path| {
+        Request::builder()
+            .method(Method::OPTIONS)
+            .uri(path)
+            .header(header::ORIGIN, ORIGIN)
+    };
+    for (path, status) in [
+        ("/api/sample", StatusCode::METHOD_NOT_ALLOWED),
+        ("/missing", StatusCode::NOT_FOUND),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(
+            response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            ORIGIN
+        );
+        if status == StatusCode::METHOD_NOT_ALLOWED {
+            let mut allow: Vec<_> = response.headers()[header::ALLOW]
+                .to_str()
+                .unwrap()
+                .split(',')
+                .map(str::trim)
+                .collect();
+            allow.sort_unstable();
+            assert_eq!(allow, ["GET", "HEAD", "POST"]);
+        }
+    }
+    let ambiguous = app
+        .clone()
+        .oneshot(
+            request("/api/sample")
+                .header(header::ORIGIN, ORIGIN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !ambiguous
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+    );
+    let limited = app
+        .oneshot(request("/api/sample").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        limited.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        ORIGIN
+    );
+}
+
+#[tokio::test]
+async fn invalid_quota_counters_and_missing_expirations_fail_closed() {
+    for (count, ttl_millis) in [(0, 1000), (1, -1), (1, -2)] {
+        let limiter = RateLimiter::with_store(
+            &hash_key(),
+            Arc::new(FixedStore(FixedWindowIncrement { count, ttl_millis })),
+        );
+        let (app, _) = app(
+            None,
+            Environment::Test,
+            &[],
+            limiter,
+            10,
+            Arc::new(Observations::default()),
+        );
+        let response = app
+            .oneshot(Request::get("/api/sample").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response_json(response).await["error"]["code"],
+            "rate_limit_unavailable"
+        );
+    }
+}
+
+#[tokio::test]
+async fn read_methods_reject_payloads_and_json_rejects_duplicate_fields() {
+    let (app, _) = app(
+        None,
+        Environment::Test,
+        &[],
+        RateLimiter::memory(&hash_key()),
+        100,
+        Arc::new(Observations::default()),
+    );
+    for method in [Method::GET, Method::HEAD, Method::POST] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri("/api/sample")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"name":"Ada","name":"Eve"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
+async fn photo_slots_cover_processing_and_are_released_on_cancellation() {
+    let state = HttpState::new(
+        readiness(None).0,
+        Environment::Test,
+        &TrustProxy::Disabled,
+        &[],
+        RateLimiter::memory(&hash_key()),
+        policy(100),
+    )
+    .unwrap();
+    let (started, mut running) = tokio::sync::mpsc::channel(8);
+    let route = "/api/users/me/photo";
+    let handler = move |data: axum::body::Bytes| {
+        let started = started.clone();
+        async move {
+            if data.is_empty() {
+                return StatusCode::NO_CONTENT;
+            }
+            started.send(()).await.unwrap();
+            std::future::pending::<StatusCode>().await
+        }
+    };
+    let app = build_router(Router::new().route(route, put(handler)), state);
+    let request = |body| {
+        Request::put(route)
+            .header(header::CONTENT_TYPE, "text/plain")
+            .body(body)
+            .unwrap()
+    };
+    let mut tasks = Vec::new();
+    for _ in 0..8 {
+        tasks.push(tokio::spawn(
+            app.clone().oneshot(request(Body::from("photo"))),
+        ));
+    }
+    for _ in 0..8 {
+        tokio::time::timeout(Duration::from_secs(2), running.recv())
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let blocked = app.clone().oneshot(request(Body::empty())).await.unwrap();
+    assert_eq!(blocked.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        response_json(blocked).await["error"]["code"],
+        "request_body_capacity_reached"
+    );
+    for task in tasks {
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+    let admitted = app.oneshot(request(Body::empty())).await.unwrap();
+    assert_eq!(admitted.status(), StatusCode::NO_CONTENT);
 }

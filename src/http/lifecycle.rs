@@ -47,9 +47,13 @@ impl LifecycleState {
         global_policy: LimitPolicy,
         observer: Arc<dyn HttpObserver>,
     ) -> Result<Self, TrustProxyError> {
+        let trust_proxy = TrustedProxies::new(trust_proxy)?;
+        if environment == Environment::Production && matches!(trust_proxy, TrustedProxies::All) {
+            return Err(TrustProxyError);
+        }
         Ok(Self {
             environment,
-            trust_proxy: TrustedProxies::new(trust_proxy)?,
+            trust_proxy,
             limiter,
             store_webhook_policy: global_policy.clone(),
             global_policy,
@@ -109,13 +113,21 @@ impl TrustedProxies {
             TrustProxy::All => Ok(Self::All),
             TrustProxy::Networks(values) => values
                 .iter()
-                .map(|value| value.parse::<IpNet>().map_err(|_| TrustProxyError))
+                .map(|value| {
+                    value
+                        .parse::<IpNet>()
+                        .ok()
+                        .or_else(|| value.parse::<IpAddr>().ok().map(IpNet::from))
+                        .filter(|net| net.prefix_len() != 0)
+                        .ok_or(TrustProxyError)
+                })
                 .collect::<Result<Vec<_>, _>>()
                 .map(|values| Self::Networks(values.into())),
         }
     }
 
     fn client_ip(&self, remote: IpAddr, headers: &HeaderMap) -> IpAddr {
+        let remote = remote.to_canonical();
         if matches!(self, Self::Disabled) || !self.contains(remote) {
             return remote;
         }
@@ -148,14 +160,20 @@ impl TrustedProxies {
 }
 
 fn forwarded_addresses(headers: &HeaderMap) -> Option<Vec<IpAddr>> {
-    let value = headers
-        .get(const { HeaderName::from_static("x-forwarded-for") })?
-        .to_str()
-        .ok()?;
-    value
-        .split(',')
-        .map(|part| part.trim().parse::<IpAddr>().ok())
-        .collect()
+    let mut fields = headers.get_all("x-forwarded-for").iter();
+    let value = fields.next()?.to_str().ok()?;
+    // The ingress sends a single sanitized chain. Ambiguity falls back to the peer.
+    if fields.next().is_some() || value.len() > 1024 {
+        return None;
+    }
+    let mut addresses = Vec::new();
+    for part in value.split(',') {
+        if addresses.len() >= 16 {
+            return None;
+        }
+        addresses.push(part.trim().parse::<IpAddr>().ok()?.to_canonical());
+    }
+    Some(addresses)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -533,6 +551,22 @@ mod tests {
         assert_eq!(
             networks.client_ip("198.51.100.2".parse().expect("valid IP"), &headers),
             "198.51.100.2".parse::<IpAddr>().expect("valid IP")
+        );
+        headers.append("x-forwarded-for", HeaderValue::from_static("198.51.100.3"));
+        let peer = "10.0.0.2".parse().unwrap();
+        assert_eq!(networks.client_ip(peer, &headers), peer);
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_str(&["192.168.0.1"; 17].join(",")).unwrap(),
+        );
+        assert_eq!(networks.client_ip(peer, &headers), peer);
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("203.0.113.1, ::ffff:192.168.0.1"),
+        );
+        assert_eq!(
+            networks.client_ip(peer, &headers),
+            "203.0.113.1".parse::<IpAddr>().unwrap()
         );
     }
 

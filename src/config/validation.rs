@@ -85,7 +85,28 @@ pub(super) fn boolean(
     }
 }
 
-pub(super) fn phone_key_bytes(value: &str, name: &'static str) -> Result<[u8; 32], ConfigError> {
+// Catch obvious example and repeated keys. Entropy still depends on the generator.
+pub(super) fn validate_production_key(raw: &str, name: &'static str) -> Result<(), ConfigError> {
+    let material = crate::shared::validation::phone_key(raw);
+    let bytes = material
+        .as_ref()
+        .map_or(raw.as_bytes(), |key| key.as_slice());
+    if raw.to_ascii_lowercase().starts_with("replace_")
+        || bytes.iter().copied().collect::<BTreeSet<_>>().len() < 8
+    {
+        return Err(ConfigError::invalid(name));
+    }
+    Ok(())
+}
+
+pub(super) fn phone_key_bytes(
+    value: &str,
+    name: &'static str,
+    environment: Environment,
+) -> Result<[u8; 32], ConfigError> {
+    if environment == Environment::Production {
+        validate_production_key(value, name)?;
+    }
     crate::shared::validation::phone_key(value).ok_or_else(|| ConfigError::invalid(name))
 }
 
@@ -238,36 +259,22 @@ pub(super) fn trust_proxy(value: &str, env: Environment) -> Result<TrustProxy, C
         "true" => return Err(ConfigError::invalid("TRUST_PROXY")),
         _ => {}
     }
-    let entries: Vec<_> = value
+    let networks = value
         .split(',')
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .collect();
-    if entries.is_empty()
-        || entries.iter().any(|entry| {
-            let mut parts = entry.split('/');
-            let address = parts.next().and_then(|value| value.parse::<IpAddr>().ok());
-            let prefix = parts.next();
-            if parts.next().is_some() || address.is_none() {
-                return true;
+        .map(|entry| {
+            let network = entry
+                .parse::<ipnet::IpNet>()
+                .ok()
+                .or_else(|| entry.parse::<IpAddr>().ok().map(ipnet::IpNet::from))
+                .ok_or_else(|| ConfigError::invalid("TRUST_PROXY"))?;
+            if network.prefix_len() == 0 {
+                return Err(ConfigError::invalid("TRUST_PROXY"));
             }
-            prefix.is_some_and(|prefix| {
-                prefix.parse::<u8>().ok().is_none_or(|prefix| {
-                    prefix
-                        > if address.is_some_and(|address| address.is_ipv4()) {
-                            32
-                        } else {
-                            128
-                        }
-                })
-            })
+            Ok(network.to_string())
         })
-    {
-        return Err(ConfigError::invalid("TRUST_PROXY"));
-    }
-    Ok(TrustProxy::Networks(
-        entries.into_iter().map(str::to_owned).collect(),
-    ))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(TrustProxy::Networks(networks))
 }
 
 pub(super) fn storage_region(value: &str) -> Result<String, ConfigError> {

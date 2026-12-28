@@ -369,6 +369,7 @@ services:
       POSTGRES_POOL_MAX: ${HISTAE_API_POSTGRES_POOL_MAX:-30}
       # Only the fixed ingress proxies can provide the client address.
       TRUST_PROXY: "172.30.0.3/32,172.30.0.4/32"
+      DISCOVERY_CURSOR_KEY_FILE: /run/secrets/discovery_cursor_key
       JWT_SECRET: ${JWT_SECRET:-}
       JWT_ACTIVE_KID: ${JWT_ACTIVE_KID:-}
       JWT_PREVIOUS_KEYS: ${JWT_PREVIOUS_KEYS:-}
@@ -448,6 +449,7 @@ services:
     secrets:
       - postgres_ca
       - store_verifier_ca
+      - discovery_cursor_key
     restart: always
     networks:
       backend:
@@ -518,6 +520,8 @@ volumes:
   histae-rustfs-production-data:
 
 secrets:
+  discovery_cursor_key:
+    file: ./.secrets/discovery_cursor_key
   # Certificat public de l'autorité, jamais sa clé privée.
   postgres_ca:
     file: ./.secrets/postgres/ca.crt

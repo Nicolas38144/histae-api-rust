@@ -1919,13 +1919,6 @@
       "metadata_source": "https://crates.io/api/v1/crates/tower-http/0.6.11"
     },
     {
-      "name": "tower-http",
-      "version": "0.7.1",
-      "license": "MIT",
-      "ecosystem": "Cargo",
-      "metadata_source": "https://crates.io/api/v1/crates/tower-http/0.7.1"
-    },
-    {
       "name": "tower-layer",
       "version": "0.3.3",
       "license": "MIT",

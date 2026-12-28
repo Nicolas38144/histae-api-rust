@@ -60,6 +60,7 @@ Voir la suite du [démarrage](development.md#démarrer-avec-compose).
 | --- | --- | --- |
 | HTTP | `PORT`, `CORS_ORIGINS`, `TRUST_PROXY` | Origines explicites ; proxies précis en production, jamais `true`. |
 | JWT | `JWT_SECRET`, `JWT_ACTIVE_KID`, `JWT_PREVIOUS_KEYS`, `JWT_ACCESS_TTL`, `JWT_REFRESH_TTL` | Clés distinctes des clés téléphone ; anciens `kid` à conserver pendant la durée de validité des tokens concernés. |
+| Curseur du feed | `DISCOVERY_CURSOR_KEY` ou `DISCOVERY_CURSOR_KEY_FILE` | Une seule source, 64 caractères hexadécimaux aléatoires. En production, Compose [monte le fichier](../deployment/production-secrets.md#clé-des-curseurs). En dev et test, l’absence des deux crée une clé par démarrage et par processus. |
 | Téléphone | `PHONE_ENCRYPTION_KEY`, `PHONE_HASH_KEY` | Deux clés de 32 octets distinctes. Leur remplacement exige une migration des données. |
 | PostgreSQL | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_SSLMODE`, `POSTGRES_POOL_MAX` | Pool par processus ; TLS obligatoire en production. |
 | Rôles PostgreSQL Docker | `POSTGRES_ADMIN_PASSWORD`, `POSTGRES_MIGRATE_PASSWORD`, `POSTGRES_APP_PASSWORD`, `POSTGRES_PHONE_SYNC_PASSWORD`, `POSTGRES_OUTBOX_PASSWORD`, `POSTGRES_MAINTENANCE_PASSWORD` | Six secrets hexadécimaux de 64 caractères distincts en production ; Compose fournit le bon rôle et `POSTGRES_PASSWORD` à chaque service. |

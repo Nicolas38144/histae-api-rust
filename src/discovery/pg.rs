@@ -48,7 +48,13 @@ impl PgDiscoveryRepository {
             )
         });
         let mut radius_km = cursor.map_or(0.1, |position| (position.distance_km + 0.1).max(0.1));
-        loop {
+        // The last probe always reaches the configured distance (SQL uses LEAST).
+        // Keep the 100 m fast path without an unbounded series of expanding queries.
+        const PROBES: usize = 7;
+        for probe in 1..=PROBES {
+            if probe == PROBES {
+                radius_km = f64::from(i32::MAX);
+            }
             let rows = sqlx::query(FEED.as_str())
                 .bind(user_id)
                 .bind(cursor.map(|position| position.distance_km))
@@ -65,6 +71,11 @@ impl PgDiscoveryRepository {
             let exhausted: bool = metadata
                 .try_get("radius_exhausted")
                 .map_err(map_sqlx_error)?;
+            if ready && !exhausted && rows.len() < limit as usize {
+                // A larger probe supersedes this result. Avoid decoding its JSON projections.
+                radius_km *= 4.0;
+                continue;
+            }
             let candidates = rows
                 .iter()
                 .filter_map(|row| match row.try_get::<Option<Uuid>, _>("user_id") {
@@ -76,8 +87,9 @@ impl PgDiscoveryRepository {
             if !ready || exhausted || candidates.len() >= limit as usize {
                 return Ok(DiscoveryBatch { ready, candidates });
             }
-            radius_km *= 2.0;
+            radius_km *= 4.0;
         }
+        Err(DiscoveryStoreError::InvalidStoredData)
     }
 }
 

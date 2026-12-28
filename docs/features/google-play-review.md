@@ -59,6 +59,7 @@ Ne conserver la dernière phrase qu’après avoir effectivement préparé le co
 - `/verify` compare le code en temps constant. Un mauvais code n’effectue aucune création de compte.
   Les quotas restent appliqués, même avec le bon code : par défaut cinq vérifications par heure
   par IP et numéro. Éviter les demandes et tentatives inutiles pendant la préparation.
+- En production, chaque connexion commence par `/send` avec une nouvelle clé d’idempotence et `challenge_bound: true`. Seul le dernier `challenge_id` du numéro, encore valide et non consommé, est accepté. Le code reste réutilisable avec un nouveau challenge. Un rejeu de la même clé d’idempotence ne réactive pas un challenge consommé.
 - Le compte porte `is_review_account=true`. Sa création exige que la dernière intention du numéro
   soit une inscription encore valide (`OTP_TTL`) ; une intention de connexion ou expirée ne permet
   aucune création. Les connexions suivantes retrouvent le même compte ;

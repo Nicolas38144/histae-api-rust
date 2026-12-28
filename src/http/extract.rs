@@ -31,17 +31,25 @@ where
 {
     type Rejection = ApiError;
 
-    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
-        Json::<T>::from_request(request, state)
-            .await
-            .map_err(json_error::<T>)
-            .and_then(|Json(value)| {
-                if value.is_valid() {
-                    Ok(Self(value))
-                } else {
-                    Err(dto_error::<T>())
-                }
-            })
+    async fn from_request(mut request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let value: T = match request.extensions_mut().remove::<super::json::ParsedJson>() {
+            Some(parsed) => {
+                drop(request);
+                serde_json::from_value(parsed.0).map_err(|_| dto_error::<T>())?
+            }
+            // Standalone routers and requests with a different media type retain
+            // Axum's content-type checks and rejection mapping.
+            None => {
+                Json::<T>::from_request(request, state)
+                    .await
+                    .map_err(json_error::<T>)?
+                    .0
+            }
+        };
+        if !value.is_valid() {
+            return Err(dto_error::<T>());
+        }
+        Ok(Self(value))
     }
 }
 
@@ -98,4 +106,36 @@ fn json_error<T: ApiDto>(rejection: JsonRejection) -> ApiError {
 
 fn dto_error<T: ApiDto>() -> ApiError {
     ApiError::new(StatusCode::BAD_REQUEST, T::ERROR_CODE, T::ERROR_MESSAGE)
+}
+
+/// Keep the signed bytes paired with the exact document parsed by body admission.
+/// Never reconstruct a signature input by serializing the value.
+pub(crate) struct SignedJson {
+    bytes: axum::body::Bytes,
+    parsed: Option<super::json::ParsedJson>,
+}
+
+impl SignedJson {
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub(crate) fn into_value(self) -> serde_json::Result<serde_json::Value> {
+        match self.parsed {
+            Some(parsed) => Ok(parsed.0),
+            None => super::json::ParsedJson::parse(&self.bytes).map(|parsed| parsed.0),
+        }
+    }
+}
+
+impl<S: Send + Sync> FromRequest<S> for SignedJson {
+    type Rejection = ApiError;
+
+    async fn from_request(mut request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let parsed = request.extensions_mut().remove::<super::json::ParsedJson>();
+        let bytes = axum::body::Bytes::from_request(request, state)
+            .await
+            .map_err(|error| ApiError::invalid_body_with_status(error.status()))?;
+        Ok(Self { bytes, parsed })
+    }
 }

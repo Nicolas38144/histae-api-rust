@@ -44,6 +44,7 @@ Le proxy rejoint edge et joint `http://histae-api-dev:8080`. En production, la c
 à partir des adresses vérifiées sur son propre ingress. L’API lit cette chaîne de droite à gauche
 tant que le pair courant appartient à `TRUST_PROXY`. Les manifests proxy dev et production fixent les
 pairs approuvés à `172.30.0.3/32,172.30.0.4/32`. Réserver ces adresses aux proxys concernés.
+L’API ignore une chaîne ambiguë (plusieurs en-têtes, IP invalide, plus de 16 sauts ou plus de 1 024 octets) et conserve alors l’adresse du pair. Les réseaux /0 sont refusés.
 Pour une autre topologie, remplacer cette liste dans un override local et confirmer l’IP effective
 dans les diagnostics avant d’ouvrir le trafic.
 
@@ -66,7 +67,7 @@ d’accès et les parcours WebAuthn ou web depuis les origines effectivement ser
 ## Production
 
 Choisir un nom de base et une étiquette d’image API propres au déploiement. Préparer `.env`
-avec les [variables requises](../development/configuration.md) et les [secrets](production-secrets.md).
+avec les [variables requises](../development/configuration.md) et les [secrets](production-secrets.md). Générer la [clé des curseurs](production-secrets.md#clé-des-curseurs) avant le premier démarrage ou la mise à niveau.
 Le runtime de production exige notamment Valkey TLS avec mot de passe, PostgreSQL TLS, Sweego,
 les clés JWT/téléphone, les documents juridiques HTTPS, l’origine WebAuthn et le socket du codec.
 Le [manifest](../../compose.production.yaml) fixe les paramètres par service.

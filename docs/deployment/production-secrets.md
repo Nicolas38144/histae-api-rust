@@ -8,6 +8,7 @@ Les clés et identifiants réels sont à conserver dans un gestionnaire de secre
 | Secret ou fichier | Préparation et usage |
 | --- | --- |
 | `JWT_SECRET`, `PHONE_ENCRYPTION_KEY`, `PHONE_HASH_KEY` | Trois secrets distincts. Voir [Configuration](../development/configuration.md#groupes-de-variables). La rotation des clés téléphone demande une migration des données. |
+| `.secrets/discovery_cursor_key` | Clé dédiée à la pagination du feed, [à générer avant la première bascule](#clé-des-curseurs). |
 | `POSTGRES_*_PASSWORD` | Six valeurs indépendantes. [Préparateur et rôles](../database/postgres-roles.md#mots-de-passe-dans-le-fichier-denvironnement). |
 | `VALKEY_PASSWORD` | Mot de passe propre à Valkey, commun au serveur et à ses clients autorisés. |
 | Clés S3 `OBJECT_STORAGE_ACCESS_KEY` et `OBJECT_STORAGE_SECRET_KEY` | Identité applicative RustFS avec droits bornés au bucket. Conserver les valeurs du `.env` pendant la migration. |
@@ -22,6 +23,27 @@ pour créer les six secrets PostgreSQL. Pour les SMS, configurer `SMS_PROVIDER=s
 `SWEEGO_API_KEY` et `SWEEGO_SMS_SENDER_ID`. Renseigner `ADMIN_WEBAUTHN_ORIGIN` et les
 [URL juridiques](../development/configuration.md#documents-juridiques).
 Compose fixe les hôtes et les modes TLS des dépendances.
+
+## Clé des curseurs
+
+Avant le premier déploiement, exécuter une seule fois depuis la racine du dépôt. La commande refuse d’écraser un fichier existant et suppose le mapping UID/GID du Compose fourni.
+
+```bash
+sudo sh -ec '
+  umask 077
+  mkdir -p .secrets
+  set -C
+  openssl rand -hex 32 > .secrets/discovery_cursor_key
+  chown root:1000 .secrets/discovery_cursor_key
+  chmod 0440 .secrets/discovery_cursor_key
+'
+```
+
+Compose définit `DISCOVERY_CURSOR_KEY_FILE=/run/secrets/discovery_cursor_key` pour l’API uniquement. Ne rien ajouter au `.env` de cette pile. Hors Compose, fournir le fichier ou `DISCOVERY_CURSOR_KEY` directement. Utiliser une valeur indépendante de toutes les autres clés et identique sur chaque réplique. Le processus refuse une clé absente en production, une double configuration ou une valeur invalide.
+
+La première bascule et chaque rotation de cette clé invalident les curseurs encore en circulation (15 minutes au maximum). Remplacer le fichier puis recréer ensemble les instances HTTP. En cas de `400 invalid_cursor`, reprendre la pagination sans curseur. Les sessions restent valides. La rotation JWT n’exige plus de changement de clé de découverte.
+
+En production, les clés JWT, téléphone et le token de métriques activé refusent les exemples commençant par `REPLACE_` et les valeurs contenant moins de huit octets distincts après normalisation. La clé de découverte exige douze octets distincts. Ces contrôles ne prouvent pas le caractère aléatoire. En cas de rejet d’une clé téléphone existante, préparer une migration dédiée avant toute rotation.
 
 ## TLS interne
 

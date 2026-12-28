@@ -17,7 +17,7 @@ impl PhoneBlocklistSyncConfig {
         postgres.max_connections = 2;
         postgres.application_name = "histae-phone-sync";
         let raw = source.required("PHONE_HASH_KEY")?;
-        phone_key_bytes(&raw, "PHONE_HASH_KEY")?;
+        phone_key_bytes(&raw, "PHONE_HASH_KEY", environment)?;
         Ok(Self {
             postgres,
             hash_key: SecretString::new(raw),
