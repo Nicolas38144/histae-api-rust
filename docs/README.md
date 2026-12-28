@@ -19,7 +19,7 @@ Utiliser une cible isolée pour les essais qui écrivent des données.
 ## Intégrer un client
 
 - [Contrat HTTP](api/http-contract.md) pour les entrées, les réponses et le traitement des erreurs.
-  [OpenAPI](api/openapi.json) pour les outils et [Postman](../postman/README.md) pour les parcours manuels.
+- [Collections Postman](../postman/README.md) pour tester les routes en français ou en anglais.
 - [Flutter](api/mobile-transition.md), [langues](api/internationalization.md) et [rotation des sessions](features/refresh-recovery.md)
   pour gérer les décisions, une reconnexion et les changements de version.
 - [Administration et WebAuthn](features/administration.md) et [droits par route](api/admin-permissions.md)

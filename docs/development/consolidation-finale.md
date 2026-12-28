@@ -30,7 +30,7 @@ L'API disposait déjà des deux consentements obligatoires, des vérifications t
 | LEGAL-01 | CORRIGÉ MAIS VALIDATION INCOMPLÈTE | 24 textes archivés, registre SQL et publication conditionnelle. Recette réelle et revue juridique requises. |
 | HTTP 204 | CORRIGÉ ET VALIDÉ | Traitement client et tests spécifiques réussis. Le scénario réel PostgreSQL reste dans la recette ARCH-02. |
 | DASH multi-onglets | CORRIGÉ ET VALIDÉ | Tests de reprise, échéance renouvelée, réponse tardive, verrouillage et masquage réussis. |
-| ARCH-01 | PARTIELLEMENT CORRIGÉ | 166 opérations recensées et structurées. Certains champs dynamiques de l’export et la vérification exhaustive des clients restent à compléter. |
+| ARCH-01 | PARTIELLEMENT CORRIGÉ | Inventaire des routes synchronisé avec les collections Postman. Certains champs dynamiques de l’export et la vérification exhaustive des clients restent à compléter. |
 | ARCH-02 | PARTIELLEMENT CORRIGÉ | Scénarios HTTP/SQL ajoutés et fixtures communes. La pile complète n'a pas été exécutée localement. |
 | CI/CD | CORRIGÉ MAIS VALIDATION INCOMPLÈTE | Workflows et recette épinglée ajoutés. GitHub Actions reste à exécuter. |
 
@@ -103,25 +103,21 @@ Fichiers `src/auth/{session,useAdminSession}.ts`, `src/api/client.ts` et `tests/
 
 ### ARCH-01 — contrat commun
 
-L'inventaire textuel et les tests Rust préexistants étaient complets au niveau des routes. Ajout d'un contrat OpenAPI 3.1 interne généré par `scripts/openapi-contract.py` depuis le tableau du contrat et les modèles explicites de `docs/api/openapi-models.json`. Les 166 opérations recensées disposent de schémas explicites, notamment pour l’authentification, les profils, les consentements, la découverte, les messages, les notifications, les sessions, l’assistance, la modération, les commandes d’administration et la supervision.
+La suite `tests/route_inventory.rs` compare les méthodes et chemins déclarés par Axum à l’inventaire HTTP et aux collections Postman française et anglaise. Elle vérifie aussi la matrice des permissions administratives.
 
-`tests/route_inventory.rs` contrôle l'égalité des opérations avec Rust, OpenAPI, Postman et le texte. Le générateur détecte la dérive, les suppressions, les changements de propriétés, de types, d'enums, de paramètres obligatoires et de réponses documentées lorsqu'un contrat antérieur est fourni. Une rupture volontaire exige une version majeure et une note de transition.
-
-`tests/contract/shared-profiles.json` et les deux copies des clients (`tests-contract.json`) contiennent des exemples synthétiques. Le validateur API contrôle leurs modèles. Les deux clients exécutent leurs parseurs réels et certaines réponses invalides contre ces fixtures.
-
-Vérification locale du contrat et des fixtures communes réussie, document OpenAPI 3.1 validé par un validateur indépendant. Limites explicites. Les 166 opérations ont un modèle de requête et de réponse lorsqu’un corps est présent. Certains objets dynamiques et les enregistrements bruts de l’export des données personnelles sont décrits par leur enveloppe. Le flux SSE déclare également les huit types de messages et leurs charges utiles dans `x-sse-events`. Le schéma n’est pas généré directement depuis les types Rust. Une vérification exhaustive des structures Rust et des parseurs clients, notamment des erreurs et des événements SSE, reste nécessaire pour terminer ARCH-01.
+Les tests de profil utilisent les exemples synthétiques de `tests/contract/shared-profiles.json`. Le workflow de livraison compare ces exemples avec les deux copies des clients (`tests-contract.json`). Flutter et le dashboard testent leurs parseurs sur ces données et sur certaines réponses invalides.
 
 ### ARCH-02 — intégrations et concurrence
 
 Les fixtures Rust existantes couvrent déjà PostgreSQL isolé, les transactions de publication, les swipes, les protections d'accès, les révocations et la reprise SSE. La suite `outbox_postgres/legal.rs` a été étendue aux éditions archivées synthétiques, à un catalogue incomplet, au HTTP 204 sur un vrai routeur Axum raccordé à la base de test, à la publication concurrente, à une écriture devenue interdite puis à une confirmation explicite HTTP du nouveau document. `profiles_postgres/identity.rs` inclut la première saisie concurrente et le verrou après retrait.
 
-`tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les identifiants de documents et les langues entre le site et le contrat OpenAPI, les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
+`tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les identifiants de documents et les langues entre le site et le catalogue initial de la migration 012, les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
 
 La recette de bout en bout requise au paragraphe 11 de la mission reste partielle. L'API Rust complète, PostgreSQL/PostGIS, les dépendances (Valkey, stockage, notifications et services auxiliaires) et les clients réels ensemble doivent être démarrés sur une pile de recette synthétique. Les tests de concurrence PostgreSQL ont été exécutés séparément le 20 décembre.
 
 ### CI/CD
 
-Le workflow API `backend.yml` contrôle maintenant le fichier OpenAPI généré et le contrat de la révision précédente de PR ou de push. Il conserve les tests Rust, PostgreSQL, services et répétition de restauration existants. Le workflow site `.github/workflows/site.yml` vérifie les lecteurs juridiques, le lockfile, les tests, le build et les dépendances. Les workflows des clients exécutent les nouveaux tests via leurs suites existantes.
+Le workflow API `backend.yml` exécute les tests Rust, dont la comparaison des routes avec Postman, puis vérifie les intégrations PostgreSQL et les services. Une tâche parallèle teste la restauration. Le workflow site `.github/workflows/site.yml` vérifie les lecteurs juridiques, le lockfile, les tests, le build et les dépendances. Les workflows des clients exécutent les nouveaux tests via leurs suites existantes.
 
 `.github/workflows/release-contracts.yml` est une recette déclenchée manuellement depuis le dépôt API, sur son SHA courant et les trois SHA complets fournis. La recette exécute aussi les scénarios de profil et de publication sur deux bases PostgreSQL/PostGIS isolées, puis compare les fixtures et les parseurs des clients. Les dépôts sont chargés en lecture seule. Si l'un est privé, configurer un accès de lecture explicitement autorisé avant utilisation. Aucun jeton supplémentaire n'a été créé. Les YAML ont été analysés localement. Aucune exécution GitHub Actions n'a été déclenchée.
 
@@ -171,7 +167,7 @@ Ces résultats concernent les quatre dépôts après synchronisation et correcti
 | Base de données | 119 tests PostgreSQL/PostGIS réussis. La vérification complémentaire de la migration géographique a préservé la ligne initiale et ses horodatages. Vérification des rôles sur installation neuve, seconde exécution et réinitialisation. Accès applicatif en lecture seule aux traductions juridiques. |
 | Restauration | Passage du schéma initial puis de la version 009 à 011 sur deux copies distinctes. Les deux essais ont conservé le profil historique, les preuves et les comptages des 69 tables contrôlées. Registre et révisions stables au second passage. |
 | Services | Configurations Compose et règles Prometheus validées. Quatre tests Valkey et un test RustFS réussis. |
-| Contrats | 166 opérations OpenAPI, dix tests du générateur et comparaison des données partagées entre les quatre dépôts réussis. |
+| Contrats | Vérification de l’inventaire HTTP et comparaison des données partagées entre les quatre dépôts réussies. |
 | Dashboard | TypeScript, ESLint, build Vite, 247 tests Vitest et trois scénarios Playwright avec API simulée réussis. Vite signale la taille du module principal. |
 | Site | TypeScript, lint, build et export réussis. Sept tests Node et onze tests Playwright réussis, dont le contrôle des 24 traductions archivées. |
 | Flutter | Les quatre catalogues contiennent chacun 1 028 clés avec des paramètres concordants. Les tests de reprise après échec de synchronisation et de conservation des choix facultatifs restent à exécuter avec Flutter. |
@@ -191,7 +187,6 @@ Ces résultats concernent les quatre dépôts après synchronisation et correcti
 | Site, registre et tests Node | 6 archives, 24 traductions et 7 tests Node réussis. |
 | Site, tests Playwright unitaires | 6 réussites. |
 | Site, tests Playwright sur export | 3 cas affichés réussis (CSP, URL retirées, 24 traductions archivées avec 404 inconnues). Arrêt manuel du runner à la fin de ses tests en raison d'une fermeture du serveur de test qui n'aboutissait pas sur Windows. |
-| OpenAPI | Génération et contrôle inter-dépôts réussis. Validation indépendante OpenAPI 3.1 réussie. 10 tests de dérive, de compatibilité et de fixtures réussis, dont le retrait d’un événement SSE. |
 | YAML / SQL | Syntaxe des trois workflows et nouvelles migrations validée par des analyseurs indépendants. |
 | PostgreSQL en mémoire, PGlite 0.3.14 | `tests/migration_archive_smoke.mjs` réussi. Tables et données synthétiques minimales, verrou, révision, droits du registre, immutabilité et contrôles de publication. |
 | Rust, formatage | `cargo fmt --all -- --check` réussi. |
@@ -209,7 +204,7 @@ Les contrôles ont utilisé les dépendances locales déjà présentes, sans mod
 - Application. La suite de 581 tests contient les protections de reconnexion SSE, récupération 429, changement de compte, preuves HTTP 200 et réponses obsolètes existantes. Ces tests utilisent des clients HTTP simulés.
 - Les profils historiques nuls dont l'historique est inconnu sont verrouillés. L'assistance devra traiter individuellement les cas de réactivation autorisée.
 - Les anciennes versions légales génériques ne peuvent pas devenir des archives vérifiées par simple ajout d'un hash. Réunir une copie fiable de chaque édition et traduction historique avant toute éventuelle reprise de métadonnées.
-- La comparaison exhaustive des modèles OpenAPI avec les types Rust et les parseurs, le détail des enregistrements de l’export et la recette intégrale multi-services constituent les principaux travaux techniques restants d’architecture.
+- La comparaison exhaustive des réponses Rust avec les parseurs des clients, le détail des enregistrements de l’export et la recette intégrale multi-services constituent les principaux travaux techniques restants d’architecture.
 - Vérifier le retrait pendant une découverte, un swipe, un match ou une réauthentification concurrente sur la pile isolée. Vérifier les effets des suppressions dans les projections et les sessions existantes.
 - La publication est un acte juridique et opérationnel. L'approbation des textes, des traductions et des pratiques effectivement appliquées exige une validation humaine.
 
@@ -226,8 +221,6 @@ cargo check --locked --all-targets
 cargo check --locked --all-targets --no-default-features
 cargo clippy --locked --all-targets --all-features -- -D warnings
 cargo test --locked --all-targets
-python3 scripts/openapi-contract.py
-python3 scripts/openapi-contract.py --workspace ..
 docker build -t histae-postgres:18.7-postgis3.7.0 docker/postgres
 cargo build --locked --bin db-migrate
 python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate
@@ -322,9 +315,9 @@ Arrêter la bascule si une migration, un contrôle d'intégrité, une URL archiv
 - [ ] Dashboard, authentification WebAuthn navigateur réelle et recette sur la pile.
 - [x] Site, lecteur juridique, TypeScript, lint, build et audit statique.
 - [ ] Site, recette HTTP sur Caddy et contrôle des documents légaux effectivement servis.
-- [x] Contrat OpenAPI et fixtures synchronisés pour les opérations structurées.
-- [x] Couverture structurée des 166 opérations HTTP.
-- [ ] Comparaison exhaustive des modèles avec Rust et les clients, détails de l’export et validation du protocole SSE.
+- [x] Inventaire HTTP synchronisé avec Axum et les deux collections Postman.
+- [x] Comparaison des exemples JSON partagés avec les clients.
+- [ ] Comparaison exhaustive des réponses Rust avec les parseurs clients, détails de l’export et validation du protocole SSE.
 - [ ] CI des quatre commits exacts et recette `Pinned release contracts`.
 - [ ] Validation juridique humaine des éditions, de la procédure d'assistance et des textes applicables.
 - [ ] Validation explicite du déploiement final.

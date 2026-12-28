@@ -33,21 +33,6 @@ jobs:
           if git ls-files | grep -E '(^|/)(\.env|\.secrets/|.*\.(key|pem)$)'; then exit 1; fi
           if git grep -IlE '^-{5}BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-{5}'; then exit 1; fi
 
-      - name: Baseline HTTP contract
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          path: .contract-base
-          persist-credentials: false
-          sparse-checkout: docs/api/openapi.json
-          sparse-checkout-cone-mode: false
-
-      - name: Check generated OpenAPI and fixtures
-        run: |
-          python3 scripts/openapi-contract.py --against .contract-base/docs/api/openapi.json
-          python3 -m unittest discover -s tests -p test_openapi_contract.py
-
   quality:
     needs: preflight
     runs-on: ubuntu-24.04

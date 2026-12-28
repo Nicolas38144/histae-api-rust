@@ -88,7 +88,7 @@ Le module `src/shared/cursor.rs` conserve le format JSON encodé en base64url sa
 | Événements administrateur, sessions mobiles et droits RGPD | Formats reconnus par `Uuid::parse_str`, versions 1 à 8, variante RFC 4122 | Refusés | 3 à 6 |
 | Événements en échec de l’outbox | Avec tirets, toutes versions | Acceptés | 3 ou 6 |
 
-Une comparaison ponctuelle hors dépôt avec `eb0fb14` a donné les mêmes résultats sur 3 966 entrées pour chacun des neuf décodeurs, 65 536 séquences Unicode pour le calcul des longueurs, 639 entrées de clé de téléphone et 3 200 décisions de modération. Les 170 opérations OpenAPI sont restées identiques.
+Une comparaison ponctuelle hors dépôt avec `eb0fb14` a donné les mêmes résultats sur 3 966 entrées pour chacun des neuf décodeurs, 65 536 séquences Unicode pour le calcul des longueurs, 639 entrées de clé de téléphone et 3 200 décisions de modération.
 
 La comparaison de 2 048 représentations d’UUID et de 61 440 jetons de renouvellement synthétiques a confirmé les mêmes décisions de validation. Pour les 32 jetons acceptés, l’identifiant et les octets transmis à la fonction de hachage étaient identiques. Ce contrôle différentiel porte sur l’analyse du jeton. Les tests Rust du dépôt vérifient le hachage.
 
@@ -101,7 +101,6 @@ Les tests permanents couvrent notamment les limites de page, les champs en doubl
 | Bibliothèque et binaires avec `--all-features` puis `--no-default-features` | 272 et 237 réussis, avec recouvrement des suites |
 | PostgreSQL et PostGIS temporaires, mêmes options que l’audit | 119 réussis sur 26 suites, double migration et maintenance validées |
 | Services locaux | 4 tests Valkey et 1 test RustFS réussis, Compose et Prometheus validés |
-| Contrat OpenAPI comparé à `eb0fb14` | 170 opérations typées, 10 tests réussis |
 
 ## Préconditions et risques résiduels
 

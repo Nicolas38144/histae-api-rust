@@ -65,9 +65,20 @@ jobs:
           path: release/histae-site
           persist-credentials: false
 
-      - name: Check shared fixtures and legal reader routes
+      - name: Compare profile fixtures with Flutter and dashboard
         working-directory: release/histae-api-rust
-        run: python3 scripts/openapi-contract.py --workspace ..
+        run: |
+          jq -es 'length == 3 and .[0] == .[1] and .[0] == .[2]' \
+            tests/contract/shared-profiles.json ../histae-app/tests-contract.json ../histae-dashboard/tests-contract.json
+
+      - name: Compare site legal documents and languages with the API seed
+        working-directory: release/histae-api-rust
+        run: |
+          jq -es '
+            .[0] as $site | .[1] as $documents |
+            ($site.legalDocuments | keys) == ($documents | map(.slug) | sort) and
+            all($documents[]; (.translations | keys) == ($site.locales | keys))
+          ' ../histae-site/config/site.json db/012_legal_seed.json
 
       - name: Cache Cargo
         uses: actions/cache@v6

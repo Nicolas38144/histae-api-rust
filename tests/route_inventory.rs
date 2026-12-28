@@ -1,3 +1,4 @@
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,26 +16,6 @@ fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let documented = documented_routes(&root.join("docs/api/http-contract.md"))?;
     let registered = registered_routes(&root.join("src"))?;
-    let openapi: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(root.join("docs/api/openapi.json"))?)?;
-    let mut machine_routes = BTreeSet::new();
-    for (path, methods) in openapi["paths"]
-        .as_object()
-        .ok_or("missing OpenAPI paths")?
-    {
-        let path = normalize_axum_path(path);
-        for method in methods
-            .as_object()
-            .ok_or("invalid OpenAPI operation")?
-            .keys()
-        {
-            machine_routes.insert(Route {
-                method: method.to_uppercase(),
-                path: path.clone(),
-            });
-        }
-    }
-    assert_eq!(documented, machine_routes, "OpenAPI route inventory");
 
     let missing = documented
         .difference(&registered)
@@ -71,120 +52,220 @@ fn admin_matrix_covers_all_routes_including_the_match_alias() -> TestResult {
 }
 
 #[test]
-fn postman_collections_cover_the_same_routes_and_keep_admin_cookie_authentication() -> TestResult {
+fn postman_collections_match_the_http_inventory_and_each_other() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let documented = documented_routes(&root.join("docs/api/http-contract.md"))?;
-    let expected: BTreeSet<_> = documented
+    let expected: BTreeSet<_> = documented_routes(&root.join("docs/api/http-contract.md"))?
         .into_iter()
         .map(|route| Route {
             path: normalized_parameters(&route.path),
             ..route
         })
         .collect();
+    let mut previous = None;
     for language in ["fr", "en"] {
         let source =
             fs::read_to_string(root.join(format!("postman/postman_collection_{language}.json")))?;
-        let collection: serde_json::Value = serde_json::from_str(&source)?;
-        let mut routes = Vec::new();
+        let collection: Value = serde_json::from_str(&source)?;
+        let variables = collection["variable"]
+            .as_array()
+            .ok_or("missing variables")?;
+        let keys: BTreeSet<_> = variables.iter().filter_map(|v| v["key"].as_str()).collect();
+        assert_eq!(
+            keys.len(),
+            variables.len(),
+            "duplicate variable in {language}"
+        );
+        for part in source.split("{{").skip(1) {
+            let (name, _) = part.split_once("}}").ok_or("unclosed Postman variable")?;
+            assert!(
+                name == "$guid" || keys.contains(name),
+                "undeclared {name} in {language}"
+            );
+        }
+        let mut routes = BTreeMap::new();
         collect_postman_routes(&collection["item"], &mut routes)?;
         assert_eq!(
-            routes.len(),
-            expected.len(),
-            "Postman request count: {language}"
-        );
-        assert_eq!(
-            routes.into_iter().collect::<BTreeSet<_>>(),
+            routes.keys().cloned().collect::<BTreeSet<_>>(),
             expected,
             "Postman routes: {language}"
         );
+        if let Some(other) = previous {
+            for (route, contract) in other {
+                assert_eq!(
+                    routes.get(&route),
+                    Some(&contract),
+                    "FR/EN differ for {route:?}"
+                );
+            }
+        }
+        previous = Some(routes);
     }
     Ok(())
 }
 
-fn collect_postman_routes(
-    items: &serde_json::Value,
-    routes: &mut Vec<Route>,
-) -> Result<(), &'static str> {
+fn collect_postman_routes(items: &Value, routes: &mut BTreeMap<Route, Value>) -> TestResult {
     for item in items.as_array().ok_or("expected a Postman items array")? {
         if let Some(children) = item.get("item") {
             collect_postman_routes(children, routes)?;
             continue;
         }
         let request = &item["request"];
-        let url = request["url"]
+        let url = &request["url"];
+        let raw = url
             .as_str()
-            .or_else(|| request["url"]["raw"].as_str())
-            .ok_or("missing Postman URL")?;
-        let relative_url = url
-            .strip_prefix("{{baseUrl}}")
-            .ok_or("Postman URL must use the configurable API origin")?;
-        let path = relative_url
-            .split_once('?')
-            .map_or(relative_url, |(path, _)| path);
-        if (path.starts_with("/api/admin/")
-            || normalized_parameters(path) == "/api/matches/:parameter"
-                && request["method"] == "GET")
-            && !path.contains("/auth/login/")
-            && !path.contains("/auth/bootstrap/")
-        {
-            assert_eq!(
-                request["auth"]["type"], "noauth",
-                "admin must not inherit a mobile JWT: {path}"
-            );
-            assert!(
-                request["header"]
-                    .as_array()
-                    .ok_or("missing Postman administrator headers")?
-                    .iter()
-                    .any(|header| {
-                        header["key"]
-                            .as_str()
-                            .is_some_and(|key| key.eq_ignore_ascii_case("cookie"))
-                            && header["value"] == "{{adminCookie}}"
-                            && header["disabled"] != true
-                    }),
-                "administrator cookie is required: {path}"
-            );
-        }
-        if path.starts_with("/api/web/") {
-            assert_eq!(
-                request["auth"]["type"], "noauth",
-                "website requests must not inherit a mobile JWT: {path}"
-            );
-            let headers = request["header"]
-                .as_array()
-                .ok_or("missing Postman website headers")?;
-            let has_header = |name: &str, value: &str| {
-                headers.iter().any(|header| {
-                    header["key"]
-                        .as_str()
-                        .is_some_and(|key| key.eq_ignore_ascii_case(name))
-                        && header["value"] == value
-                        && header["disabled"] != true
+            .or_else(|| url["raw"].as_str())
+            .ok_or("missing URL")?;
+        let relative = raw.strip_prefix("{{baseUrl}}").ok_or("missing baseUrl")?;
+        let (path, query) = relative.split_once('?').unwrap_or((relative, ""));
+        if let Some(params) = url["query"].as_array() {
+            let enabled = params
+                .iter()
+                .filter(|p| p["disabled"] != true)
+                .map(|p| {
+                    let key = p["key"].as_str().ok_or("missing parameter name")?;
+                    let value = p["value"].as_str().ok_or("missing parameter value")?;
+                    Ok::<_, &'static str>(format!("{key}={value}"))
                 })
-            };
-            if request["method"] != "GET" {
-                assert!(
-                    has_header("Origin", "{{webAccountOrigin}}"),
-                    "website mutation origin: {path}"
-                );
-            }
-            if !path.contains("/otp/") && !path.ends_with("/plans") {
-                assert!(
-                    has_header("Cookie", "{{webAccountCookie}}"),
-                    "website session cookie: {path}"
-                );
-            }
+                .collect::<Result<Vec<_>, _>>()?
+                .join("&");
+            assert_eq!(
+                enabled, query,
+                "Postman Params and raw URL differ for {path}"
+            );
         }
-        routes.push(Route {
+        let route = Route {
             method: request["method"]
                 .as_str()
-                .ok_or("missing Postman request method")?
+                .ok_or("missing method")?
                 .to_owned(),
             path: normalized_parameters(path),
-        });
+        };
+        let mut headers = BTreeMap::new();
+        for h in request["header"].as_array().ok_or("missing headers")? {
+            if h["disabled"] != true {
+                let key = h["key"]
+                    .as_str()
+                    .ok_or("missing header name")?
+                    .to_ascii_lowercase();
+                let value = h["value"].as_str().ok_or("missing header value")?;
+                assert!(
+                    headers.insert(key, value).is_none(),
+                    "duplicate header: {path}"
+                );
+            }
+        }
+        check_request_headers(request, &route, &headers);
+        let body = postman_body(&request["body"], path)?;
+        if path == "/api/auth/refresh" {
+            assert_eq!(body["recovery_id"], "{{refreshRecoveryId}}");
+            assert_eq!(headers["idempotency-key"], "{{refreshRecoveryId}}");
+        }
+        let contract = serde_json::json!([
+            url,
+            headers,
+            request["auth"],
+            body,
+            item["event"],
+            item["protocolProfileBehavior"]
+        ]);
+        assert!(
+            routes.insert(route, contract).is_none(),
+            "duplicate route: {path}"
+        );
     }
     Ok(())
+}
+
+fn postman_body(body: &Value, path: &str) -> Result<Value, serde_json::Error> {
+    let Some(raw) = body["raw"].as_str() else {
+        return Ok(body.clone());
+    };
+    // These placeholders represent JSON numbers. Use distinct values for comparison.
+    let json = raw
+        .replace("{{continuationCreditCost}}", "0")
+        .replace("{{moderationVersion}}", "2")
+        .replace("{{smsSafetyVersion}}", "3")
+        .replace("{{phonePolicyVersion}}", "4");
+    let mut sample: Value = serde_json::from_str(&json)?;
+    // Compare field names, enum values and references, ignoring localized example text.
+    for field in [
+        "message",
+        "content",
+        "bio",
+        "name",
+        "reason",
+        "notes",
+        "response",
+        "description",
+        "details",
+    ] {
+        if field == "reason" && path == "/api/reports" {
+            continue;
+        }
+        if sample[field]
+            .as_str()
+            .is_some_and(|text| !text.starts_with("{{"))
+        {
+            sample[field] = Value::String(String::new());
+        }
+    }
+    if let Some(answers) = sample["answers"].as_array_mut() {
+        for entry in answers {
+            assert!(entry["answer"].is_string());
+            entry["answer"] = Value::String(String::new());
+        }
+    }
+    Ok(sample)
+}
+
+fn check_request_headers(request: &Value, route: &Route, headers: &BTreeMap<String, &str>) {
+    let path = route.path.as_str();
+    let mutation = route.method != "GET";
+    let header = |key: &str| headers.get(key).copied();
+    let admin = path.starts_with("/api/admin/") || (!mutation && path == "/api/matches/:parameter");
+    let web = path.starts_with("/api/web/");
+    if admin && !path.contains("/auth/login/") && !path.contains("/auth/bootstrap/") {
+        assert_eq!(header("cookie"), Some("{{adminCookie}}"), "{path}");
+        if mutation {
+            assert_eq!(header("origin"), Some("{{adminOrigin}}"), "{path}");
+        }
+    }
+    if web {
+        if mutation {
+            assert_eq!(header("origin"), Some("{{webAccountOrigin}}"), "{path}");
+        }
+        if !path.contains("/otp/") {
+            assert_eq!(header("cookie"), Some("{{webAccountCookie}}"), "{path}");
+        }
+    }
+    let public = path.starts_with("/health/")
+        || path.starts_with("/api/public/")
+        || path.starts_with("/api/billing/")
+        || path.starts_with("/api/auth/otp/")
+        || path.ends_with("/webhook")
+        || matches!(
+            path,
+            "/api/auth/refresh" | "/api/legal/documents" | "/api/plans"
+        );
+    if admin || web || public {
+        assert_eq!(request["auth"]["type"], "noauth", "{path}");
+    } else {
+        assert_eq!(request["auth"]["type"], "bearer", "{path}");
+        assert_eq!(
+            request["auth"]["bearer"][0]["value"], "{{accessToken}}",
+            "{path}"
+        );
+    }
+    let json = request["body"]["mode"] == "raw";
+    assert_eq!(
+        header("content-type"),
+        json.then_some("application/json"),
+        "{path}"
+    );
+    if path == "/api/users/me/photo" && route.method == "PUT" {
+        assert_eq!(request["body"]["formdata"][0]["key"], "photo");
+        assert_eq!(request["body"]["formdata"][0]["type"], "file");
+    }
 }
 
 fn normalized_parameters(path: &str) -> String {

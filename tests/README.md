@@ -8,14 +8,14 @@ développement isolée. Les suites d’intégration modifient des données ; ne 
 ## Contrats partagés par les quatre projets
 
 ```bash
-python3 scripts/openapi-contract.py
-python3 -m unittest discover -s tests -p test_openapi_contract.py
-python3 scripts/openapi-contract.py --workspace ..
+cargo test --locked --test route_inventory --test profiles_contract
 ```
 
-Les deux premières commandes contrôlent le contrat dans le dépôt API. La dernière suppose que les
-quatre dépôts sont voisins. Elle vérifie notamment les valeurs du lecteur juridique du site et les
-jeux de données communs au dashboard et à Flutter. Ces contrôles ne démarrent aucune application.
+Cette commande vérifie dans le dépôt API les routes Axum, la documentation HTTP, les deux
+[collections Postman](../postman/README.md) et les réponses des routes de profil.
+Le [workflow de livraison](../.github/workflows/release-contracts.yml) compare aussi les exemples
+JSON partagés avec Flutter et le dashboard, ainsi que les documents et langues du site avec
+le catalogue initial de la migration 012.
 
 Pour les documents légaux, compléter par les scénarios [PostgreSQL isolés](#postgresql-isolé)
 de [tests/outbox_postgres/legal.rs](outbox_postgres/legal.rs) et la [recette des clients](../docs/deployment/integration.md#vérifier-la-livraison).
@@ -39,8 +39,8 @@ et [Test de charge](../docs/testing/load-testing.md).
 
 ## GitHub Actions
 
-Le [workflow Backend](../.github/workflows/backend.yml) vérifie d’abord les secrets suivis par Git
-et le contrat OpenAPI. Trois tâches s’exécutent ensuite en parallèle. `quality` contrôle le code Rust,
+Le [workflow Backend](../.github/workflows/backend.yml) vérifie d’abord les secrets suivis par Git.
+Trois tâches s’exécutent ensuite en parallèle. `quality` contrôle le code Rust,
 `tests` exécute les suites de tests et `runtime` construit les images et vérifie les rôles et la restauration.
 Le contrôle final `backend` exige la réussite des quatre tâches précédentes.
 

@@ -105,7 +105,8 @@
                       "  const data = pm.response.json();",
                       "  if (data.access_token) pm.collectionVariables.set(\"accessToken\", data.access_token);",
                       "  if (data.refresh_token) pm.collectionVariables.set(\"refreshToken\", data.refresh_token);",
-                      "  pm.collectionVariables.unset(\"mobileOtpChallengeId\");",
+                      "  pm.collectionVariables.set(\"mobileOtpChallengeId\", \"\");",
+                      "  if (data.refresh_token) pm.collectionVariables.set(\"refreshRecoveryId\", \"\");",
                       "}"
                     ]
                   }
@@ -124,6 +125,10 @@
                   {
                     "key": "Content-Type",
                     "value": "application/json"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{refreshRecoveryId}}"
                   }
                 ],
                 "url": "{{baseUrl}}/api/auth/refresh",
@@ -132,17 +137,28 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\"\n}",
+                  "raw": "{\n  \"refresh_token\": \"{{refreshToken}}\",\n  \"recovery_id\": \"{{refreshRecoveryId}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
                     }
                   }
                 },
-                "description": "{ refresh_token, recovery_id? } → 200 { access_token, refresh_token }. Persist a UUIDv4 attempt before sending; recovery requires both recovery_id and a single matching Idempotency-Key header. Either alone is rejected before rotation. Retry only with the same original token and key. The active replacement can be recovered for seven days without extending its expiry. A different-key replay of an authentic unexpired parent still revokes the family. Revocation or banning purges recovery data. This legacy sample omits recovery; see docs/features/refresh-recovery.md."
+                "description": "The same UUIDv4 is sent in recovery_id and Idempotency-Key. After a lost response, retry with the same refreshToken and UUID. Success replaces both tokens and resets the key. Do not refresh concurrently."
               },
               "response": [],
               "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (!pm.variables.get(\"refreshRecoveryId\")) {",
+                      "  pm.collectionVariables.set(\"refreshRecoveryId\", pm.variables.replaceIn(\"{{$guid}}\"));",
+                      "}"
+                    ]
+                  }
+                },
                 {
                   "listen": "test",
                   "script": {
@@ -152,6 +168,7 @@
                       "  const data = pm.response.json();",
                       "  if (data.access_token) pm.collectionVariables.set(\"accessToken\", data.access_token);",
                       "  if (data.refresh_token) pm.collectionVariables.set(\"refreshToken\", data.refresh_token);",
+                      "  if (data.refresh_token) pm.collectionVariables.set(\"refreshRecoveryId\", \"\");",
                       "}"
                     ]
                   }
@@ -218,14 +235,14 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{}",
+                  "raw": "{\n  \"event_type\": \"sms_sent\",\n  \"channel\": \"sms\",\n  \"test_mode\": true,\n  \"sender_id\": \"Histae\",\n  \"timestamp\": \"2026-09-21T12:00:00Z\",\n  \"event_id\": \"00000000-0000-4000-8000-000000000001\",\n  \"campaign_id\": \"00000000-0000-4000-8000-000000000002\",\n  \"swg_uid\": \"message-1\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
                     }
                   }
                 },
-                "description": "Raw JSON body + webhook-id, webhook-timestamp, webhook-signature → 200 { received: true }.\n\nHMAC signature over id.timestamp.raw-body. Use a signed Sweego callback; the placeholders return 401."
+                "description": "Raw JSON body + webhook-id, webhook-timestamp, webhook-signature → 200 { received: true }.\n\nHMAC signature over id.timestamp.raw-body. Use a signed Sweego callback; the placeholders return 401.\n\nUnsigned test example. Replace the whole body with the exact signed payload and supply its three matching headers."
               },
               "response": []
             }
@@ -451,7 +468,28 @@
                     "value": "application/json"
                   }
                 ],
-                "url": "{{baseUrl}}/api/auth/sessions",
+                "url": {
+                  "raw": "{{baseUrl}}/api/auth/sessions?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "auth",
+                    "sessions"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -1330,7 +1368,27 @@
                     "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
                   }
                 ],
-                "url": "{{baseUrl}}/api/feed",
+                "url": {
+                  "raw": "{{baseUrl}}/api/feed?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "feed"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -1398,7 +1456,33 @@
                     "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
                   }
                 ],
-                "url": "{{baseUrl}}/api/matches/me",
+                "url": {
+                  "raw": "{{baseUrl}}/api/matches/me?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "matches",
+                    "me"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -1555,7 +1639,34 @@
                     "value": "application/json"
                   }
                 ],
-                "url": "{{baseUrl}}/api/matches/{{matchId}}/messages",
+                "url": {
+                  "raw": "{{baseUrl}}/api/matches/{{matchId}}/messages?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "matches",
+                    "{{matchId}}",
+                    "messages"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -1920,7 +2031,7 @@
                     }
                   }
                 },
-                "description": "{ push_token, platform: ios or android, app_version? } → 201 with the public device record. A token linked to another account returns 409 device_token_conflict."
+                "description": "{ push_token, platform: ios or android, app_version?, language? } → 201 with the public device record. A token linked to another account returns 409 device_token_conflict."
               },
               "response": []
             },
@@ -2109,7 +2220,10 @@
                 },
                 "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ confirmation_token } → 202 { request_id, status: \"in_progress\" }.\n\nDisables the account; use only a test account and the one-time token from the previous route."
               },
-              "response": []
+              "response": [],
+              "protocolProfileBehavior": {
+                "disableBodyPruning": true
+              }
             },
             {
               "name": "POST /api/users/me/data-subject-requests",
@@ -2229,7 +2343,29 @@
                     "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
                   }
                 ],
-                "url": "{{baseUrl}}/api/users/me/blocks?limit=50",
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me/blocks?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me",
+                    "blocks"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -2240,7 +2376,7 @@
                     }
                   ]
                 },
-                "description": "200 with blocks and optional next_cursor. Photo is always null. Limit from 1 to 100. Add the encoded cursor parameter for the next page."
+                "description": "List blocked users. Limit 1–100. Enable cursor with next_cursor for the next page. Photo is always null."
               },
               "response": []
             },
@@ -2428,7 +2564,25 @@
                     "value": "application/json"
                   }
                 ],
-                "url": "{{baseUrl}}/api/users/me/reports",
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me/reports",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me",
+                    "reports"
+                  ],
+                  "query": [
+                    {
+                      "key": "before",
+                      "value": "{{before}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -2439,7 +2593,7 @@
                     }
                   ]
                 },
-                "description": "Read my reports For the next page, add ?before= with the returned next_cursor."
+                "description": "Read my reports. Enable before with next_cursor for the next page."
               },
               "response": []
             },
@@ -2453,7 +2607,27 @@
                     "value": "application/json"
                   }
                 ],
-                "url": "{{baseUrl}}/api/users/me/data-subject-requests/{{dsrId}}/messages",
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me/data-subject-requests/{{dsrId}}/messages",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me",
+                    "data-subject-requests",
+                    "{{dsrId}}",
+                    "messages"
+                  ],
+                  "query": [
+                    {
+                      "key": "before",
+                      "value": "{{before}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -2464,7 +2638,7 @@
                     }
                   ]
                 },
-                "description": "Read my privacy request thread For the next page, add ?before= with the returned next_cursor."
+                "description": "Read my privacy request thread. Enable before with next_cursor for the next page."
               },
               "response": []
             },
@@ -2591,7 +2765,25 @@
                     "value": "application/json"
                   }
                 ],
-                "url": "{{baseUrl}}/api/users/me/support-cases",
+                "url": {
+                  "raw": "{{baseUrl}}/api/users/me/support-cases",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "users",
+                    "me",
+                    "support-cases"
+                  ],
+                  "query": [
+                    {
+                      "key": "before",
+                      "value": "{{before}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "bearer",
                   "bearer": [
@@ -2602,7 +2794,7 @@
                     }
                   ]
                 },
-                "description": "List my support cases For the next page, add ?before= with the returned next_cursor."
+                "description": "List my support cases. Enable before with next_cursor for the next page."
               },
               "response": []
             },
@@ -3006,9 +3198,23 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "**Recent authentication required**; 201, options for an additional passkey."
+                "description": "**Recent authentication required**; 201, options for an additional passkey. The challenge is stored in challengeId for verification."
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 201) {",
+                      "  const value = pm.response.json().challenge_id;",
+                      "  if (value != null) pm.collectionVariables.set(\"challengeId\", String(value));",
+                      "}"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "POST /api/admin/auth/credentials/verify",
@@ -3189,7 +3395,29 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/auth/events",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/auth/events?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "auth",
+                    "events"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3221,7 +3449,48 @@
                     "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/users",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "active",
+                      "disabled": true
+                    },
+                    {
+                      "key": "role",
+                      "value": "user",
+                      "disabled": true
+                    },
+                    {
+                      "key": "search",
+                      "value": "Alice",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3243,7 +3512,23 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/user-names?ids={{targetUserId}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/user-names?ids={{targetUserId}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "user-names"
+                  ],
+                  "query": [
+                    {
+                      "key": "ids",
+                      "value": "{{targetUserId}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3270,7 +3555,24 @@
                     "description": "fr, en, es, it; region tags and quality values supported. Disable to use the account preference."
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/users/{{targetUserId}}?reason={{auditReason}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/users/{{targetUserId}}?reason={{auditReason}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "users",
+                    "{{targetUserId}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3468,7 +3770,37 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/matches/{{targetUserId}}?reason={{auditReason}}&limit={{pageSize}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/matches/{{targetUserId}}?reason={{auditReason}}&limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "matches",
+                    "{{targetUserId}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3490,7 +3822,39 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/matches/{{matchId}}/messages?reason={{auditReason}}&limit={{pageSize}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/matches/{{matchId}}/messages?reason={{auditReason}}&limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "matches",
+                    "{{matchId}}",
+                    "messages"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3512,7 +3876,38 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/reports",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/reports?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "reports"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "pending",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3573,7 +3968,38 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/data-subject-requests",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/data-subject-requests?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "data-subject-requests"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "pending",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3634,7 +4060,37 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/data-access-logs?user_id={{targetUserId}}&limit={{pageSize}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/data-access-logs?user_id={{targetUserId}}&limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "data-access-logs"
+                  ],
+                  "query": [
+                    {
+                      "key": "user_id",
+                      "value": "{{targetUserId}}"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3953,7 +4409,43 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/content-moderation",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/content-moderation?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "content-moderation"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "pending",
+                      "disabled": true
+                    },
+                    {
+                      "key": "content_type",
+                      "value": "photo",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -3979,13 +4471,44 @@
                     "value": "{{language}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/content-moderation/{{moderationCaseId}}?reason={{auditReason}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/content-moderation/{{moderationCaseId}}?reason={{auditReason}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "content-moderation",
+                    "{{moderationCaseId}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
                 "description": "Case UUID + optional reason query parameter for the superadmin → audited content."
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "  const value = pm.response.json().version;",
+                      "  if (value != null) pm.collectionVariables.set(\"moderationVersion\", String(value));",
+                      "}"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "PATCH /api/admin/content-moderation/:id",
@@ -4019,14 +4542,14 @@
                 },
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"version\": 1,\n  \"decision\": \"approved\",\n  \"reason\": \"Content reviewed manually\"\n}",
+                  "raw": "{\n  \"version\": {{moderationVersion}},\n  \"decision\": \"approved\",\n  \"reason\": \"Content reviewed manually\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"
                     }
                   }
                 },
-                "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ version, decision, reason? } → 200 { message: \"content moderation decision recorded\" }. Reason is required for an admin and optional for the superadmin.\n\nUse the current version from the detail response. Photo review uses the same decision and reason fields as other content."
+                "description": "⚠️ Changes or deletes data: run manually against a test instance.\n\n{ version, decision, reason? } → 200 { message: \"content moderation decision recorded\" }. Reason is required for an admin and optional for the superadmin.\n\nUse the current version from the detail response. Photo review uses the same decision and reason fields as other content.\n\nRead the target case to load its version before reviewing."
               },
               "response": []
             }
@@ -4049,7 +4572,23 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/metrics",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/metrics?revenue_period={{revenuePeriod}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "metrics"
+                  ],
+                  "query": [
+                    {
+                      "key": "revenue_period",
+                      "value": "{{revenuePeriod}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4071,7 +4610,23 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/revenue",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/revenue?revenue_period={{revenuePeriod}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "revenue"
+                  ],
+                  "query": [
+                    {
+                      "key": "revenue_period",
+                      "value": "{{revenuePeriod}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4093,7 +4648,38 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/photo-reconciliation",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/photo-reconciliation?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "photo-reconciliation"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0",
+                      "disabled": true
+                    },
+                    {
+                      "key": "status",
+                      "value": "all",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4154,7 +4740,29 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/outbox/dead-letters",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/outbox/dead-letters?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "outbox",
+                    "dead-letters"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4263,9 +4871,23 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "SMS protection state: per-phone limits, aggregate counts, suspension and version. No phone identifiers. Copy version for the mutation."
+                "description": "SMS protection state: per-phone limits, aggregate counts, suspension and version. No phone identifiers. A 200 response sets smsSafetyVersion. Read again before making changes."
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "  const value = pm.response.json().version;",
+                      "  if (value != null) pm.collectionVariables.set(\"smsSafetyVersion\", String(value));",
+                      "}"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "GET /api/admin/legal/content",
@@ -4281,7 +4903,24 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/legal/content?slug=terms-of-use",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/legal/content?slug={{legalSlug}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "legal",
+                    "content"
+                  ],
+                  "query": [
+                    {
+                      "key": "slug",
+                      "value": "{{legalSlug}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 }
@@ -4324,7 +4963,38 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/legal/documents/history?slug=terms-of-use&section=editions&limit=20",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/legal/documents/history?slug={{legalSlug}}&section=editions&limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "legal",
+                    "documents",
+                    "history"
+                  ],
+                  "query": [
+                    {
+                      "key": "slug",
+                      "value": "{{legalSlug}}"
+                    },
+                    {
+                      "key": "section",
+                      "value": "editions"
+                    },
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4346,7 +5016,30 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/legal/documents/publications?limit=20",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/legal/documents/publications?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "legal",
+                    "documents",
+                    "publications"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4368,7 +5061,30 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/legal/documents/review-references?limit=20",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/legal/documents/review-references?limit={{pageSize}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "legal",
+                    "documents",
+                    "review-references"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "cursor",
+                      "value": "{{cursor}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4402,10 +5118,10 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "Copy active_version and draft.revision from the editor before saving a draft.",
+                "description": "⚠️ Saves a draft. Copy active_version from GET to legalActiveVersion (use JSON null if absent). For an existing draft replace draft_revision null with its quoted UUID. Review all four translations before sending.",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"slug\": \"terms-of-use\",\n  \"action\": \"save\",\n  \"expected_version\": null,\n  \"draft_revision\": null,\n  \"translations\": {\n    \"fr\": \"# FR\",\n    \"en\": \"# EN\",\n    \"es\": \"# ES\",\n    \"it\": \"# IT\"\n  }\n}",
+                  "raw": "{\n  \"slug\": \"{{legalSlug}}\",\n  \"action\": \"save\",\n  \"expected_version\": \"{{legalActiveVersion}}\",\n  \"draft_revision\": null,\n  \"translations\": {\n    \"fr\": \"# FR\",\n    \"en\": \"# EN\",\n    \"es\": \"# ES\",\n    \"it\": \"# IT\"\n  }\n}",
                   "options": {
                     "raw": {
                       "language": "json"
@@ -4583,17 +5299,30 @@
                   {
                     "key": "Cookie",
                     "value": "{{adminCookie}}"
-                  },
-                  {
-                    "key": "Origin",
-                    "value": "{{adminOrigin}}"
-                  },
-                  {
-                    "key": "Content-Type",
-                    "value": "application/json"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/sms-safety/phone-blocklist?limit=25&offset=0",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/sms-safety/phone-blocklist?limit={{pageSize}}&offset=0",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "sms-safety",
+                    "phone-blocklist"
+                  ],
+                  "query": [
+                    {
+                      "key": "limit",
+                      "value": "{{pageSize}}"
+                    },
+                    {
+                      "key": "offset",
+                      "value": "0"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4627,7 +5356,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "Looks up a French phone in the request body. Never reveals an account. Returns id=null and version=0 if no policy exists.",
+                "description": "Looks up a French phone in the request body. Never reveals an account. Returns id=null and version=0 if no policy exists. A 200 response sets phonePolicyVersion for this number.",
                 "body": {
                   "mode": "raw",
                   "raw": "{\n  \"phone_number\": \"{{phoneNumber}}\"\n}",
@@ -4638,7 +5367,21 @@
                   }
                 }
               },
-              "response": []
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.response.code === 200) {",
+                      "  const value = pm.response.json().version;",
+                      "  if (value != null) pm.collectionVariables.set(\"phonePolicyVersion\", String(value));",
+                      "}"
+                    ]
+                  }
+                }
+              ]
             },
             {
               "name": "PATCH /api/admin/sms-safety/phone-blocklist",
@@ -4737,11 +5480,34 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/data-subject-requests/{{dsrId}}/messages?reason={{auditReason}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/data-subject-requests/{{dsrId}}/messages?reason={{auditReason}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "data-subject-requests",
+                    "{{dsrId}}",
+                    "messages"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    },
+                    {
+                      "key": "before",
+                      "value": "{{before}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "Read a privacy request thread For the next page, add &before= with the returned next_cursor. Requires recent authentication. The reason is optional for superadmin."
+                "description": "Read a privacy request thread. Enable before with next_cursor for the next page. Requires recent authentication. The reason is optional for superadmin."
               },
               "response": []
             },
@@ -4798,7 +5564,25 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/data-subject-requests/{{dsrId}}/assisted-export?reason={{auditReason}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/data-subject-requests/{{dsrId}}/assisted-export?reason={{auditReason}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "data-subject-requests",
+                    "{{dsrId}}",
+                    "assisted-export"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -4846,11 +5630,28 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/support-cases",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/support-cases",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "support-cases"
+                  ],
+                  "query": [
+                    {
+                      "key": "before",
+                      "value": "{{before}}",
+                      "disabled": true
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "List support case metadata. Add ?before= with next_cursor for the next page."
+                "description": "List support case metadata. Enable before with next_cursor for the next page."
               },
               "response": []
             },
@@ -4868,7 +5669,24 @@
                     "value": "{{adminCookie}}"
                   }
                 ],
-                "url": "{{baseUrl}}/api/admin/support-cases/{{supportCaseId}}?reason={{auditReason}}",
+                "url": {
+                  "raw": "{{baseUrl}}/api/admin/support-cases/{{supportCaseId}}?reason={{auditReason}}",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "admin",
+                    "support-cases",
+                    "{{supportCaseId}}"
+                  ],
+                  "query": [
+                    {
+                      "key": "reason",
+                      "value": "{{auditReason}}"
+                    }
+                  ]
+                },
                 "auth": {
                   "type": "noauth"
                 },
@@ -5054,18 +5872,37 @@
             },
             "description": "Use the exact query of a genuine AdMob signed callback, without the leading ?. Do not reorder or re-encode it. No fabricated watched=true proof is accepted. Disabled provider: 503; invalid proof: 400; verified grant/replay: 200. To validate only the URL in the AdMob console, set Custom data to histae-ssv-validation and leave User ID empty: the callback remains signed, returns 200 and never grants credit. For an ad view, the SDK sends the intent UUID as custom_data and all reward checks remain enforced. Do not include a personal user_id."
           },
-          "response": []
+          "response": [],
+          "protocolProfileBehavior": {
+            "disableUrlEncoding": true
+          }
         }
       ]
     },
     {
-      "name": "Store purchases and website payments",
+      "name": "Store purchases",
       "item": [
         {
           "name": "GET /api/billing/store-products",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/api/billing/store-products?provider={{storeProvider}}",
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/store-products?provider={{storeProvider}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "store-products"
+              ],
+              "query": [
+                {
+                  "key": "provider",
+                  "value": "{{storeProvider}}"
+                }
+              ]
+            },
             "header": [
               {
                 "key": "Accept",
@@ -5287,7 +6124,23 @@
           "name": "GET /api/admin/store-billing",
           "request": {
             "method": "GET",
-            "url": "{{baseUrl}}/api/admin/store-billing?period=last_30_days",
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/store-billing?period=last_30_days",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "store-billing"
+              ],
+              "query": [
+                {
+                  "key": "period",
+                  "value": "last_30_days"
+                }
+              ]
+            },
             "header": [
               {
                 "key": "Accept",
@@ -5300,10 +6153,6 @@
               {
                 "key": "Cookie",
                 "value": "{{adminCookie}}"
-              },
-              {
-                "key": "Origin",
-                "value": "{{adminOrigin}}"
               }
             ],
             "auth": {
@@ -5367,11 +6216,41 @@
         "method": "GET",
         "header": [
           {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
             "key": "Accept-Language",
-            "value": "en"
+            "value": "{{language}}"
           }
         ],
-        "url": "{{baseUrl}}/api/public/legal?slug=terms-of-use&language=en"
+        "url": {
+          "raw": "{{baseUrl}}/api/public/legal?slug={{legalSlug}}&language={{language}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "public",
+            "legal"
+          ],
+          "query": [
+            {
+              "key": "slug",
+              "value": "{{legalSlug}}"
+            },
+            {
+              "key": "language",
+              "value": "{{language}}"
+            },
+            {
+              "key": "version",
+              "value": "{{legalEdition}}",
+              "disabled": true
+            }
+          ]
+        },
+        "description": "Read the current public document. Enable version with an ed-… edition to read an archive."
       },
       "response": []
     },
@@ -5384,8 +6263,12 @@
         "method": "GET",
         "header": [
           {
+            "key": "Accept",
+            "value": "application/json"
+          },
+          {
             "key": "Accept-Language",
-            "value": "en"
+            "value": "{{language}}"
           }
         ],
         "url": "{{baseUrl}}/api/legal/documents",
@@ -5504,10 +6387,6 @@
                 "value": "{{language}}"
               },
               {
-                "key": "Origin",
-                "value": "{{webAccountOrigin}}"
-              },
-              {
                 "key": "Cookie",
                 "value": "{{webAccountCookie}}"
               }
@@ -5545,7 +6424,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Close the shared website account/payment session and expire the cookie. Exact Origin required."
+            "description": "Close the website session and expire its cookie. Exact Origin required."
           },
           "response": []
         },
@@ -5590,7 +6469,10 @@
               }
             }
           },
-          "response": []
+          "response": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
         },
         {
           "name": "POST /api/web/privacy/deletion-token",
@@ -5618,9 +6500,23 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Issue a single-use, expiring confirmation token bound to the website-cookie account. Returns 201; copy confirmation_token into deletionToken. Does not delete the account yet."
+            "description": "Issue a single-use token for the website account and store confirmation_token in webDeletionToken on 201."
           },
-          "response": []
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "  const value = pm.response.json().confirmation_token;",
+                  "  if (value != null) pm.collectionVariables.set(\"webDeletionToken\", String(value));",
+                  "}"
+                ]
+              }
+            }
+          ]
         },
         {
           "name": "DELETE /api/web/privacy/account",
@@ -5655,7 +6551,7 @@
             "description": "⚠️ Permanently close the signed-in account using its confirmation token. Returns 202 and expires the website cookie; all sessions become invalid and resumable background erasure starts. This does not confirm completion of storage/provider cleanup. Never retry automatically after an uncertain response.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"confirmation_token\": \"{{deletionToken}}\"\n}",
+              "raw": "{\n  \"confirmation_token\": \"{{webDeletionToken}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -5663,7 +6559,10 @@
               }
             }
           },
-          "response": []
+          "response": [],
+          "protocolProfileBehavior": {
+            "disableBodyPruning": true
+          }
         }
       ]
     }
@@ -5901,7 +6800,7 @@
     },
     {
       "key": "language",
-      "value": "fr",
+      "value": "en",
       "type": "string"
     },
     {
@@ -5999,6 +6898,51 @@
       "value": "",
       "type": "string",
       "description": "identity_revision returned by the user detail endpoint."
+    },
+    {
+      "key": "cursor",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "before",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "legalEdition",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "webDeletionToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshRecoveryId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "legalActiveVersion",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "legalSlug",
+      "value": "terms-of-use",
+      "type": "string"
+    },
+    {
+      "key": "moderationVersion",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "revenuePeriod",
+      "value": "month_to_date",
+      "type": "string"
     }
   ]
 }

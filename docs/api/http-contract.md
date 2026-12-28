@@ -998,22 +998,3 @@ Les dead letters exposent type, tentatives et code normalisé, jamais payload/ag
 Axum à ceux des tableaux et des collections Postman. Les réponses automatiques à HEAD et aux
 preflights CORS sont hors inventaire. Les suites HTTP et PostgreSQL testent les corps, statuts,
 autorisations et règles de rejeu. Voir [Tests](../../tests/README.md).
-
-
-### Contrat OpenAPI interne
-
-`docs/api/openapi.json` est généré par `python scripts/openapi-contract.py --write`.
-La génération associe cet inventaire HTTP aux modèles de `docs/api/openapi-models.json`.
-`python scripts/openapi-contract.py` vérifie le résultat et les fixtures partagées. L'inventaire
-Rust, la documentation, OpenAPI et les collections Postman doivent correspondre.
-
-Les 170 opérations portent `x-schema-status: typed` et décrivent les modèles et statuts structurés.
-L’export de données personnelles possède une enveloppe stable et contient certains enregistrements
-SQL extensibles. Conserver le contrat textuel détaillé et ses tests HTTP lors de chaque évolution.
-Les charges utiles des huit événements SSE figurent dans `x-sse-events`. La section Temps réel
-précise l’absence de rejeu et les délais de reprise.
-Ce fichier est interne au dépôt et n'est pas servi par l'API.
-
-Pour une incompatibilité voulue, incrémenter la version majeure dans `openapi-models.json`,
-ajouter une note de transition versionnée `docs/api/compatibility/<ancienne>-to-<nouvelle>.md`,
-mettre à jour les clients et les fixtures, puis soumettre le changement à revue.
