@@ -22,3 +22,7 @@ scrape_configs:
       credentials_file: /run/secrets/histae_metrics_token
     static_configs:
       - targets: [api:9091]
+  - job_name: histae-alertmanager
+    metrics_path: /monitoring/alertmanager/metrics
+    static_configs:
+      - targets: [alertmanager:9093]

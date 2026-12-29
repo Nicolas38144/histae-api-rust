@@ -147,6 +147,8 @@ services:
       METRICS_HOST: 0.0.0.0
       PHOTO_CODEC_SOCKET: /run/histae-photo-codec/codec.sock
       DATA_EXPORT_SPOOL_DIR: /var/lib/histae-exports
+      DATA_EXPORT_PREPARE_TIMEOUT: ${DATA_EXPORT_PREPARE_TIMEOUT:-45s}
+      DATA_EXPORT_INCLUDE_PHOTO: ${DATA_EXPORT_INCLUDE_PHOTO:-false}
       POSTGRES_POOL_MAX: ${HISTAE_API_POSTGRES_POOL_MAX:-30}
     volumes:
       - photo-codec-socket:/run/histae-photo-codec:ro

@@ -269,3 +269,22 @@ Le smoke accepte seulement une URL loopback. Pour le LAN et les parcours authent
 
 Tester WebAuthn dans le navigateur, les achats sur appareil, les livraisons FCM/Sweego et
 la restauration après déploiement. Voir [Validation de la livraison](../docs/deployment/container-deployment.md#validation-de-la-livraison).
+
+## Flux, exports et budget de connexions
+
+Depuis la racine, sur les services jetables décrits plus haut, utiliser les commandes suivantes.
+
+```sh
+cargo test --locked --lib --test http_contract --test sse_contract --test privacy_rights_contract
+cargo build --locked --bin db-migrate
+python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --test privacy_rights_postgres
+bash scripts/verify-local-services.sh
+python3 scripts/check-postgres-budget.py
+```
+
+Le test de délai attend un verrou PostgreSQL sur une base de test, puis contrôle la restitution
+de la seule connexion du pool. Utiliser le lanceur isolé pour cette suite. Les contrôles de
+stockage vérifient séparément la lecture privée et le fichier WebP de l’export. Le calcul du
+[budget PostgreSQL](../docs/database/database.md#dimensionner-postgresql-avant-réplication)
+est statique. Le [test d’alerte](../docs/operations/observability.md#test-controle-des-alertes)
+simule une indisponibilité du destinataire avant la réception et la résolution.

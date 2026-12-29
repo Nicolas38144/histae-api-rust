@@ -265,6 +265,13 @@ impl ApiResources {
             config.workloads.data_export_max_bytes,
             config.workloads.data_export_max_concurrency,
         )
+        .with_preparation_timeout(config.workloads.data_export_prepare_timeout)
+        .with_photo_reader(
+            config
+                .workloads
+                .data_export_include_photo
+                .then(|| self.storage.clone() as Arc<dyn crate::media::storage::ExportPhotoReader>),
+        )
         .with_storage(
             config.workloads.data_export_spool_dir.clone(),
             config.workloads.data_export_download_timeout,

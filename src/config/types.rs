@@ -226,6 +226,8 @@ pub struct WorkloadConfig {
     pub data_export_max_bytes: u64,
     pub data_export_max_concurrency: u8,
     pub data_export_spool_dir: Option<std::path::PathBuf>,
+    pub data_export_prepare_timeout: Duration,
+    pub data_export_include_photo: bool,
     pub data_export_download_timeout: Duration,
 }
 

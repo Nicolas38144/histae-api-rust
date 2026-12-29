@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -34,7 +34,7 @@ pub struct LifecycleState {
     limiter: RateLimiter,
     global_policy: LimitPolicy,
     store_webhook_policy: LimitPolicy,
-    observer: Arc<dyn HttpObserver>,
+    pub(super) observer: Arc<dyn HttpObserver>,
     requests: Arc<Semaphore>,
     callbacks: Arc<CallbackSlots>,
 }
@@ -192,6 +192,7 @@ pub struct HttpObservation {
     pub status: StatusCode,
     pub request_id: String,
     pub duration_ms: f64,
+    pub stream: Option<StreamKind>,
 }
 
 impl HttpObservation {
@@ -206,8 +207,24 @@ impl HttpObservation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum StreamKind {
+    Sse,
+    Download,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum StreamOutcome {
+    Completed,
+    Cancelled,
+    Timeout,
+    Error,
+}
+
 pub trait HttpObserver: Send + Sync {
     fn record(&self, observation: HttpObservation);
+    fn stream_finished(&self, _kind: StreamKind, _outcome: StreamOutcome, _duration: Duration) {}
+    fn preflight(&self, _allowed: bool) {}
 }
 
 pub struct CompositeHttpObserver {
@@ -221,6 +238,16 @@ impl CompositeHttpObserver {
 }
 
 impl HttpObserver for CompositeHttpObserver {
+    fn stream_finished(&self, kind: StreamKind, outcome: StreamOutcome, duration: Duration) {
+        for observer in &self.observers {
+            observer.stream_finished(kind, outcome, duration);
+        }
+    }
+    fn preflight(&self, allowed: bool) {
+        for observer in &self.observers {
+            observer.preflight(allowed);
+        }
+    }
     fn record(&self, observation: HttpObservation) {
         for observer in &self.observers {
             observer.record(observation.clone());
@@ -335,24 +362,41 @@ pub async fn middleware(
             .headers_mut()
             .insert(const { HeaderName::from_static("x-request-id") }, value);
     }
-    let pending = PendingObservation {
-        observer: Arc::clone(&state.observer),
-        started_at,
-        method,
-        route,
-        status: response.status(),
-        request_id,
+    let status = response.status();
+    observe_response(
+        &mut response,
+        PendingObservation {
+            observer: Arc::clone(&state.observer),
+            started_at,
+            method,
+            route,
+            status,
+            request_id,
+        },
+    );
+    response
+}
+
+fn observe_response(response: &mut Response, pending: PendingObservation) {
+    let kind = if pending.method == "HEAD" {
+        None
+    } else {
+        stream_kind(response)
     };
-    if is_streaming_response(&response) {
+    let observer = pending.observer.clone();
+    pending.record(kind);
+    if let Some(kind) = kind {
+        let report = response
+            .extensions_mut()
+            .remove::<StreamReport>()
+            .unwrap_or_default();
+        report.start(observer, kind);
         let body = std::mem::replace(response.body_mut(), Body::empty());
         *response.body_mut() = Body::from_stream(ObservedBodyStream {
             inner: Box::pin(body.into_data_stream()),
-            pending: Some(pending),
+            report,
         });
-    } else {
-        pending.record();
     }
-    response
 }
 
 fn mobile_write_timeout_error(method: &Method, route: &str) -> Option<ApiError> {
@@ -368,7 +412,7 @@ fn mobile_write_timeout_error(method: &Method, route: &str) -> Option<ApiError> 
     Some(ApiError::busy(code).with_retry_after(5))
 }
 
-fn is_streaming_response(response: &Response) -> bool {
+fn stream_kind(response: &Response) -> Option<StreamKind> {
     let event_stream = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -389,7 +433,11 @@ fn is_streaming_response(response: &Response) -> bool {
                 .next()
                 .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
         });
-    event_stream || attachment
+    if event_stream {
+        Some(StreamKind::Sse)
+    } else {
+        attachment.then_some(StreamKind::Download)
+    }
 }
 
 struct PendingObservation {
@@ -417,8 +465,9 @@ fn normalized_method(method: &Method) -> &'static str {
 }
 
 impl PendingObservation {
-    fn record(self) {
+    fn record(self, stream: Option<StreamKind>) {
         self.observer.record(HttpObservation {
+            stream,
             method: self.method,
             route: self.route,
             status: self.status,
@@ -428,17 +477,41 @@ impl PendingObservation {
     }
 }
 
-struct ObservedBodyStream {
-    inner: Pin<Box<BodyDataStream>>,
-    pending: Option<PendingObservation>,
+// The export watchdog can finish a transfer even if the socket stops polling.
+// Exactly one terminal event wins, independently of the already emitted status.
+#[derive(Clone, Default)]
+pub(crate) struct StreamReport(Arc<Mutex<Option<PendingStream>>>);
+
+struct PendingStream {
+    observer: Arc<dyn HttpObserver>,
+    kind: StreamKind,
+    opened: Instant,
 }
 
-impl ObservedBodyStream {
-    fn record(&mut self) {
-        if let Some(pending) = self.pending.take() {
-            pending.record();
+impl StreamReport {
+    pub(crate) fn start(&self, observer: Arc<dyn HttpObserver>, kind: StreamKind) {
+        if let Ok(mut state) = self.0.lock() {
+            *state = Some(PendingStream {
+                observer,
+                kind,
+                opened: Instant::now(),
+            });
         }
     }
+
+    pub(crate) fn finish(&self, outcome: StreamOutcome) {
+        let pending = self.0.lock().ok().and_then(|mut state| state.take());
+        if let Some(event) = pending {
+            event
+                .observer
+                .stream_finished(event.kind, outcome, event.opened.elapsed());
+        }
+    }
+}
+
+struct ObservedBodyStream {
+    inner: Pin<Box<BodyDataStream>>,
+    report: StreamReport,
 }
 
 impl Stream for ObservedBodyStream {
@@ -446,8 +519,10 @@ impl Stream for ObservedBodyStream {
 
     fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let polled = self.inner.as_mut().poll_next(context);
-        if matches!(polled, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
-            self.record();
+        match &polled {
+            Poll::Ready(None) => self.report.finish(StreamOutcome::Completed),
+            Poll::Ready(Some(Err(_))) => self.report.finish(StreamOutcome::Error),
+            _ => {}
         }
         polled
     }
@@ -455,7 +530,7 @@ impl Stream for ObservedBodyStream {
 
 impl Drop for ObservedBodyStream {
     fn drop(&mut self) {
-        self.record();
+        self.report.finish(StreamOutcome::Cancelled);
     }
 }
 
@@ -525,7 +600,9 @@ mod tests {
     struct CountingObserver(AtomicUsize);
 
     impl HttpObserver for CountingObserver {
-        fn record(&self, _observation: HttpObservation) {
+        fn record(&self, _observation: HttpObservation) {}
+        fn stream_finished(&self, _: StreamKind, outcome: StreamOutcome, _: Duration) {
+            assert_eq!(outcome, StreamOutcome::Cancelled);
             self.0.fetch_add(1, Ordering::Relaxed);
         }
     }
@@ -597,16 +674,11 @@ mod tests {
     #[test]
     fn records_a_stream_observation_when_the_client_drops_the_body() {
         let observer = Arc::new(CountingObserver::default());
+        let report = StreamReport::default();
+        report.start(observer.clone(), StreamKind::Sse);
         let stream = ObservedBodyStream {
             inner: Box::pin(Body::from("event: connected\n\n").into_data_stream()),
-            pending: Some(PendingObservation {
-                observer: observer.clone(),
-                started_at: Instant::now(),
-                method: "GET",
-                route: None,
-                status: StatusCode::OK,
-                request_id: Uuid::new_v4().to_string(),
-            }),
+            report,
         };
         assert_eq!(observer.0.load(Ordering::Relaxed), 0);
         drop(stream);
@@ -614,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn defers_observation_for_download_attachments_as_well_as_event_streams() {
+    fn distinguishes_downloads_and_event_streams() {
         let event_stream = Response::builder()
             .header(header::CONTENT_TYPE, "text/event-stream; charset=utf-8")
             .body(Body::empty())
@@ -631,8 +703,69 @@ mod tests {
             .body(Body::empty())
             .expect("ordinary response");
 
-        assert!(is_streaming_response(&event_stream));
-        assert!(is_streaming_response(&attachment));
-        assert!(!is_streaming_response(&ordinary));
+        assert_eq!(stream_kind(&event_stream), Some(StreamKind::Sse));
+        assert_eq!(stream_kind(&attachment), Some(StreamKind::Download));
+        assert_eq!(stream_kind(&ordinary), None);
+    }
+    #[tokio::test]
+    async fn stream_headers_are_counted_immediately_and_terminal_outcomes_once() {
+        use crate::operations::{metrics::OperationalMetrics, prometheus::render_snapshot};
+        let metrics = Arc::new(OperationalMetrics::new());
+        let build = |body| {
+            let mut response = Response::builder()
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                .body(body)
+                .unwrap();
+            observe_response(
+                &mut response,
+                PendingObservation {
+                    observer: metrics.clone(),
+                    started_at: Instant::now(),
+                    method: "GET",
+                    route: None,
+                    status: StatusCode::OK,
+                    request_id: Uuid::new_v4().to_string(),
+                },
+            );
+            response
+        };
+        let open = build(Body::from("data: test\n\n"));
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.http[0].requests, 1);
+        assert_eq!(snapshot.http[0].latency_samples, 0);
+        assert_eq!(snapshot.streams.openings[&StreamKind::Sse].calls, 1);
+        assert!(snapshot.streams.lifetimes.is_empty());
+        drop(open);
+        let done = build(Body::from("event: end\n\n"));
+        axum::body::to_bytes(done.into_body(), 1024).await.unwrap();
+        let failed = build(Body::from_stream(futures_util::stream::iter([Err::<
+            Bytes,
+            _,
+        >(
+            std::io::Error::other("test"),
+        )])));
+        assert!(
+            axum::body::to_bytes(failed.into_body(), 1024)
+                .await
+                .is_err()
+        );
+        let snapshot = metrics.snapshot();
+        for outcome in [
+            StreamOutcome::Cancelled,
+            StreamOutcome::Completed,
+            StreamOutcome::Error,
+        ] {
+            assert_eq!(
+                snapshot.streams.lifetimes[&(StreamKind::Sse, outcome)].calls,
+                1
+            );
+        }
+        assert_eq!(snapshot.http[0].requests, 3);
+        assert_eq!(snapshot.http[0].errors, 0);
+        let text = render_snapshot(&snapshot, None, true);
+        assert!(text.contains(r#"histae_stream_open_duration_seconds_count{kind="sse"} 3"#));
+        assert!(
+            text.contains(r#"histae_stream_lifetime_seconds_count{kind="sse",outcome="error"} 1"#)
+        );
     }
 }

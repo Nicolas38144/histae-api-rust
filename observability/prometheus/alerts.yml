@@ -23,12 +23,26 @@ groups:
           summary: More than 2 percent of HTTP requests fail with 5xx
           runbook_url: docs/operations/observability.md#http-errors
       - alert: HistaeHttpLatencyHigh
-        expr: histogram_quantile(0.95, sum by (le) (rate(histae_http_request_duration_seconds_bucket[10m]))) > 0.75 and sum(increase(histae_http_requests_total[10m])) >= 20
+        expr: histogram_quantile(0.95, sum by (le) (rate(histae_http_request_duration_seconds_bucket[10m]))) > 0.75 and sum(increase(histae_http_request_duration_seconds_count[10m])) >= 20
         for: 5m
         labels: { severity: warning, component: http }
         annotations:
           summary: Aggregate HTTP p95 latency exceeds 750 ms
           runbook_url: docs/operations/observability.md#http-latency
+      - alert: HistaeDownloadFailures
+        expr: sum(increase(histae_stream_lifetime_seconds_count{kind="download",outcome=~"timeout|error"}[10m])) >= 3
+        for: 1m
+        labels: { severity: warning, component: http }
+        annotations:
+          summary: Repeated server-side download failures
+          runbook_url: docs/operations/observability.md#stream-outcomes
+      - alert: HistaeAlertDeliveryFailed
+        expr: sum(increase(alertmanager_notification_requests_failed_total{integration="webhook"}[10m])) >= 3 or min(up{job="histae-alertmanager"}) == 0
+        for: 2m
+        labels: { severity: critical, component: monitoring }
+        annotations:
+          summary: Check Alertmanager and the private receiver independently
+          runbook_url: docs/operations/observability.md#webhook-privé
       - alert: HistaeAuthenticationFailuresHigh
         expr: sum(increase(histae_http_responses_total{status=~"401|403"}[10m])) > 50
         for: 2m

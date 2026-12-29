@@ -221,6 +221,7 @@ impl DataRightsStore for RightsStore {
 #[derive(Clone)]
 struct ExportStore {
     oversized: bool,
+    photo: Option<String>,
 }
 
 impl DataExportStore for ExportStore {
@@ -244,7 +245,7 @@ impl DataExportStore for ExportStore {
                 snapshot_at: time::macros::datetime!(2030-01-01 00:00:00 UTC),
                 account: json!({"user_id": user_id}),
                 profile: json!({"firstname": "Ada"}),
-                photo_key: None,
+                photo_key: self.photo.clone(),
                 preferences: Value::Null,
                 subscription: Value::Null,
                 discovery_rows: 0,
@@ -296,7 +297,10 @@ fn fixture(
     ));
     let rights_service = DataRightsService::new(Arc::new(rights.clone()));
     let export_service = DataExportService::new(
-        Arc::new(ExportStore { oversized }),
+        Arc::new(ExportStore {
+            oversized,
+            photo: None,
+        }),
         Arc::new(rights),
         Arc::new(Photos),
         25,
@@ -576,4 +580,125 @@ async fn oversized_exports_fail_before_exposing_a_partial_response() {
         json_body(response).await["error"]["code"],
         "data_export_too_large"
     );
+}
+
+struct PhotoFixture;
+impl histae_api_rust::media::storage::ExportPhotoReader for PhotoFixture {
+    fn read_photo<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> histae_api_rust::media::storage::StorageFuture<'a, Vec<u8>> {
+        Box::pin(async { Ok(include_bytes!("fixtures/photos/sample.webp").to_vec()) })
+    }
+}
+#[tokio::test]
+async fn portable_photo_is_optional_owner_scoped_and_counted_in_the_size_limit() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use futures_util::TryStreamExt;
+    use histae_api_rust::privacy::export::DataExportError;
+    let rights = RightsStore::default();
+    let service = |owner, limit| {
+        DataExportService::new(
+            Arc::new(ExportStore {
+                oversized: false,
+                photo: Some(format!("profile-photos/{owner}/{}.webp", Uuid::new_v4())),
+            }),
+            Arc::new(rights.clone()),
+            Arc::new(Photos),
+            25,
+            limit,
+            1,
+        )
+    };
+    let read = |service: DataExportService| async move {
+        let chunks: Vec<_> = service
+            .prepare(user_id())
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        serde_json::from_slice::<Value>(&chunks.concat()).unwrap()
+    };
+    let normal = service(user_id(), 65536);
+    assert!(
+        read(normal.clone())
+            .await
+            .get("photo_webp_base64")
+            .is_none()
+    );
+    let portable = read(normal.with_photo_reader(Some(Arc::new(PhotoFixture)))).await;
+    assert_eq!(
+        STANDARD
+            .decode(portable["photo_webp_base64"].as_str().unwrap())
+            .unwrap(),
+        include_bytes!("fixtures/photos/sample.webp")
+    );
+    assert!(matches!(
+        service(Uuid::new_v4(), 65536)
+            .with_photo_reader(Some(Arc::new(PhotoFixture)))
+            .prepare(user_id())
+            .await,
+        Err(DataExportError::Unavailable)
+    ));
+    assert!(matches!(
+        service(user_id(), 4096)
+            .with_photo_reader(Some(Arc::new(PhotoFixture)))
+            .prepare(user_id())
+            .await,
+        Err(DataExportError::TooLarge)
+    ));
+    assert_eq!(rights.0.lock().unwrap().exports, 2);
+}
+
+struct WaitingStore(tokio::sync::Notify);
+impl DataExportStore for WaitingStore {
+    fn write_snapshot<'a>(
+        &'a self,
+        _: Uuid,
+        _: &'a mut JsonExportWriter,
+        _: u32,
+    ) -> DataExportFuture<'a> {
+        Box::pin(async move {
+            self.0.notify_one();
+            std::future::pending().await
+        })
+    }
+}
+
+#[tokio::test]
+async fn cancelled_or_expired_preparation_frees_the_shared_slot_before_audit() {
+    use histae_api_rust::privacy::export::DataExportError;
+    let store = Arc::new(WaitingStore(tokio::sync::Notify::new()));
+    let rights = RightsStore::default();
+    let service = DataExportService::new(
+        store.clone(),
+        Arc::new(rights.clone()),
+        Arc::new(Photos),
+        25,
+        65536,
+        1,
+    );
+    let other = service.clone();
+    let task = tokio::spawn(async move { other.prepare(user_id()).await });
+    tokio::time::timeout(Duration::from_secs(3), store.0.notified())
+        .await
+        .unwrap();
+    assert!(matches!(
+        service.prepare(user_id()).await,
+        Err(DataExportError::Busy)
+    ));
+    task.abort();
+    assert!(task.await.is_err());
+    let service = service.with_preparation_timeout(Duration::from_millis(50));
+    assert!(matches!(
+        service.prepare(user_id()).await,
+        Err(DataExportError::Unavailable)
+    ));
+    #[cfg(feature = "webauthn-probe")]
+    assert!(matches!(
+        service.prepare_assisted(user_id()).await,
+        Err(DataExportError::Unavailable)
+    ));
+    assert_eq!(rights.0.lock().unwrap().exports, 0);
 }

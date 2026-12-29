@@ -2324,7 +2324,7 @@
                     }
                   ]
                 },
-                "description": "200 application/json attachment containing the requester’s portable export."
+                "description": "200 application/json attachment containing the requester’s portable export. The optional photo_webp_base64 field contains the owner’s photo when portable copies are enabled and available. A preparation timeout returns 503 data_export_unavailable. Check the length and JSON before keeping the file."
               },
               "response": []
             },
@@ -2726,7 +2726,7 @@
                     }
                   ]
                 },
-                "description": "Download my assisted export"
+                "description": "Download my assisted export. The optional photo_webp_base64 field contains the owner’s photo when portable copies are enabled and available. A preparation timeout returns 503 data_export_unavailable. Check the length and JSON before keeping the file."
               },
               "response": []
             },

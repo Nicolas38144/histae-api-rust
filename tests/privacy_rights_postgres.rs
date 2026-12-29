@@ -613,3 +613,61 @@ async fn correction_rejections_require_public_replies_and_retired_requests_stay_
     cleanup(&database, &users).await?;
     result
 }
+
+#[tokio::test]
+async fn cancelled_snapshot_returns_its_only_connection_and_releases_the_export_slot()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::privacy::export::DataExportError;
+    use sqlx::Acquire as _;
+    assert_eq!(
+        env::var("HISTAE_TEST_ROUTES_ISOLATED").as_deref(),
+        Ok("true")
+    );
+    let mut config = local_config()?;
+    config.max_connections = 1;
+    let database = Database::connect(&config).await?;
+    let blocker = Database::connect(&config).await?;
+    let export = DataExportService::new(
+        Arc::new(PgDataExportStore::new(database.clone())),
+        Arc::new(PgDataRightsStore::new(database.clone())),
+        Arc::new(Photos),
+        1,
+        1024 * 1024,
+        1,
+    )
+    .with_preparation_timeout(Duration::from_secs(2));
+    let mut connection = blocker.acquire().await?;
+    let mut tx = connection.begin().await?;
+    sqlx::query("LOCK TABLE user_account IN ACCESS EXCLUSIVE MODE NOWAIT")
+        .execute(&mut *tx)
+        .await?;
+    let task = tokio::spawn(async move { export.prepare(Uuid::new_v4()).await });
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                SELECT FROM pg_locks WHERE relation='user_account'::regclass
+                AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))",
+            )
+            .fetch_one(&mut *tx)
+            .await?;
+            if waiting {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await??;
+    assert!(matches!(task.await?, Err(DataExportError::Unavailable)));
+    tx.rollback().await?;
+    drop(connection);
+    let mut next = tokio::time::timeout(Duration::from_secs(3), database.acquire()).await??;
+    let read_only: String = sqlx::query_scalar("SHOW transaction_read_only")
+        .fetch_one(&mut *next)
+        .await?;
+    assert_eq!(read_only, "off");
+    drop(next);
+    database.close().await;
+    blocker.close().await;
+    Ok(())
+}

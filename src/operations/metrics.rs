@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::http::lifecycle::{HttpObservation, HttpObserver};
+use crate::http::lifecycle::{HttpObservation, HttpObserver, StreamKind, StreamOutcome};
 
 pub(super) const MAX_FINITE_BUCKET_MS: f64 = 5_000.0;
 pub const DURATION_BUCKETS_MS: [f64; 11] = [
@@ -18,6 +18,27 @@ pub const DURATION_BUCKETS_MS: [f64; 11] = [
     MAX_FINITE_BUCKET_MS,
     f64::INFINITY,
 ];
+pub(super) const LIFETIME_BUCKETS_MS: [f64; 11] = [
+    100.,
+    500.,
+    1000.,
+    5000.,
+    15000.,
+    30000.,
+    60000.,
+    300000.,
+    900000.,
+    3600000.,
+    f64::INFINITY,
+];
+
+#[derive(Clone, Debug, Default)]
+pub struct StreamMetrics {
+    pub openings: BTreeMap<StreamKind, Counters>,
+    pub lifetimes: BTreeMap<(StreamKind, StreamOutcome), Counters>,
+    pub preflights: BTreeMap<bool, u64>,
+}
+
 pub const DEPENDENCIES: [&str; 4] = ["postgres", "redis", "object_storage", "sweego"];
 
 #[derive(Clone, Debug, Default)]
@@ -37,6 +58,7 @@ pub struct HttpCounters {
     pub method: String,
     pub route: String,
     pub requests: u64,
+    pub latency_samples: u64,
     pub errors: u64,
     pub status_401: u64,
     pub status_403: u64,
@@ -51,6 +73,7 @@ pub struct MetricsSnapshot {
     pub started_at: SystemTime,
     pub uptime: Duration,
     pub http: Vec<HttpCounters>,
+    pub streams: StreamMetrics,
     pub dependencies: Vec<(&'static str, Counters)>,
     pub discovery: DiscoveryCounters,
 }
@@ -64,6 +87,7 @@ pub struct DiscoveryCounters {
 }
 
 struct State {
+    streams: StreamMetrics,
     routes: BTreeMap<(String, String), HttpCounters>,
     dependencies: BTreeMap<&'static str, Counters>,
     discovery: DiscoveryCounters,
@@ -87,6 +111,7 @@ impl OperationalMetrics {
             started_at: SystemTime::now(),
             started: Instant::now(),
             state: Mutex::new(State {
+                streams: StreamMetrics::default(),
                 routes: BTreeMap::new(),
                 dependencies: DEPENDENCIES
                     .into_iter()
@@ -112,7 +137,19 @@ impl OperationalMetrics {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn record_http(&self, method: &str, route: &str, status: u16, duration_ms: f64) {
+        self.record_response(method, route, status, duration_ms, None);
+    }
+
+    fn record_response(
+        &self,
+        method: &str,
+        route: &str,
+        status: u16,
+        duration_ms: f64,
+        stream: Option<StreamKind>,
+    ) {
         let Ok(mut state) = self.state.lock() else {
             return;
         };
@@ -123,6 +160,7 @@ impl OperationalMetrics {
             method: method.to_owned(),
             route: route.to_owned(),
             requests: 0,
+            latency_samples: 0,
             errors: 0,
             status_401: 0,
             status_403: 0,
@@ -137,8 +175,16 @@ impl OperationalMetrics {
         counters.status_403 = counters.status_403.saturating_add(u64::from(status == 403));
         counters.status_429 = counters.status_429.saturating_add(u64::from(status == 429));
         counters.status_5xx = counters.status_5xx.saturating_add(u64::from(status >= 500));
-        counters.total_duration_ms += duration_ms.max(0.0);
-        record_bucket(&mut counters.buckets, duration_ms);
+        if let Some(kind) = stream {
+            let opening = state.streams.openings.entry(kind).or_default();
+            opening.calls = opening.calls.saturating_add(1);
+            opening.total_duration_ms += duration_ms.max(0.0);
+            record_bucket(&mut opening.buckets, duration_ms);
+        } else {
+            counters.latency_samples = counters.latency_samples.saturating_add(1);
+            counters.total_duration_ms += duration_ms.max(0.0);
+            record_bucket(&mut counters.buckets, duration_ms);
+        }
     }
 
     pub fn record_dependency_with_error(
@@ -178,6 +224,7 @@ impl OperationalMetrics {
                 started_at: self.started_at,
                 uptime: self.started.elapsed(),
                 http: Vec::new(),
+                streams: StreamMetrics::default(),
                 dependencies: Vec::new(),
                 discovery: DiscoveryCounters::default(),
             };
@@ -185,6 +232,7 @@ impl OperationalMetrics {
         MetricsSnapshot {
             started_at: self.started_at,
             uptime: self.started.elapsed(),
+            streams: state.streams.clone(),
             http: state.routes.values().cloned().collect(),
             dependencies: DEPENDENCIES
                 .into_iter()
@@ -221,19 +269,41 @@ fn normalized_error_code(value: Option<&str>) -> String {
 
 impl HttpObserver for OperationalMetrics {
     fn record(&self, observation: HttpObservation) {
-        self.record_http(
+        self.record_response(
             observation.method(),
             observation.route(),
             observation.status.as_u16(),
             observation.duration_ms,
+            observation.stream,
         );
+    }
+
+    fn stream_finished(&self, kind: StreamKind, outcome: StreamOutcome, duration: Duration) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        let counter = state.streams.lifetimes.entry((kind, outcome)).or_default();
+        let ms = duration.as_secs_f64() * 1000.;
+        counter.calls = counter.calls.saturating_add(1);
+        counter.total_duration_ms += ms;
+        record_with_bounds(&mut counter.buckets, ms, LIFETIME_BUCKETS_MS);
+    }
+
+    fn preflight(&self, allowed: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            let count = state.streams.preflights.entry(allowed).or_default();
+            *count = count.saturating_add(1);
+        }
     }
 }
 
 fn record_bucket(buckets: &mut [u64; 11], duration_ms: f64) {
+    record_with_bounds(buckets, duration_ms, DURATION_BUCKETS_MS);
+}
+fn record_with_bounds(buckets: &mut [u64; 11], duration_ms: f64, bounds: [f64; 11]) {
     // The final +Inf bucket covers every duration, including overflow.
     let duration = duration_ms.max(0.0);
-    for (count, bound) in buckets.iter_mut().zip(DURATION_BUCKETS_MS) {
+    for (count, bound) in buckets.iter_mut().zip(bounds) {
         if duration <= bound {
             *count = count.saturating_add(1);
             break;

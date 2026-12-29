@@ -20,6 +20,23 @@ async function notify(status, endsAt) {
     signal: AbortSignal.timeout(5000),
   });
   assert.equal(result.ok, true);
+  if (status === 'firing') {
+    const [first, failure] = await request;
+    first.resume();
+    const retry = once(receiver, 'request', { signal: AbortSignal.timeout(20_000) });
+    failure.writeHead(503).end();
+    await accept(retry, status);
+    const metrics = await (await fetch(manager + '/metrics', { signal: AbortSignal.timeout(5000) })).text();
+    const failed = metrics.split('\n').find(line =>
+      line.startsWith('alertmanager_notification_requests_failed_total{') && line.includes('integration="webhook"'));
+    assert.ok(failed && Number(failed.split(' ').at(-1)) >= 1, 'Expected a counted webhook failure');
+    console.log('Temporary failure counted, retry received');
+    return;
+  }
+  await accept(request, status);
+}
+
+async function accept(request, status) {
   const [incoming, response] = await request;
   assert.equal(incoming.method, 'POST');
   assert.equal(incoming.url, '/alerts');
@@ -30,6 +47,8 @@ async function notify(status, endsAt) {
   assert.equal(message.alerts.length, 1);
   assert.equal(message.alerts[0].status, status);
   assert.deepEqual(message.alerts[0].labels, labels);
+  assert.deepEqual(message.alerts[0].annotations, {});
+  assert.equal(incoming.headers.authorization, undefined);
   response.writeHead(204).end();
   console.log(new Date().toISOString(), labels.alertname, status);
 }

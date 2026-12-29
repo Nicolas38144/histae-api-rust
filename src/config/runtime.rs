@@ -306,6 +306,15 @@ pub(super) fn workloads(source: &EnvironmentSource) -> Result<WorkloadConfig, Co
             .value("DATA_EXPORT_SPOOL_DIR")?
             .filter(|path| !path.is_empty())
             .map(PathBuf::from),
+        data_export_prepare_timeout: duration(
+            &source.or("DATA_EXPORT_PREPARE_TIMEOUT", "45s")?,
+            "DATA_EXPORT_PREPARE_TIMEOUT",
+        )?,
+        data_export_include_photo: boolean(
+            source.value("DATA_EXPORT_INCLUDE_PHOTO")?.as_deref(),
+            false,
+            "DATA_EXPORT_INCLUDE_PHOTO",
+        )?,
         data_export_download_timeout: duration(
             &source.or("DATA_EXPORT_DOWNLOAD_TIMEOUT", "5m")?,
             "DATA_EXPORT_DOWNLOAD_TIMEOUT",
@@ -330,6 +339,12 @@ pub(super) fn workloads(source: &EnvironmentSource) -> Result<WorkloadConfig, Co
     {
         return Err(ConfigError::invalid("DATA_EXPORT_SPOOL_DIR"));
     }
+    ensure_duration(
+        workloads.data_export_prepare_timeout,
+        Duration::from_secs(1),
+        Duration::from_secs(50),
+        "DATA_EXPORT_PREPARE_TIMEOUT",
+    )?;
     ensure_duration(
         workloads.data_export_download_timeout,
         Duration::from_secs(5),
@@ -431,5 +446,23 @@ impl MigrationConfig {
             postgres,
             phone_hash_key: SecretString::new(key),
         })
+    }
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::*;
+    #[test]
+    fn bounded_preparation_and_opt_in_photos() {
+        for (raw, valid) in [("0s", false), ("1s", true), ("50s", true), ("51s", false)] {
+            let source =
+                EnvironmentSource::from_pairs([("DATA_EXPORT_PREPARE_TIMEOUT", raw.to_owned())]);
+            assert_eq!(workloads(&source).is_ok(), valid, "{raw}");
+        }
+        let source =
+            EnvironmentSource::from_pairs([("DATA_EXPORT_INCLUDE_PHOTO", "true".to_owned())]);
+        let config = workloads(&source).unwrap();
+        assert!(config.data_export_include_photo);
+        assert_eq!(config.data_export_prepare_timeout, Duration::from_secs(45));
     }
 }

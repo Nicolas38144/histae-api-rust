@@ -47,4 +47,5 @@ Les bilans décrivent les révisions et environnements de leurs campagnes. Pour 
 utiliser les procédures ci-dessus et consigner de nouveaux résultats.
 
 - [Consolidation 009](development/consolidation-009.md) et [bilan de décembre](development/consolidation-finale.md)
+- [Consolidation STAT-01 à STAT-10 et preuves de validation](development/audit-stat.md)
 - [Audit du backend](development/backend-audit.md) et [audit des sources de panic](testing/panic-audit.md)

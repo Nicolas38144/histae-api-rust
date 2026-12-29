@@ -2324,7 +2324,7 @@
                     }
                   ]
                 },
-                "description": "200 application/json en pièce jointe avec l’export portable du demandeur."
+                "description": "200 application/json en pièce jointe avec l’export portable du demandeur. Le champ facultatif photo_webp_base64 contient la photo du titulaire si la copie portable est activée et disponible. Une préparation expirée renvoie 503 data_export_unavailable. Vérifier la longueur et le JSON avant de conserver le fichier."
               },
               "response": []
             },
@@ -2726,7 +2726,7 @@
                     }
                   ]
                 },
-                "description": "Télécharger mon export assisté"
+                "description": "Télécharger mon export assisté. Le champ facultatif photo_webp_base64 contient la photo du titulaire si la copie portable est activée et disponible. Une préparation expirée renvoie 503 data_export_unavailable. Vérifier la longueur et le JSON avant de conserver le fichier."
               },
               "response": []
             },

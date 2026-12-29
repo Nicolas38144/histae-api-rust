@@ -96,6 +96,7 @@ impl S3ObjectStorage {
                 self.send_inner(method, key, body, content_type, cache_control),
             )
             .await
+            .map(|_| ())
     }
 
     async fn send_inner(
@@ -105,7 +106,7 @@ impl S3ObjectStorage {
         body: &[u8],
         content_type: Option<&str>,
         cache_control: Option<&str>,
-    ) -> Result<(), ObjectStorageError> {
+    ) -> Result<reqwest::Response, ObjectStorageError> {
         let url = self.object_url(key)?;
         let now = OffsetDateTime::now_utc();
         let payload_hash = hex(&Sha256::digest(body));
@@ -140,7 +141,7 @@ impl S3ObjectStorage {
                             && key.is_none()
                             && response.status() == StatusCode::CONFLICT) =>
                 {
-                    return Ok(());
+                    return Ok(response);
                 }
                 Ok(Ok(response)) if attempt < MAX_ATTEMPTS && retryable(response.status()) => {
                     continue;
@@ -235,6 +236,31 @@ impl S3ObjectStorage {
             "{canonical_query}&X-Amz-Signature={signature}"
         )));
         Ok(url.to_string())
+    }
+}
+
+impl super::storage::ExportPhotoReader for S3ObjectStorage {
+    fn read_photo<'a>(&'a self, key: &'a str) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(
+            self.metrics
+                .observe("object_storage", "object_storage_unavailable", async move {
+                    let mut response = self
+                        .send_inner(Method::GET, Some(key), &[], None, None)
+                        .await?;
+                    let mut data = Vec::new();
+                    while let Some(chunk) =
+                        response.chunk().await.map_err(|_| ObjectStorageError)?
+                    {
+                        if data.len().saturating_add(chunk.len())
+                            > super::codec::MAX_STORED_PHOTO_BYTES
+                        {
+                            return Err(ObjectStorageError);
+                        }
+                        data.extend_from_slice(&chunk);
+                    }
+                    Ok(data)
+                }),
+        )
     }
 }
 

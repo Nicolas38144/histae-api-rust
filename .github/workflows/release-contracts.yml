@@ -39,31 +39,43 @@ jobs:
             [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || exit 1
           done
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: release/histae-api-rust
           persist-credentials: false
 
-      - uses: actions/checkout@v7
+      # Public clients only. See docs/deployment/integration.md before making any private.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/histae-app
           ref: ${{ inputs.app_revision }}
           path: release/histae-app
           persist-credentials: false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/histae-dashboard
           ref: ${{ inputs.dashboard_revision }}
           path: release/histae-dashboard
           persist-credentials: false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/histae-site
           ref: ${{ inputs.site_revision }}
           path: release/histae-site
           persist-credentials: false
+
+      - name: Verify the checked-out commits before running client code
+        env:
+          APP_REV: ${{ inputs.app_revision }}
+          DASHBOARD_REV: ${{ inputs.dashboard_revision }}
+          SITE_REV: ${{ inputs.site_revision }}
+        run: |
+          test "$(git -C release/histae-api-rust rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C release/histae-app rev-parse HEAD)" = "$APP_REV"
+          test "$(git -C release/histae-dashboard rev-parse HEAD)" = "$DASHBOARD_REV"
+          test "$(git -C release/histae-site rev-parse HEAD)" = "$SITE_REV"
 
       - name: Compare profile fixtures with Flutter and dashboard
         working-directory: release/histae-api-rust
@@ -81,7 +93,7 @@ jobs:
           ' ../histae-site/config/site.json db/012_legal_seed.json
 
       - name: Cache Cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -90,11 +102,11 @@ jobs:
           restore-keys: |
             cargo-${{ runner.os }}-${{ runner.arch }}-
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: release/histae-dashboard/package.json
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
           cache: pnpm
@@ -118,7 +130,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec vitest run tests/unit/shared-contract.spec.ts
 
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         with:
           channel: stable
           flutter-version: '3.50.4'

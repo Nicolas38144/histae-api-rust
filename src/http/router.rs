@@ -148,7 +148,7 @@ pub fn build_router(routes: Router<HttpState>, state: HttpState) -> Router {
     }
     router
         .layer(middleware::from_fn_with_state(
-            (cors_origins, state.lifecycle.environment),
+            (cors_origins, state.lifecycle.clone()),
             cors_response,
         ))
         .with_state(state)
@@ -175,7 +175,7 @@ async fn method_not_allowed() -> Response {
 }
 
 async fn cors_response(
-    State((origins, environment)): State<(Arc<[HeaderValue]>, Environment)>,
+    State((origins, lifecycle)): State<(Arc<[HeaderValue]>, LifecycleState)>,
     request: Request,
     next: Next,
 ) -> Response {
@@ -193,7 +193,8 @@ async fn cors_response(
     let mut response = if preflight {
         let mut response = StatusCode::NO_CONTENT.into_response();
         let headers = response.headers_mut();
-        super::lifecycle::apply_security_headers(headers, environment);
+        lifecycle.observer.preflight(origin.is_some());
+        super::lifecycle::apply_security_headers(headers, lifecycle.environment);
         headers.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
             const { HeaderValue::from_static("GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS") },

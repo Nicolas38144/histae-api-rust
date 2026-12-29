@@ -60,7 +60,9 @@ pub(crate) fn download(
     let prepared = prepared.map_err(data_export_error)?;
     let length =
         HeaderValue::from_str(&prepared.bytes().to_string()).map_err(|_| ApiError::internal())?;
+    let report = prepared.report.clone();
     let mut response = Response::new(Body::from_stream(prepared));
+    response.extensions_mut().insert(report);
     *response.status_mut() = StatusCode::OK;
     response.headers_mut().insert(
         header::CONTENT_TYPE,

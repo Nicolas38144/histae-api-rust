@@ -6,8 +6,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use time::OffsetDateTime;
 
-use super::metrics::{DURATION_BUCKETS_MS, MetricsSnapshot, OperationalMetrics};
+use super::metrics::{
+    DURATION_BUCKETS_MS, LIFETIME_BUCKETS_MS, MetricsSnapshot, OperationalMetrics,
+};
 use super::status::{PersistentSnapshot, PersistentStatus, QueueSnapshot};
+use crate::http::lifecycle::{StreamKind, StreamOutcome};
 
 pub type RenderFuture<'a> = Pin<Box<dyn Future<Output = Result<String, &'static str>> + Send + 'a>>;
 
@@ -172,6 +175,51 @@ pub fn render_snapshot(
             "",
         );
     }
+    for (allowed, count) in &snapshot.streams.preflights {
+        counter(
+            &mut output,
+            "histae_cors_preflights_total",
+            "CORS preflights by origin decision.",
+            *count,
+            if *allowed {
+                r#"origin="allowed""#
+            } else {
+                r#"origin="denied""#
+            },
+        );
+    }
+    let label = |kind: &StreamKind| match kind {
+        StreamKind::Sse => "sse",
+        StreamKind::Download => "download",
+    };
+    for (kind, values) in &snapshot.streams.openings {
+        histogram(
+            &mut output,
+            "histae_stream_open_duration_seconds",
+            "Time until streaming response headers.",
+            (&values.buckets, &DURATION_BUCKETS_MS),
+            values.total_duration_ms / 1000.,
+            values.calls,
+            &format!(r#"kind="{}""#, label(kind)),
+        );
+    }
+    for ((kind, outcome), values) in &snapshot.streams.lifetimes {
+        let outcome = match outcome {
+            StreamOutcome::Completed => "completed",
+            StreamOutcome::Error => "error",
+            StreamOutcome::Timeout => "timeout",
+            StreamOutcome::Cancelled => "cancelled",
+        };
+        histogram(
+            &mut output,
+            "histae_stream_lifetime_seconds",
+            "Server body lifetime after headers by final outcome.",
+            (&values.buckets, &LIFETIME_BUCKETS_MS),
+            values.total_duration_ms / 1000.,
+            values.calls,
+            &format!(r#"kind="{}",outcome="{}""#, label(kind), outcome),
+        );
+    }
     for route in &snapshot.http {
         let labels = format!(
             "method=\"{}\",route=\"{}\"",
@@ -209,10 +257,10 @@ pub fn render_snapshot(
         histogram(
             &mut output,
             "histae_http_request_duration_seconds",
-            "HTTP request duration.",
-            &route.buckets,
+            "Ordinary HTTP response duration excluding streams.",
+            (&route.buckets, &DURATION_BUCKETS_MS),
             route.total_duration_ms / 1_000.0,
-            route.requests,
+            route.latency_samples,
             &labels,
         );
     }
@@ -255,7 +303,7 @@ pub fn render_snapshot(
             &mut output,
             "histae_dependency_call_duration_seconds",
             "Dependency call duration.",
-            &values.buckets,
+            (&values.buckets, &DURATION_BUCKETS_MS),
             values.total_duration_ms / 1_000.0,
             values.calls,
             &labels,
@@ -593,14 +641,14 @@ fn histogram(
     out: &mut String,
     name: &str,
     help: &str,
-    buckets: &[u64; 11],
+    (buckets, bounds): (&[u64; 11], &[f64; 11]),
     sum: f64,
     count: u64,
     labels: &str,
 ) {
     describe(out, name, help, "histogram");
     let mut cumulative = 0_u64;
-    for (n, bound) in buckets.iter().zip(DURATION_BUCKETS_MS.iter()) {
+    for (n, bound) in buckets.iter().zip(bounds.iter()) {
         cumulative = cumulative.saturating_add(*n);
         let le = if bound.is_infinite() {
             "+Inf".to_owned()

@@ -339,7 +339,7 @@ services:
       <<: *production-database-environment
       POSTGRES_USER: histae_migrate
       POSTGRES_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?Define POSTGRES_MIGRATE_PASSWORD in .env}
-      POSTGRES_POOL_MAX: ${POSTGRES_POOL_MAX:-}
+      POSTGRES_POOL_MAX: "1"
       PHONE_HASH_KEY: ${PHONE_HASH_KEY:?Define PHONE_HASH_KEY in .env}
     secrets:
       - postgres_ca
@@ -366,6 +366,8 @@ services:
       METRICS_HOST: 0.0.0.0
       PHOTO_CODEC_SOCKET: /run/histae-photo-codec/codec.sock
       DATA_EXPORT_SPOOL_DIR: /var/lib/histae-exports
+      DATA_EXPORT_PREPARE_TIMEOUT: ${DATA_EXPORT_PREPARE_TIMEOUT:-45s}
+      DATA_EXPORT_INCLUDE_PHOTO: ${DATA_EXPORT_INCLUDE_PHOTO:-false}
       POSTGRES_POOL_MAX: ${HISTAE_API_POSTGRES_POOL_MAX:-30}
       # Only the fixed ingress proxies can provide the client address.
       TRUST_PROXY: "172.30.0.3/32,172.30.0.4/32"

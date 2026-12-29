@@ -259,7 +259,7 @@ def main():
             environment = os.environ.copy()
             environment.update(runtime)
             environment.update(
-                HISTAE_PHONE_BLOCKLIST_TEST_ISOLATED="true", PHONE_SYNC_TEST_PASSWORD=sync_password,
+                HISTAE_TEST_ROUTES_ISOLATED="true", HISTAE_PHONE_BLOCKLIST_TEST_ISOLATED="true", PHONE_SYNC_TEST_PASSWORD=sync_password,
                 HISTAE_TEST_OUTBOX_PASSWORD=outbox_password,
                 HISTAE_TEST_MAINTENANCE_PASSWORD=maintenance_password,
             )
@@ -274,7 +274,7 @@ def main():
                 result = subprocess.run(
                     ["cargo", "test", "--locked", "--features", "postgres-integration",
                      "--lib", "app::api::contract::assembled_routes", "--", "--exact"],
-                    cwd=ROOT, env=dict(environment, HISTAE_TEST_ROUTES_ISOLATED="true"),
+                    cwd=ROOT, env=environment,
                     text=True, stdout=subprocess.PIPE,
                 )
                 print(result.stdout, end="", flush=True)

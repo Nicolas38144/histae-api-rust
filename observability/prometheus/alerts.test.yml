@@ -216,3 +216,60 @@ tests:
       - eval_time: 3m
         alertname: HistaeRealtimeDisconnected
         exp_alerts: []
+  - name: long SSE and cancelled downloads cannot trigger latency or transfer errors
+    interval: 1m
+    input_series:
+      - series: histae_http_requests_total
+        values: 0+100x20
+      - series: histae_http_request_duration_seconds_count
+        values: 0+1x20
+      - series: 'histae_http_request_duration_seconds_bucket{le="1"}'
+        values: 0+1x20
+      - series: 'histae_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: 0+1x20
+      - series: 'histae_stream_lifetime_seconds_bucket{kind="sse",le="3600",outcome="completed"}'
+        values: 0+99x20
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="cancelled"}'
+        values: 0+20x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HistaeHttpLatencyHigh
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: HistaeDownloadFailures
+        exp_alerts: []
+  - name: ordinary latency and genuine timeouts and relay failures remain visible
+    interval: 1m
+    input_series:
+      - series: histae_http_request_duration_seconds_count
+        values: 0+10x20
+      - series: 'histae_http_request_duration_seconds_bucket{le="1"}'
+        values: 0+10x20
+      - series: 'histae_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: 0+10x20
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="timeout"}'
+        values: 0+1x20
+      - series: 'alertmanager_notification_requests_failed_total{integration="webhook"}'
+        values: 0+1x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: HistaeHttpLatencyHigh
+        exp_alerts:
+          - exp_labels: { severity: warning, component: http }
+            exp_annotations:
+              summary: Aggregate HTTP p95 latency exceeds 750 ms
+              runbook_url: docs/operations/observability.md#http-latency
+      - eval_time: 15m
+        alertname: HistaeDownloadFailures
+        exp_alerts:
+          - exp_labels: { severity: warning, component: http }
+            exp_annotations:
+              summary: Repeated server-side download failures
+              runbook_url: docs/operations/observability.md#stream-outcomes
+      - eval_time: 15m
+        alertname: HistaeAlertDeliveryFailed
+        exp_alerts:
+          - exp_labels: { severity: critical, component: monitoring }
+            exp_annotations:
+              summary: Check Alertmanager and the private receiver independently
+              runbook_url: docs/operations/observability.md#webhook-privé

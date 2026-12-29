@@ -144,3 +144,27 @@ maximale d’un export assisté (1 Gio par défaut). Pour des réplicas partagea
 budget de chaque instance. Un disque plein rend momentanément les exports indisponibles.
 `DATA_EXPORT_DOWNLOAD_TIMEOUT` vaut cinq minutes par défaut et libère le créneau même si le client ne lit
 plus la réponse. Une échéance dépassée interrompt le téléchargement. Le client peut le relancer.
+
+Pour les deux parcours (autonome et assisté), `DATA_EXPORT_PREPARE_TIMEOUT` couvre la création
+du fichier, la lecture paginée, la photo, la finalisation et l’écriture du journal. Valeur par
+défaut 45 s, bornes 1 à 50 s. Le proxy de référence attend les en-têtes pendant 60 s,
+le client Flutter pendant deux minutes. L’authentification et le contrôle de l’autorisation
+assistée précèdent ce budget. Une expiration renvoie `503 data_export_unavailable` avant tout
+envoi. SQLx annule la transaction abandonnée à la restitution de la connexion. Une opération
+SQL déjà envoyée reste soumise au délai SQL et une opération disque commencée peut finir
+en arrière-plan. Le délai de téléchargement démarre après journalisation. Le journal conserve
+la trace d’accès même si le client se déconnecte. Vérifier séparément [la fin du flux](../operations/observability.md#stream-outcomes).
+
+**Photo portable.** Par défaut `DATA_EXPORT_INCLUDE_PHOTO=false` conserve le contrat historique.
+Une URL signée seule ne fournit plus la photo après son expiration. Une fois la diffusion de la copie
+validée, activer `true` pour ajouter le champ racine facultatif `photo_webp_base64` au JSON.
+Il contient uniquement le WebP traité de la photo prête du titulaire à la date de l’instantané.
+Décoder en base64 standard dans un fichier privé. Aucune archive permanente supplémentaire
+n’est stockée par l’API. Une copie enregistrée par le titulaire survit au retrait du compte.
+Informer le titulaire de cette conséquence avant activation et vérifier les lecteurs déployés.
+
+Le téléchargement privé a lieu après la transaction, avec contrôle du propriétaire dans la clé,
+de la taille (500 000 octets), du format et des dimensions. Il ajoute au plus 666 668 caractères
+base64, comptabilisés dans la limite JSON. Photo absente, champ absent. Un objet supprimé entre
+l’instantané et la lecture, invalide ou inaccessible entraîne 503 et exige une nouvelle demande.
+Un dépassement de la taille globale entraîne 413. Les URL de consultation restent valides 60 s.

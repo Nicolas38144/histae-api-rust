@@ -96,3 +96,32 @@ curl -fsS 'https://www.histae.com/api/public/legal?slug=terms-of-use&language=fr
 
 Pour le détail des interfaces, consulter `docs/README.md` dans `histae-app`,
 `histae-dashboard` et `histae-site`.
+
+## Accès aux contrats interprojets
+
+Le [workflow de livraison](../../.github/workflows/release-contracts.yml) demande uniquement
+`contents: read`, n’enregistre pas les identifiants dans Git et compare les quatre HEAD aux
+SHA attendus avant l’exécution des clients. Les trois dépôts clients étaient publics lors de la
+vérification anonyme du 29 décembre 2026. Pour conserver une preuve, archiver les quatre SHA,
+les identifiants de runs, la conclusion et l’heure de fin.
+
+Si un client devient privé, le jeton du dépôt API ne suffit plus pour le lire.
+Avant de relancer le workflow, le propriétaire doit suivre ces étapes.
+
+1. Créer une GitHub App réservée à cette organisation, avec `Contents: Read-only` et les
+   métadonnées obligatoires. L’installer uniquement sur les dépôts clients à lire.
+2. Enregistrer le Client ID dans une variable GitHub Actions et la clé privée dans un secret
+   d’environnement protégé de l’API. Restreindre les branches et les personnes pouvant lancer
+   la recette. Ne jamais déposer la clé dans les sources, les caches ou les artefacts.
+3. Avant les checkouts privés, ajouter [actions/create-github-app-token](https://github.com/actions/create-github-app-token)
+   au SHA du tag officiel vérifié. Fournir `client-id`, `private-key`, `owner`, `repositories`
+   limité aux clients privés et `permission-contents: read`. Conserver la révocation de fin de job.
+   Utiliser sa sortie `token` uniquement pour les checkouts concernés. Garder `persist-credentials: false`.
+4. Vérifier la récupération des SHA et l’absence de droits d’écriture dans la configuration
+   d’installation. Ne jamais transférer le secret aux scripts clients.
+
+Références — [checkout de plusieurs dépôts](https://github.com/actions/checkout#checkout-multiple-repos-private)
+et [prise en charge des GitHub Actions par Dependabot](https://docs.github.com/en/code-security/dependabot/ecosystems-supported-by-dependabot/supported-ecosystems-and-repositories).
+Pour une mise à jour, comparer le SHA candidat au résultat de `git ls-remote --tags` sur le dépôt
+officiel. Un tag annoté se résout au commit de la ligne terminée par `^{}`. Conserver le commentaire
+de version, les mêmes SHA pour cache, restore et save, puis relancer actionlint.

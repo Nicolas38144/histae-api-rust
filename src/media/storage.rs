@@ -28,3 +28,8 @@ pub trait PhotoObjectStorage: Send + Sync {
     fn signed_get_url<'a>(&'a self, key: &'a str, ttl_seconds: u32) -> StorageFuture<'a, String>;
     fn check(&self) -> StorageFuture<'_, ()>;
 }
+
+/// Read access reserved for the owner's portable export.
+pub trait ExportPhotoReader: Send + Sync {
+    fn read_photo<'a>(&'a self, key: &'a str) -> StorageFuture<'a, Vec<u8>>;
+}

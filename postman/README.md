@@ -173,3 +173,8 @@ Normaliser les rapports des stores selon le [format d’import](../docs/api/http
 Voir [le guide](../docs/features/store-billing.md).
 
 Pour une correction d’identité administrateur, renseigner `identityRevision` avec la révision actuelle de la fiche cible. Pour une nouvelle publication légale, sélectionner une version complète du registre `editions` fourni par le catalogue administratif.
+
+Pour les deux téléchargements d’export, contrôler la longueur et le JSON complet avant de
+conserver le fichier. Le champ facultatif `photo_webp_base64` dépend de la [configuration de
+portabilité](../docs/features/privacy-and-photo-security.md#exports). Ne pas sauvegarder les
+réponses personnelles dans des exemples ou des espaces partagés.

@@ -728,13 +728,20 @@ async fn readiness_shares_a_single_recent_result_and_reports_dependency_failure(
 #[tokio::test]
 async fn cors_preflight_has_defensive_headers_without_consuming_admission() {
     let observer = Arc::new(Observations::default());
+    let metrics = Arc::new(OperationalMetrics::new());
+    let tracker = Arc::new(
+        histae_api_rust::http::lifecycle::CompositeHttpObserver::new(vec![
+            observer.clone(),
+            metrics.clone(),
+        ]),
+    );
     let (allowed_app, _) = app(
         None,
         Environment::Production,
         &["https://mobile.example"],
         RateLimiter::memory(&hash_key()),
         100,
-        observer.clone(),
+        tracker.clone(),
     );
     let response = allowed_app
         .oneshot(
@@ -783,7 +790,7 @@ async fn cors_preflight_has_defensive_headers_without_consuming_admission() {
         &["https://mobile.example"],
         RateLimiter::memory(&hash_key()),
         100,
-        observer,
+        tracker,
     );
     let response = app
         .oneshot(
@@ -809,6 +816,13 @@ async fn cors_preflight_has_defensive_headers_without_consuming_admission() {
         "Retry-After, X-Request-ID"
     );
     assert!(!response.headers().contains_key("x-request-id"));
+    let snapshot = metrics.snapshot();
+    assert_eq!(snapshot.streams.preflights[&true], 1);
+    assert_eq!(snapshot.streams.preflights[&false], 1);
+    assert!(snapshot.http.is_empty());
+    let text = render_snapshot(&snapshot, None, true);
+    assert!(text.contains(r#"histae_cors_preflights_total{origin="denied"} 1"#));
+    assert!(!text.contains("rejected.example"));
 }
 
 #[tokio::test]

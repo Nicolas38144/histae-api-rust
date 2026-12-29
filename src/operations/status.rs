@@ -167,8 +167,8 @@ impl OperationalStatusView {
                     "status_403": route.status_403,
                     "status_429": route.status_429,
                     "status_5xx": route.status_5xx,
-                    "average_duration_ms": average(route.total_duration_ms, route.requests),
-                    "p95_duration_ms": percentile_upper_bound(&route.buckets, route.requests),
+                    "average_duration_ms": average(route.total_duration_ms, route.latency_samples),
+                    "p95_duration_ms": percentile_upper_bound(&route.buckets, route.latency_samples),
                 })
             })
             .collect::<Vec<_>>();

@@ -7,7 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use crate::http::lifecycle::{StreamOutcome, StreamReport};
+use crate::media::storage::ExportPhotoReader;
 use axum::body::Bytes;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use futures_util::Stream;
 use futures_util::task::AtomicWaker;
 use serde::Serialize;
@@ -222,6 +225,8 @@ pub struct DataExportService {
     max_bytes: u64,
     slots: Arc<Semaphore>,
     spool_dir: PathBuf,
+    prepare_timeout: Duration,
+    photo_reader: Option<Arc<dyn ExportPhotoReader>>,
     download_timeout: Duration,
 }
 
@@ -243,8 +248,20 @@ impl DataExportService {
             // The u8 concurrency budget is always below Tokio MAX_PERMITS.
             slots: Arc::new(Semaphore::new(usize::from(max_concurrency))),
             spool_dir: std::env::temp_dir(),
+            prepare_timeout: Duration::from_secs(45),
+            photo_reader: None,
             download_timeout: DOWNLOAD_TIMEOUT,
         }
+    }
+
+    pub fn with_preparation_timeout(mut self, timeout: Duration) -> Self {
+        self.prepare_timeout = timeout;
+        self
+    }
+
+    pub fn with_photo_reader(mut self, reader: Option<Arc<dyn ExportPhotoReader>>) -> Self {
+        self.photo_reader = reader;
+        self
     }
 
     pub fn with_storage(mut self, spool_dir: Option<PathBuf>, download_timeout: Duration) -> Self {
@@ -276,6 +293,16 @@ impl DataExportService {
         user_id: Uuid,
         max_bytes: u64,
     ) -> Result<PreparedDataExport, DataExportError> {
+        tokio::time::timeout(self.prepare_timeout, self.build(user_id, max_bytes))
+            .await
+            .map_err(|_| DataExportError::Unavailable)?
+    }
+
+    async fn build(
+        &self,
+        user_id: Uuid,
+        max_bytes: u64,
+    ) -> Result<PreparedDataExport, DataExportError> {
         let permit = Arc::clone(&self.slots)
             .try_acquire_owned()
             .map_err(|error| match error {
@@ -283,10 +310,12 @@ impl DataExportService {
             })?;
         let spool_dir = self.spool_dir.clone();
         // The Tokio HTTP runtime owns blocking filesystem work. Join errors fail the export.
-        let (file, directory) = tokio::task::spawn_blocking(move || open_spool_file(&spool_dir))
-            .await
-            .map_err(|_| DataExportError::Unavailable)?
-            .map_err(|_| DataExportError::Unavailable)?;
+        let ((file, directory), permit) = tokio::task::spawn_blocking(move || {
+            open_spool_file(&spool_dir).map(|files| (files, permit))
+        })
+        .await
+        .map_err(|_| DataExportError::Unavailable)?
+        .map_err(|_| DataExportError::Unavailable)?;
         self.prepare_in_directory(user_id, directory, file, permit, max_bytes)
             .await
     }
@@ -309,6 +338,30 @@ impl DataExportService {
             .await
             .map_err(map_build_error)?;
         let discovery_completed_at = OffsetDateTime::now_utc();
+        // The repeatable-read transaction has ended. Never fetch media under a SQL lock.
+        if let Some(key) = snapshot.photo_key.as_deref() {
+            if !crate::media::service::valid_profile_photo_key(key)
+                || key
+                    .split('/')
+                    .nth(1)
+                    .and_then(crate::shared::validation::hyphenated_uuid)
+                    != Some(user_id)
+            {
+                return Err(DataExportError::Unavailable);
+            }
+            if let Some(reader) = &self.photo_reader {
+                let bytes = reader
+                    .read_photo(key)
+                    .await
+                    .map_err(|_| DataExportError::Unavailable)?;
+                let checked = crate::media::codec::processed_photo(bytes)
+                    .map_err(|_| DataExportError::Unavailable)?;
+                writer
+                    .property("photo_webp_base64", &STANDARD.encode(checked.body))
+                    .await
+                    .map_err(map_build_error)?;
+            }
+        }
         let photo = self
             .photos
             .url_for_key(snapshot.photo_key)
@@ -359,13 +412,11 @@ impl DataExportService {
         writer.end_object().await.map_err(map_build_error)?;
         let (file, bytes) = writer.finish().await.map_err(map_build_error)?;
 
-        let prepared =
-            PreparedDataExport::new(file, bytes, directory, permit, self.download_timeout)?;
         self.rights
             .record_self_export(user_id)
             .await
             .map_err(|_| DataExportError::Unavailable)?;
-        Ok(prepared)
+        PreparedDataExport::new(file, bytes, directory, permit, self.download_timeout)
     }
 }
 
@@ -387,6 +438,7 @@ pub struct PreparedDataExport {
     bytes: u64,
     download: Arc<Download>,
     watchdog: AbortHandle,
+    pub(crate) report: StreamReport,
 }
 
 #[derive(Default)]
@@ -403,6 +455,7 @@ struct DownloadState {
 
 struct OpenDownload {
     stream: ReaderStream<File>,
+    remaining: u64,
     _directory: Option<ExportDirectory>,
     _permit: OwnedSemaphorePermit,
 }
@@ -419,6 +472,7 @@ impl PreparedDataExport {
             state: Mutex::new(DownloadState {
                 active: Some(OpenDownload {
                     stream: ReaderStream::new(file),
+                    remaining: bytes,
                     _directory: directory,
                     _permit: permit,
                 }),
@@ -426,6 +480,8 @@ impl PreparedDataExport {
             }),
             waker: AtomicWaker::new(),
         });
+        let report = StreamReport::default();
+        let expiry = report.clone();
         let state = Arc::clone(&download);
         let deadline = tokio::time::Instant::now()
             .checked_add(timeout)
@@ -435,6 +491,9 @@ impl PreparedDataExport {
             tokio::time::sleep_until(deadline).await;
             if let Ok(mut download) = state.state.lock() {
                 download.timed_out = download.active.take().is_some();
+                if download.timed_out {
+                    expiry.finish(StreamOutcome::Timeout);
+                }
             }
             state.waker.wake();
         })
@@ -443,6 +502,7 @@ impl PreparedDataExport {
             bytes,
             download,
             watchdog,
+            report,
         })
     }
 
@@ -457,7 +517,7 @@ impl Stream for PreparedDataExport {
     fn poll_next(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         self.download.waker.register(context.waker());
         let Ok(mut download) = self.download.state.lock() else {
-            return Poll::Ready(None);
+            return Poll::Ready(Some(Err(io::Error::other("download state unavailable"))));
         };
         if std::mem::take(&mut download.timed_out) {
             return Poll::Ready(Some(Err(io::ErrorKind::TimedOut.into())));
@@ -465,11 +525,33 @@ impl Stream for PreparedDataExport {
         let Some(open) = download.active.as_mut() else {
             return Poll::Ready(None);
         };
-        let polled = Pin::new(&mut open.stream).poll_next(context);
-        if matches!(polled, Poll::Ready(None) | Poll::Ready(Some(Err(_)))) {
-            download.active.take();
-            self.watchdog.abort();
-        }
+        let mut polled = Pin::new(&mut open.stream).poll_next(context);
+        // Hyper may stop polling as soon as Content-Length bytes have been produced.
+        let outcome = match &polled {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Some(Err(_))) => StreamOutcome::Error,
+            Poll::Ready(Some(Ok(chunk))) => {
+                let Some(left) = open.remaining.checked_sub(chunk.len() as u64) else {
+                    download.active.take();
+                    self.watchdog.abort();
+                    self.report.finish(StreamOutcome::Error);
+                    return Poll::Ready(Some(Err(io::ErrorKind::InvalidData.into())));
+                };
+                open.remaining = left;
+                if left > 0 {
+                    return polled;
+                }
+                StreamOutcome::Completed
+            }
+            Poll::Ready(None) if open.remaining == 0 => StreamOutcome::Completed,
+            Poll::Ready(None) => {
+                polled = Poll::Ready(Some(Err(io::ErrorKind::UnexpectedEof.into())));
+                StreamOutcome::Error
+            }
+        };
+        download.active.take();
+        self.watchdog.abort();
+        self.report.finish(outcome);
         polled
     }
 }
@@ -582,6 +664,9 @@ mod tests {
             Duration::from_millis(20),
         )
         .expect("valid timeout");
+        let metrics = Arc::new(crate::operations::metrics::OperationalMetrics::new());
+        let kind = crate::http::lifecycle::StreamKind::Download;
+        download.report.start(metrics.clone(), kind);
         let next_permit = tokio::time::timeout(Duration::from_secs(2), semaphore.acquire())
             .await
             .unwrap()
@@ -591,6 +676,11 @@ mod tests {
             io::ErrorKind::TimedOut
         );
         drop(next_permit);
+        drop(download);
+        assert_eq!(
+            metrics.snapshot().streams.lifetimes[&(kind, StreamOutcome::Timeout)].calls,
+            1
+        );
     }
 
     #[tokio::test]
@@ -666,5 +756,40 @@ mod tests {
         assert_eq!(u64::try_from(body.len()).unwrap_or(u64::MAX), bytes);
         assert!(serde_json::from_str::<Value>(&body).is_ok());
         remove_directory(&directory);
+    }
+    #[tokio::test]
+    async fn final_chunk_releases_capacity_and_short_files_fail() {
+        use std::io::Write;
+        for (size, outcome) in [(3, StreamOutcome::Completed), (4, StreamOutcome::Error)] {
+            let (mut file, directory) = open_spool_file(&std::env::temp_dir()).unwrap();
+            file.write_all(b"abc").unwrap();
+            std::io::Seek::rewind(&mut file).unwrap();
+            let slots = Arc::new(Semaphore::new(1));
+            let permit = slots.clone().acquire_owned().await.unwrap();
+            let mut stream = PreparedDataExport::new(
+                File::from_std(file),
+                size,
+                directory,
+                permit,
+                DOWNLOAD_TIMEOUT,
+            )
+            .unwrap();
+            let metrics = Arc::new(crate::operations::metrics::OperationalMetrics::new());
+            let kind = crate::http::lifecycle::StreamKind::Download;
+            stream.report.start(metrics.clone(), kind);
+            assert_eq!(stream.next().await.unwrap().unwrap().len(), 3);
+            if size == 4 {
+                assert_eq!(
+                    stream.next().await.unwrap().unwrap_err().kind(),
+                    io::ErrorKind::UnexpectedEof
+                );
+            }
+            assert_eq!(slots.available_permits(), 1);
+            drop(stream);
+            assert_eq!(
+                metrics.snapshot().streams.lifetimes[&(kind, outcome)].calls,
+                1
+            );
+        }
     }
 }

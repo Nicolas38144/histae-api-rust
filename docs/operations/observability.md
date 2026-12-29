@@ -93,6 +93,26 @@ HTTP sont désactivées. Un service de messagerie qui attend un autre format né
 Avant toute activation, utiliser le [test isolé](#test-controle-des-alertes). La validation
 du canal choisi exige ensuite une confirmation de réception et de résolution par l’astreinte.
 
+Le [test isolé](../../scripts/verify-alert-webhook.mjs) renvoie d’abord 503, attend la nouvelle tentative,
+vérifie le compteur de refus et reçoit ensuite la résolution. Un relais doit dédupliquer les
+notifications reçues plusieurs fois. Observer dans Prometheus `up{job="histae-alertmanager"}`
+et `alertmanager_notification_requests_failed_total{integration="webhook"}`.
+L’alerte `HistaeAlertDeliveryFailed` reste visible dans Prometheus même si son canal de livraison échoue.
+Le fichier par défaut ne transmet aucune notification externe.
+
+Le webhook standard transmet les labels, annotations, empreintes et liens techniques d’Alertmanager.
+Limiter l’accès au réseau privé, exclure les données de compte et les secrets des annotations.
+Pour retransmettre hors du réseau, conserver uniquement le nom d’alerte, la gravité, le composant,
+l’état et l’heure. Ne pas transférer la charge brute ou les liens internes. Vérifier les droits de
+lecture du fichier monté avec l’identité effective du conteneur.
+
+**Perte de l’hôte.** Installer sur une infrastructure indépendante une sonde HTTPS sans identifiants
+vers une cible de disponibilité autorisée ou un récepteur de battements sortants. Vérifier dans
+la recette que cette cible est accessible à la sonde sans ouvrir les ports de supervision.
+Après trois contrôles manqués, notifier par un canal indépendant de cet hôte. Couper la cible de
+recette, vérifier la réception et l’acquittement puis restaurer et confirmer la résolution.
+Le choix du relais, de l’opérateur et de la fréquence revient au propriétaire.
+
 ## Pile autonome : API native ou supervision distincte
 
 La pile indépendante reste disponible pour une API exécutée directement sur Debian ou un déploiement séparé.
@@ -134,7 +154,9 @@ seconde collecte autonome sur l’API dev si les trois services intégrés répo
 | --- | --- | --- |
 | Cible ou collecte persistante indisponible | 2 minutes | critique |
 | Réponses `5xx` | plus de 2 % avec au moins 20 requêtes/10 min, pendant 5 min | critique |
-| Latence HTTP p95 agrégée | plus de 750 ms/10 min, au moins 20 requêtes, pendant 5 min | avertissement |
+| Latence p95 des réponses HTTP ordinaires | plus de 750 ms/10 min, au moins 20 mesures ordinaires, pendant 5 min | avertissement |
+| Transferts en erreur ou expirés | au moins 3 en 10 min, pendant 1 min | avertissement |
+| Livraison des alertes | au moins 3 échecs de requêtes webhook en 10 min ou cible Alertmanager indisponible pendant 2 min | critique |
 | `401` + `403` | plus de 50/10 min, pendant 2 min | avertissement |
 | `429` | plus de 20/10 min, pendant 2 min | avertissement |
 | Dernière opération d’une dépendance | échec pendant 5 min après au moins un appel | critique |
@@ -206,6 +228,26 @@ Séparer `401` (session/credential invalide ou expiré) de `403` (origine, conse
 le trafic est attendu et si un déploiement mobile/admin vient d’avoir lieu. En cas d’abus probable, conserver les
 limites, vérifier le proxy de confiance et bloquer en amont sans journaliser les identifiants de victime.
 
+<a id="stream-outcomes"></a>
+
+## Durée des flux et prérequêtes
+
+Les compteurs HTTP indiquent les statuts à l’ouverture. Le p95 HTTP utilise uniquement
+`histae_http_request_duration_seconds` et son propre nombre de mesures.
+Les histogrammes `histae_stream_open_duration_seconds` et `histae_stream_lifetime_seconds`
+séparent la préparation des en-têtes et la vie du corps. Le label `kind` vaut `sse` ou `download`.
+Le compteur `histae_stream_lifetime_seconds_count` distingue les fins normales côté serveur
+(`completed`), abandons du corps (`cancelled`), erreurs locales (`error`) et expirations
+(`timeout`). Une fin normale ne prouve pas l’enregistrement sur l’appareil. Un abandon SSE
+est fréquent. Pour les téléchargements, corréler les erreurs avec le disque, les délais de
+lecture et les redémarrages. Une interruption après 200 ne doit pas être additionnée aux 5xx.
+
+Les prérequêtes restent hors de l’admission applicative. Contrôler séparément
+`histae_cors_preflights_total{origin="allowed"}` et `origin="denied"`. Le label reflète
+uniquement la décision d’origine. Aucune valeur d’origine, IP ou URL n’est publiée.
+Avant toute limitation en amont, comparer le débit légitime, les temps de réponse et les
+coûts au niveau du proxy. Tester les navigateurs et le cache CORS sur la recette.
+
 <a id="rate-limit"></a>
 
 ## Limitation de débit
@@ -271,14 +313,14 @@ peut être repris par les règles existantes ; ne pas supprimer son état à la 
 
 ## Test contrôlé des alertes
 
-`alerts.test.yml` injecte trois séries synthétiques et vérifie le délai, les labels et le runbook des alertes cible
-indisponible, collecte persistante impossible et dead letter. Exécuter `promtool test rules` après toute modification.
+`alerts.test.yml` injecte des séries synthétiques. Le test vérifie les alertes, y compris les délais de
+téléchargement, les refus de livraison et l’exclusion des connexions longues du p95 HTTP. Exécuter `promtool test rules` après toute modification.
 
 Pour tester la livraison, exécuter `bash scripts/verify-alert-webhook.sh` ou la suite
 `bash scripts/verify-local-services.sh`. Le premier lanceur crée un Alertmanager jetable sans réseau
 externe et un récepteur Node sur la même boucle locale. Il utilise un fichier d’URL fictif et
 raccourcit les délais de groupement. Il injecte `HistaeWebhookTest` via l’API d’Alertmanager,
-puis vérifie les deux POST pour la même alerte. Il ne lit aucun secret de la pile.
+puis vérifie le refus 503, la nouvelle tentative et la résolution de la même alerte. Il ne lit aucun secret de la pile.
 
 Pour vérifier toute la chaîne locale, arrêter volontairement **l’API seulement** pendant plus de deux minutes,
 observer `HistaeMetricsUnavailable` dans Prometheus puis Alertmanager, suivre le runbook ci-dessus, redémarrer l’API

@@ -354,7 +354,7 @@ fn update_length_prefixed(hash: &mut Sha256, value: &[u8]) {
     hash.update(value);
 }
 
-fn valid_profile_photo_key(value: &str) -> bool {
+pub(crate) fn valid_profile_photo_key(value: &str) -> bool {
     let Some((folder, path)) = value.split_once('/') else {
         return false;
     };

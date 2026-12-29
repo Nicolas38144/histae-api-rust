@@ -321,7 +321,7 @@ async fn run_remote(
     processed_photo(body)
 }
 
-fn processed_photo(body: Vec<u8>) -> Result<ProcessedPhoto, PhotoCodecError> {
+pub(crate) fn processed_photo(body: Vec<u8>) -> Result<ProcessedPhoto, PhotoCodecError> {
     if body.is_empty() || body.len() > MAX_STORED_PHOTO_BYTES {
         return Err(PhotoCodecError::PhotoTooLarge);
     }

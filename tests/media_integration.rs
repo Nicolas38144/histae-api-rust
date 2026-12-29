@@ -15,7 +15,7 @@ use histae_api_rust::media::codec::ProcessedPhoto;
 use histae_api_rust::media::domain::{CreationResult, ProcessingPhoto};
 use histae_api_rust::media::pg::PgPhotoRepository;
 use histae_api_rust::media::s3::S3ObjectStorage;
-use histae_api_rust::media::storage::PhotoObjectStorage;
+use histae_api_rust::media::storage::{ExportPhotoReader, PhotoObjectStorage};
 use histae_api_rust::media::store::PhotoStore;
 use histae_api_rust::outbox::pg::PgOutboxRepository;
 use time::{OffsetDateTime, SignedDuration};
@@ -201,6 +201,7 @@ async fn s3_put_presign_and_idempotent_delete_work_against_local_storage()
         .put(&key, body.clone(), "image/webp", "private, max-age=300")
         .await
         .map_err(|_| FixtureError("storage_put"))?;
+    assert_eq!(storage.read_photo(&key).await?, body);
     let signed = storage
         .signed_get_url(&key, histae_api_rust::media::domain::PHOTO_URL_TTL_SECONDS)
         .await

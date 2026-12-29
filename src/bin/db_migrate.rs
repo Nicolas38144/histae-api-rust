@@ -12,13 +12,15 @@ async fn start() -> ExitCode {
     if logging::init().is_err() {
         return ExitCode::FAILURE;
     }
-    let config = match MigrationConfig::from_env() {
+    let mut config = match MigrationConfig::from_env() {
         Ok(config) => config,
         Err(error) => {
             let _ = logging::error("postgres_migration_failed", Some(error.safe_code()));
             return ExitCode::FAILURE;
         }
     };
+    // The DDL pool closes before the sequential key binding phase.
+    config.postgres.max_connections = 1;
     let catalog = match std::env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
         [] => None,
         [flag] if flag == "--legal-import" => {
