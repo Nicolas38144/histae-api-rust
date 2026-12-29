@@ -1151,28 +1151,6 @@ async fn mobile_feed_resumes_empty_pages_across_replicas_and_key_rotations() {
 }
 
 #[tokio::test]
-#[ignore = "requires the prepared Flutter checkout in the release contracts workflow"]
-async fn flutter_follows_empty_feed_pages() {
-    let (repository, swipes, expected) = two_empty_pages();
-    let (router, token) = replica(repository, swipes, None, jwt_config(), cursor_codec());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    let status = tokio::process::Command::new("flutter")
-        .current_dir(std::env::var_os("HISTAE_TEST_APP_DIR").expect("temporary Flutter checkout"))
-        .env("HISTAE_TEST_FEED_PORT", port.to_string())
-        .env("HISTAE_TEST_FEED_TOKEN", token)
-        .env("HISTAE_TEST_FEED_EXPECTED", expected.to_string())
-        .args(["test", "--no-pub", "test/feed_pages_test.dart"])
-        .kill_on_drop(true)
-        .status()
-        .await
-        .expect("run Flutter contract");
-    server.abort();
-    assert!(status.success(), "Flutter feed contract failed");
-}
-
-#[tokio::test]
 async fn empty_bounded_page_resumes_after_the_last_excluded_candidate() {
     // Limit one exhausts six batches (2, 4, 8, 16, 32, 50). Limit 100
     // reaches the candidate cap before the batch cap.

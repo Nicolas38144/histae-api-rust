@@ -26,11 +26,10 @@ dans PostgreSQL seraient filtrées dès la sélection. Les deux pages vides avan
 de 399 profils. La troisième contient le seul profil éligible. Un JWT renouvelé après rotation
 permet la reprise. Seul le remplacement de la clé dédiée produit `400 invalid_cursor`.
 
-Le test interprojets démarre un serveur HTTP sur un port aléatoire de `127.0.0.1`. Le contrôleur
-Flutter interroge réellement `GET /api/feed`. Les autres routes mobiles utilisent les réponses
-fictives de l'app. Ce test nécessite Flutter 3.50.4 et s'exécute séparément de la suite Rust.
-Pour le reproduire avec le dépôt voisin sans modifier son fichier `.env`, utiliser une copie
-temporaire du commit à vérifier. Les commandes suivantes s'exécutent depuis la racine de l'API.
+Le workflow exécute séparément les tests Rust de l’API et les tests existants de l’app.
+Avec trois pages vides simulées, l’app attend une actualisation, reprend au dernier curseur
+et affiche le profil une seule fois. Pour vérifier le client avec Flutter 3.50.4 depuis la
+racine de l’API, utiliser une copie temporaire du dépôt voisin afin de préserver son `.env`.
 
 ```bash
 (
@@ -39,10 +38,9 @@ temporaire du commit à vérifier. Les commandes suivantes s'exécutent depuis l
   trap 'rm -rf -- "$app"' EXIT
   git -C ../histae-app archive HEAD | tar -x -C "$app"
   printf 'APP_ENV=staging\nAPI_BASE_URL=https://api.example.invalid\n' > "$app/.env"
-  (cd "$app" && flutter pub get --enforce-lockfile && flutter test --no-pub test/shared_contract_test.dart)
-  cp tests/contract/feed_pages_test.dart "$app/test/"
-  HISTAE_TEST_APP_DIR="$app" cargo test --locked --test discovery_contract \
-    flutter_follows_empty_feed_pages -- --ignored --exact --nocapture
+  cd "$app"
+  flutter pub get --enforce-lockfile
+  flutter test --no-pub test/shared_contract_test.dart test/discovery_test.dart
 )
 ```
 

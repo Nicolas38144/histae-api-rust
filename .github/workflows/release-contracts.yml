@@ -108,6 +108,10 @@ jobs:
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --test profiles_postgres
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --verify-discovery-location-upgrade --test outbox_postgres
 
+      - name: API discovery contract
+        working-directory: release/histae-api-rust
+        run: cargo test --locked --test discovery_contract
+
       - name: Dashboard wire contract
         working-directory: release/histae-dashboard
         run: |
@@ -123,16 +127,9 @@ jobs:
           pub-cache-key: flutter-pub-:os:-:arch:-:hash
           pub-cache-path: ${{ runner.temp }}/pub-cache
 
-      - name: Flutter wire contract
+      - name: Flutter wire contract and discovery
         working-directory: release/histae-app
         run: |
           printf 'APP_ENV=staging\nAPI_BASE_URL=https://api.example.invalid\n' > .env
           flutter pub get --enforce-lockfile
-          flutter test --no-pub test/shared_contract_test.dart
-
-      - name: Follow empty API pages with Flutter on loopback
-        working-directory: release/histae-api-rust
-        run: |
-          cp tests/contract/feed_pages_test.dart ../histae-app/test/
-          HISTAE_TEST_APP_DIR=../histae-app cargo test --locked --test discovery_contract \
-            flutter_follows_empty_feed_pages -- --ignored --exact --nocapture
+          flutter test --no-pub test/shared_contract_test.dart test/discovery_test.dart

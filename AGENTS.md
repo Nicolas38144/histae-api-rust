@@ -36,6 +36,7 @@ cargo test --locked --lib --test http_contract --test route_inventory
 ```
 
 - Pour une route de découverte, ajouter `cargo test --locked --test discovery_contract`. Pour la suite générale, préparer les dépendances du codec selon le [guide des tests](tests/README.md) avant `cargo test --locked --all-targets`.
+- Ne conserver ni versionner de fichiers Dart (`.dart`) dans les tests de l’API. Pour les vérifications locales uniquement, les créer si nécessaire dans un répertoire temporaire hors du dépôt et les supprimer après usage.
 - Pour le SQL, suivre la procédure PostgreSQL isolée du même guide. Pour Valkey et S3, utiliser `bash scripts/verify-local-services.sh` sur des services de test. Utiliser exclusivement des données fictives et des environnements isolés pour toute suite qui écrit.
 
 ## Fin de tâche
