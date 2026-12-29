@@ -23,7 +23,7 @@ storage=
 cleanup() {
   if [[ -n "$valkey" ]]; then docker stop "$valkey" >/dev/null || true; fi
   if [[ -n "$storage" ]]; then docker stop "$storage" >/dev/null || true; fi
-  rm -f "$work/compose.env" "$work/metrics"
+  rm -f "$work/compose.env" "$work/metrics" "$work/webhook"
   rmdir "$work"
 }
 trap cleanup EXIT
@@ -31,10 +31,13 @@ export HISTAE_ENV_FILE="$work/compose.env"
 for key in $(grep -hoE '\$\{[A-Z_0-9]+:\?' compose*.yaml | cut -d'{' -f2 | cut -d: -f1 | sort -u); do
   printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
 done > "$HISTAE_ENV_FILE"
+export HISTAE_ALERT_WEBHOOK_FILE="$work/webhook"
+printf 'http://127.0.0.1:8080/alerts\n' > "$HISTAE_ALERT_WEBHOOK_FILE"
 for mode in dev production; do
   files=(-f compose.yaml -f "compose.$mode.yaml")
   if [[ $mode == production ]]; then files+=(-f compose.production-observability.yaml); fi
   docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" config --quiet
+  docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" -f compose.alert-webhook.yaml config --quiet
 done
 printf 'test-only' > "$work/metrics"
 docker run --rm -v "$work/metrics:/run/secrets/histae_metrics_token:ro" \
@@ -46,6 +49,7 @@ docker run --rm -v "$PWD/observability/prometheus:/rules:ro" -w /rules \
   --entrypoint promtool "$prometheus_image" test rules alerts.test.yml
 docker run --rm -v "$PWD/observability/alertmanager:/etc/alertmanager:ro" \
   --entrypoint amtool "$alertmanager_image" check-config /etc/alertmanager/alertmanager.yml
+bash scripts/verify-alert-webhook.sh
 valkey=$(docker run --rm -d -p 127.0.0.1::6379 "$valkey_image")
 HISTAE_TEST_VALKEY_ADDR=$(docker port "$valkey" 6379/tcp)
 export HISTAE_TEST_VALKEY_ADDR HISTAE_TEST_VALKEY_PASSWORD='' HISTAE_TEST_VALKEY_ISOLATED=true

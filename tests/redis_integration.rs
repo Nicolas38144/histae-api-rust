@@ -73,6 +73,15 @@ async fn fixed_window_health_and_pubsub_work_against_real_redis() {
         .expect("subscription remained open");
     assert_eq!(message, "contract-message");
     subscription.close().await;
+
+    // The second increment must not extend the original window to 30 seconds.
+    time::sleep(Duration::from_millis(second.ttl_millis as u64 + 50)).await;
+    let renewed = redis
+        .increment_fixed_window(&key, Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(renewed.count, 1);
+    assert!((1..=2_000).contains(&renewed.ttl_millis));
 }
 
 #[tokio::test]

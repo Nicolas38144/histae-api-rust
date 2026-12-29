@@ -372,7 +372,27 @@ fn app_with_feed_ads(
     paused: Arc<AtomicBool>,
     billing: Option<Result<Option<SubscriptionView>, BillingError>>,
 ) -> (axum::Router, String) {
-    let tokens = TokenService::new(jwt_config());
+    replica(
+        FakeRepository {
+            paused,
+            ready,
+            candidates,
+        },
+        swipes,
+        billing,
+        jwt_config(),
+        cursor_codec(),
+    )
+}
+
+fn replica(
+    repository: FakeRepository,
+    swipes: FakeSwipes,
+    billing: Option<Result<Option<SubscriptionView>, BillingError>>,
+    jwt: JwtConfig,
+    cursors: FeedCursorCodec,
+) -> (axum::Router, String) {
+    let tokens = TokenService::new(jwt);
     let auth = MobileAuthService::new(tokens.clone(), Arc::new(AuthStore));
     let limiter = RateLimiter::memory(&SecretString::new(
         "rate-limit-secret-0123456789abcdef".to_owned(),
@@ -382,11 +402,6 @@ fn app_with_feed_ads(
         window: Duration::from_secs(60),
     };
     let auth_state = MobileAuthState::new(auth, limiter.clone(), policy.clone());
-    let repository = FakeRepository {
-        paused,
-        ready,
-        candidates,
-    };
     let service = DiscoveryService::new(
         Arc::new(repository.clone()),
         Arc::new(FakeSwipes {
@@ -394,7 +409,7 @@ fn app_with_feed_ads(
             ..swipes
         }),
         Arc::new(NoopMatchEventPublisher),
-        cursor_codec(),
+        cursors,
     );
     let mut discovery_state =
         DiscoveryHttpState::new(service, limiter.clone(), policy.clone(), policy.clone());
@@ -1039,6 +1054,122 @@ fn bounded_feed(rows: Vec<DiscoveryCandidateRow>, swipes: FakeSwipes) -> Discove
         Arc::new(NoopMatchEventPublisher),
         cursor_codec(),
     )
+}
+
+// At Flutter's limit of 20, each page scans 21 + 42 + 4 × 84 candidates.
+const MOBILE_PAGE_BUDGET: usize = 21 + 42 + 4 * 84;
+
+fn two_empty_pages() -> (FakeRepository, FakeSwipes, Uuid) {
+    // Model swipes committed between selection and the second read of each batch.
+    const EXCLUDED: usize = 2 * MOBILE_PAGE_BUDGET;
+    let candidates: Vec<_> = (0..=EXCLUDED as u32)
+        .map(|i| candidate(Uuid::new_v4(), 1.0 + f64::from(i) * 0.001))
+        .collect();
+    let expected = candidates.last().unwrap().user_id;
+    let swipes = FakeSwipes::default();
+    swipes.rows.lock().unwrap().extend(
+        candidates[..EXCLUDED]
+            .iter()
+            .map(|row| ((user_id(), row.user_id), SwipeDecision::Pass)),
+    );
+    let repository = FakeRepository {
+        paused: Arc::new(AtomicBool::new(false)),
+        ready: true,
+        candidates,
+    };
+    (repository, swipes, expected)
+}
+
+#[tokio::test]
+async fn mobile_feed_resumes_empty_pages_across_replicas_and_key_rotations() {
+    let (repository, swipes, expected) = two_empty_pages();
+    let instance = |jwt, cursors| replica(repository.clone(), swipes.clone(), None, jwt, cursors);
+    let (first, token) = instance(jwt_config(), cursor_codec());
+    let (second, _) = instance(jwt_config(), cursor_codec());
+    let new_secret = SecretString::new("rotated-jwt-for-discovery-tests".repeat(2));
+    let rotated = JwtConfig {
+        secret: new_secret.clone(),
+        active_kid: "secondary".to_owned(),
+        verification_keys: BTreeMap::from([("secondary".to_owned(), new_secret)]),
+        ..jwt_config()
+    };
+    let (after_jwt, new_token) = instance(rotated, cursor_codec());
+    let (after_cursor, _) = instance(
+        jwt_config(),
+        FeedCursorCodec::new(
+            &SecretString::new("rotated-feed-key-for-tests".repeat(2)),
+            Arc::new(SystemClock),
+        )
+        .unwrap(),
+    );
+
+    let mut uri = "/api/feed?limit=20".to_owned();
+    for (index, router) in [first, second].into_iter().enumerate() {
+        let response = router
+            .oneshot(authenticated(&uri, "GET", &token, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let page = json_response(response).await;
+        assert_eq!(page["profiles"], json!([]));
+        let cursor = page["next_cursor"].as_str().unwrap();
+        let boundary = cursor_codec()
+            .decode(user_id(), Some(cursor))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            boundary.id,
+            repository.candidates[(index + 1) * MOBILE_PAGE_BUDGET - 1].user_id
+        );
+        uri = format!("/api/feed?limit=20&cursor={cursor}");
+    }
+    let old_auth = after_jwt
+        .clone()
+        .oneshot(authenticated(&uri, "GET", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(old_auth.status(), StatusCode::UNAUTHORIZED);
+    let response = after_jwt
+        .oneshot(authenticated(&uri, "GET", &new_token, None))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let last = json_response(response).await;
+    assert_eq!(last["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(last["profiles"][0]["user_id"], expected.to_string());
+    assert!(last["next_cursor"].is_null());
+
+    let invalid = after_cursor
+        .oneshot(authenticated(&uri, "GET", &token, None))
+        .await
+        .unwrap();
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_response(invalid).await["error"]["code"],
+        "invalid_cursor"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the prepared Flutter checkout in the release contracts workflow"]
+async fn flutter_follows_empty_feed_pages() {
+    let (repository, swipes, expected) = two_empty_pages();
+    let (router, token) = replica(repository, swipes, None, jwt_config(), cursor_codec());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let status = tokio::process::Command::new("flutter")
+        .current_dir(std::env::var_os("HISTAE_TEST_APP_DIR").expect("temporary Flutter checkout"))
+        .env("HISTAE_TEST_FEED_PORT", port.to_string())
+        .env("HISTAE_TEST_FEED_TOKEN", token)
+        .env("HISTAE_TEST_FEED_EXPECTED", expected.to_string())
+        .args(["test", "--no-pub", "test/feed_pages_test.dart"])
+        .kill_on_drop(true)
+        .status()
+        .await
+        .expect("run Flutter contract");
+    server.abort();
+    assert!(status.success(), "Flutter feed contract failed");
 }
 
 #[tokio::test]

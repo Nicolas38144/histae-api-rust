@@ -117,7 +117,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: '3.50.3'
+          flutter-version: '3.50.4'
           cache: true
           pub-cache: true
           pub-cache-key: flutter-pub-:os:-:arch:-:hash
@@ -129,3 +129,10 @@ jobs:
           printf 'APP_ENV=staging\nAPI_BASE_URL=https://api.example.invalid\n' > .env
           flutter pub get --enforce-lockfile
           flutter test --no-pub test/shared_contract_test.dart
+
+      - name: Follow empty API pages with Flutter on loopback
+        working-directory: release/histae-api-rust
+        run: |
+          cp tests/contract/feed_pages_test.dart ../histae-app/test/
+          HISTAE_TEST_APP_DIR=../histae-app cargo test --locked --test discovery_contract \
+            flutter_follows_empty_feed_pages -- --ignored --exact --nocapture

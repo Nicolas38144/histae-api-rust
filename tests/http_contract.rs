@@ -1258,7 +1258,7 @@ async fn read_methods_reject_payloads_and_json_rejects_duplicate_fields() {
 }
 
 #[tokio::test]
-async fn photo_slots_cover_processing_and_are_released_on_cancellation() {
+async fn photo_slots_cover_processing_and_are_released_on_timeout_and_cancellation() {
     let state = HttpState::new(
         readiness(None).0,
         Environment::Test,
@@ -1287,28 +1287,96 @@ async fn photo_slots_cover_processing_and_are_released_on_cancellation() {
             .body(body)
             .unwrap()
     };
-    let mut tasks = Vec::new();
-    for _ in 0..8 {
-        tasks.push(tokio::spawn(
-            app.clone().oneshot(request(Body::from("photo"))),
-        ));
-    }
-    for _ in 0..8 {
-        tokio::time::timeout(Duration::from_secs(2), running.recv())
-            .await
-            .unwrap()
-            .unwrap();
-    }
-    let blocked = app.clone().oneshot(request(Body::empty())).await.unwrap();
-    assert_eq!(blocked.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(
-        response_json(blocked).await["error"]["code"],
-        "request_body_capacity_reached"
-    );
-    for task in tasks {
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
+    // Filling all eight slots again detects even a single leaked reservation.
+    for cancel in [false, true] {
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            tasks.push(tokio::spawn(
+                app.clone().oneshot(request(Body::from("photo"))),
+            ));
+        }
+        for _ in 0..8 {
+            tokio::time::timeout(Duration::from_secs(2), running.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        let blocked = app.clone().oneshot(request(Body::empty())).await.unwrap();
+        assert_eq!(blocked.headers()[header::RETRY_AFTER], "1");
+        assert_eq!(blocked.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response_json(blocked).await["error"]["code"],
+            "request_body_capacity_reached"
+        );
+        for task in tasks {
+            if cancel {
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+            } else {
+                let response = tokio::time::timeout(Duration::from_secs(15), task)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(
+                    response_json(response).await["error"]["code"],
+                    "photo_processing_unavailable"
+                );
+            }
+        }
     }
     let admitted = app.oneshot(request(Body::empty())).await.unwrap();
     assert_eq!(admitted.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn global_saturation_rejects_then_readmits_requests_when_a_slot_is_freed() {
+    let state = HttpState::new(
+        readiness(None).0,
+        Environment::Test,
+        &TrustProxy::Disabled,
+        &[],
+        RateLimiter::memory(&hash_key()),
+        policy(500),
+    )
+    .unwrap();
+    let (started, mut running) = tokio::sync::mpsc::channel(256);
+    let hold = move || async move {
+        started.send(()).await.unwrap();
+        std::future::pending::<StatusCode>().await
+    };
+    let app = build_router(
+        Router::new()
+            .route("/pending", get(hold))
+            .route("/available", get(|| async { StatusCode::NO_CONTENT })),
+        state,
+    );
+    let request = |path| {
+        app.clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+    };
+    let mut pending = tokio::task::JoinSet::new();
+    for _ in 0..256 {
+        pending.spawn(request("/pending"));
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        for _ in 0..256 {
+            running.recv().await.unwrap();
+        }
+    })
+    .await
+    .expect("all requests admitted");
+    let blocked = request("/available").await.unwrap();
+    assert_eq!(blocked.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(blocked.headers()[header::RETRY_AFTER], "1");
+    assert_eq!(
+        response_json(blocked).await["error"]["code"],
+        "request_capacity_reached"
+    );
+    pending.shutdown().await;
+    assert_eq!(
+        request("/available").await.unwrap().status(),
+        StatusCode::NO_CONTENT
+    );
 }

@@ -24,9 +24,9 @@ sont activées automatiquement sur `api:9091`, sans publication du port sur l’
 Les outils utilisent des volumes persistants et des réseaux privés. Leurs plafonds mémoire cumulés sont de
 1,5 Gio ; Prometheus conserve au plus 15 jours ou 2 Go de séries. Les logs Docker sont bornés à cinq fichiers de 10 Mo.
 
-Le compose ne configure aucun destinataire de notification : les alertes restent visibles dans Prometheus et
-Alertmanager, ainsi que dans les panneaux de métriques Grafana. Un canal d’astreinte approuvé reste à raccorder
-avant une exploitation en production. Ne jamais publier le port 9091 dans Cloudflare ni sur Internet.
+Par défaut, Compose conserve les alertes dans Prometheus et Alertmanager sans notification externe.
+Le [webhook facultatif](#webhook-privé) permet de prévenir un relais privé. Ne jamais publier le
+port 9091 dans Cloudflare ni sur Internet.
 
 <a id="supervision-integree-au-developpement"></a>
 
@@ -71,7 +71,27 @@ et les identités fournies par le client. Pour Grafana, transmettre la valeur
 Dans Prometheus, vérifier la cible `histae-api`. Un `401` indique de vérifier le token partagé.
 Un refus de connexion invite à contrôler les réseaux et le listener. Les compteurs locaux
 redémarrent avec leur processus, tandis que les files et états de maintenance restent en base.
-Le receiver fourni demande un raccordement explicite à un canal d’alerte.
+
+## Webhook privé
+
+Après validation du canal d’astreinte, ajouter [compose.alert-webhook.yaml](../../compose.alert-webhook.yaml)
+en dernier aux fichiers de supervision de la pile. Cet ajout remplace uniquement la configuration
+d’Alertmanager et lui monte un secret. Le [destinataire](../../observability/alertmanager/webhook.yml)
+reçoit les notifications groupées `firing` et `resolved` au format JSON Alertmanager. Les redirections
+HTTP sont désactivées. Un service de messagerie qui attend un autre format nécessite un relais.
+
+1. Utiliser un relais HTTPS accessible depuis le réseau privé d’Alertmanager. Le réseau
+   `observability` est interne. En développement, raccorder le relais à ce réseau. L’adresse
+   `127.0.0.1` désigne le conteneur lui-même.
+2. Placer l’URL complète sur une ligne dans `.secrets/histae_alert_webhook`. Limiter la lecture
+   au compte d’exploitation et à l’utilisateur du conteneur. Pour un autre emplacement, définir
+   `HISTAE_ALERT_WEBHOOK_FILE` avec le chemin du fichier. Garder l’URL hors de Git et des journaux.
+3. Vérifier la configuration avec `docker compose … config --quiet`, puis recréer Alertmanager
+   avec les mêmes fichiers. Répéter après rotation du secret. Retirer le fichier Compose
+   supplémentaire et recréer le service pour désactiver les envois.
+
+Avant toute activation, utiliser le [test isolé](#test-controle-des-alertes). La validation
+du canal choisi exige ensuite une confirmation de réception et de résolution par l’astreinte.
 
 ## Pile autonome : API native ou supervision distincte
 
@@ -253,6 +273,12 @@ peut être repris par les règles existantes ; ne pas supprimer son état à la 
 
 `alerts.test.yml` injecte trois séries synthétiques et vérifie le délai, les labels et le runbook des alertes cible
 indisponible, collecte persistante impossible et dead letter. Exécuter `promtool test rules` après toute modification.
+
+Pour tester la livraison, exécuter `bash scripts/verify-alert-webhook.sh` ou la suite
+`bash scripts/verify-local-services.sh`. Le premier lanceur crée un Alertmanager jetable sans réseau
+externe et un récepteur Node sur la même boucle locale. Il utilise un fichier d’URL fictif et
+raccourcit les délais de groupement. Il injecte `HistaeWebhookTest` via l’API d’Alertmanager,
+puis vérifie les deux POST pour la même alerte. Il ne lit aucun secret de la pile.
 
 Pour vérifier toute la chaîne locale, arrêter volontairement **l’API seulement** pendant plus de deux minutes,
 observer `HistaeMetricsUnavailable` dans Prometheus puis Alertmanager, suivre le runbook ci-dessus, redémarrer l’API

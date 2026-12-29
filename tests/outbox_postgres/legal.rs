@@ -899,9 +899,16 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     let response = mobile_request(&app, &token, "GET", "/api/legal/documents", None).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let catalogue: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;
-    let shown = catalogue["documents"]
-        .as_array()
-        .unwrap()
+    let documents = catalogue["documents"].as_array().unwrap();
+    assert_eq!(documents.len(), 4);
+    for expected in ConsentType::ALL {
+        assert!(
+            documents
+                .iter()
+                .any(|doc| doc["consent_type"] == expected.as_str())
+        );
+    }
+    let shown = documents
         .iter()
         .find(|doc| doc["consent_type"] == TERMS)
         .unwrap();

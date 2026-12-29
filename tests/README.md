@@ -8,7 +8,7 @@ développement isolée. Les suites d’intégration modifient des données ; ne 
 ## Contrats partagés par les quatre projets
 
 ```bash
-cargo test --locked --test route_inventory --test profiles_contract
+cargo test --locked --test route_inventory --test http_contract --test profiles_contract --test discovery_contract
 ```
 
 Cette commande vérifie dans le dépôt API les routes Axum, la documentation HTTP, les deux
@@ -16,6 +16,35 @@ Cette commande vérifie dans le dépôt API les routes Axum, la documentation HT
 Le [workflow de livraison](../.github/workflows/release-contracts.yml) compare aussi les exemples
 JSON partagés avec Flutter et le dashboard, ainsi que les documents et langues du site avec
 le catalogue initial de la migration 012.
+
+### Pages vides et rotation des clés
+
+`discovery_contract` construit plusieurs routeurs Axum indépendants. À la limite mobile de 20,
+chaque page parcourt six lots de 21, 42, 84, 84, 84 et 84 candidats. Le stockage simulé rend
+798 décisions visibles entre la sélection et la seconde lecture. Des décisions déjà présentes
+dans PostgreSQL seraient filtrées dès la sélection. Les deux pages vides avancent donc chacune
+de 399 profils. La troisième contient le seul profil éligible. Un JWT renouvelé après rotation
+permet la reprise. Seul le remplacement de la clé dédiée produit `400 invalid_cursor`.
+
+Le test interprojets démarre un serveur HTTP sur un port aléatoire de `127.0.0.1`. Le contrôleur
+Flutter interroge réellement `GET /api/feed`. Les autres routes mobiles utilisent les réponses
+fictives de l'app. Ce test nécessite Flutter 3.50.4 et s'exécute séparément de la suite Rust.
+Pour le reproduire avec le dépôt voisin sans modifier son fichier `.env`, utiliser une copie
+temporaire du commit à vérifier. Les commandes suivantes s'exécutent depuis la racine de l'API.
+
+```bash
+(
+  set -euo pipefail
+  app=$(mktemp -d)
+  trap 'rm -rf -- "$app"' EXIT
+  git -C ../histae-app archive HEAD | tar -x -C "$app"
+  printf 'APP_ENV=staging\nAPI_BASE_URL=https://api.example.invalid\n' > "$app/.env"
+  (cd "$app" && flutter pub get --enforce-lockfile && flutter test --no-pub test/shared_contract_test.dart)
+  cp tests/contract/feed_pages_test.dart "$app/test/"
+  HISTAE_TEST_APP_DIR="$app" cargo test --locked --test discovery_contract \
+    flutter_follows_empty_feed_pages -- --ignored --exact --nocapture
+)
+```
 
 Pour les documents légaux, compléter par les scénarios [PostgreSQL isolés](#postgresql-isolé)
 de [tests/outbox_postgres/legal.rs](outbox_postgres/legal.rs) et la [recette des clients](../docs/deployment/integration.md#vérifier-la-livraison).
@@ -131,7 +160,9 @@ cargo test --locked --test photo_codec
 bash scripts/verify-local-services.sh
 ```
 
-Le lanceur valide Compose avec un fichier temporaire, exécute promtool, crée
+Le lanceur valide Compose avec et sans webhook, exécute promtool et vérifie
+[le déclenchement et la résolution](../docs/operations/observability.md#test-controle-des-alertes)
+avec les images Alertmanager et Node du dépôt. Il crée ensuite
 Valkey et RustFS sur des ports éphémères de bouclage, teste le quota, les
 abonnements et les URL privées, puis arrête ses propres conteneurs. Il positionne
 `HISTAE_TEST_VALKEY_ISOLATED=true` uniquement pour cette cible jetable.
