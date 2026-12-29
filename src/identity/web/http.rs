@@ -101,9 +101,7 @@ async fn send(
             "otp_rate_limit_exceeded",
         )
         .await?;
-    let key = headers
-        .get("idempotency-key")
-        .and_then(|value| value.to_str().ok())
+    let key = crate::http::single_header(&headers, "idempotency-key")
         .and_then(|value| Uuid::parse_str(value).ok())
         .filter(|id| id.get_version_num() == 4)
         .ok_or_else(ApiError::invalid_body)?;

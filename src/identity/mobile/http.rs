@@ -1,9 +1,10 @@
 use crate::http::extract::SignedJson;
+use crate::http::single_header;
 use crate::localization::http::Locale;
 use crate::shared::validation::uuid_all;
 use axum::extract::{Extension, FromRequestParts};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -173,13 +174,10 @@ async fn send_otp(
             "otp_rate_limit_exceeded",
         )
         .await?;
-    let idempotency_key = single_header(
-        &headers,
-        const { header::HeaderName::from_static("idempotency-key") },
-    );
+    let idempotency_key = single_header(&headers, "idempotency-key");
     // Invalid inputs and queued requests consume the same quotas independently
     // of whether an account exists. Eligibility is never queried here.
-    let id = OtpService::parse_idempotency_key(idempotency_key.as_deref()).map_err(otp_error)?;
+    let id = OtpService::parse_idempotency_key(idempotency_key).map_err(otp_error)?;
     // Keep a durable review signup/login intent, without an SMS payload or job.
     let receipt = if state.login.is_review_phone(&phone) {
         state
@@ -305,15 +303,9 @@ async fn sweego_webhook(
         )
         .await?;
     let webhook_headers = SweegoWebhookHeaders {
-        id: single_header(&headers, const { HeaderName::from_static("webhook-id") }),
-        timestamp: single_header(
-            &headers,
-            const { HeaderName::from_static("webhook-timestamp") },
-        ),
-        signature: single_header(
-            &headers,
-            const { HeaderName::from_static("webhook-signature") },
-        ),
+        id: single_header(&headers, "webhook-id").map(str::to_owned),
+        timestamp: single_header(&headers, "webhook-timestamp").map(str::to_owned),
+        signature: single_header(&headers, "webhook-signature").map(str::to_owned),
     };
     state
         .webhooks
@@ -321,15 +313,6 @@ async fn sweego_webhook(
         .await
         .map_err(sweego_error)?;
     Ok(Json(WebhookResponse { received: true }))
-}
-
-fn single_header(headers: &HeaderMap, name: HeaderName) -> Option<String> {
-    let mut values = headers.get_all(name).iter();
-    let value = values.next()?;
-    if values.next().is_some() {
-        return None;
-    }
-    value.to_str().ok().map(str::to_owned)
 }
 
 fn otp_request_error(error: RequestError) -> ApiError {
@@ -486,11 +469,7 @@ where
 }
 
 fn bearer_token(parts: &Parts) -> Result<String, ApiError> {
-    let value = parts
-        .headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
+    let value = single_header(&parts.headers, header::AUTHORIZATION).unwrap_or_default();
     let mut segments = value.split_whitespace();
     let scheme = segments.next();
     let token = segments.next();
@@ -558,10 +537,10 @@ async fn refresh(
             "refresh_rate_limit_exceeded",
         )
         .await?;
-    let key_name = const { HeaderName::from_static("idempotency-key") };
-    let attempt = if headers.contains_key(&key_name) {
+    let key_name = "idempotency-key";
+    let attempt = if headers.contains_key(key_name) {
         let raw = single_header(&headers, key_name);
-        Some(OtpService::parse_idempotency_key(raw.as_deref()).map_err(otp_error)?)
+        Some(OtpService::parse_idempotency_key(raw).map_err(otp_error)?)
     } else {
         None
     };

@@ -16,6 +16,11 @@ fn documented_http_inventory_matches_rust_route_registrations() -> TestResult {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let documented = documented_routes(&root.join("docs/api/http-contract.md"))?;
     let registered = registered_routes(&root.join("src"))?;
+    assert_eq!(
+        documented_routes(&root.join("docs/api/route-checks.md"))?,
+        documented,
+        "the assembled router checks must cover the whole HTTP contract"
+    );
 
     let missing = documented
         .difference(&registered)
@@ -44,10 +49,21 @@ fn admin_matrix_covers_all_routes_including_the_match_alias() -> TestResult {
         .into_iter()
         .filter(|r| r.path.starts_with("/api/admin/") || r.path == "/api/matches/:userId")
         .collect::<BTreeSet<_>>();
-    assert_eq!(
-        documented_routes(&docs.join("admin-permissions.md"))?,
-        admin
-    );
+    let permissions = documented_rows(&docs.join("admin-permissions.md"))?;
+    let checks = documented_rows(&docs.join("route-checks.md"))?;
+    assert_eq!(permissions.keys().cloned().collect::<BTreeSet<_>>(), admin);
+    for (route, fields) in permissions {
+        let recent = match fields[1].as_str() {
+            "Oui" => " (récente)",
+            "Non" => "",
+            other => panic!("unknown recency value {other} for {route:?}"),
+        };
+        assert_eq!(
+            checks[&route][0],
+            format!("{}{recent}", fields[0]),
+            "{route:?}"
+        );
+    }
     Ok(())
 }
 
@@ -282,20 +298,36 @@ fn normalized_parameters(path: &str) -> String {
 }
 
 fn documented_routes(path: &Path) -> std::io::Result<BTreeSet<Route>> {
+    Ok(documented_rows(path)?.into_keys().collect())
+}
+
+fn documented_rows(path: &Path) -> std::io::Result<BTreeMap<Route, Vec<String>>> {
     let source = fs::read_to_string(path)?;
-    Ok(source
-        .lines()
-        .filter_map(|line| {
-            let mut cells = line.split('|').map(str::trim);
-            let _empty = cells.next()?;
-            let method = cells.next()?;
-            let path = cells.next()?.strip_prefix('`')?.strip_suffix('`')?;
-            is_method(method).then(|| Route {
-                method: method.to_owned(),
-                path: path.to_owned(),
-            })
-        })
-        .collect())
+    let mut routes = BTreeMap::new();
+    for line in source.lines() {
+        let mut cells = line.split('|').skip(1).map(str::trim);
+        let Some(method) = cells.next().filter(|method| is_method(method)) else {
+            continue;
+        };
+        let Some(endpoint) = cells
+            .next()
+            .and_then(|v| v.strip_prefix('`')?.strip_suffix('`'))
+        else {
+            continue;
+        };
+        let route = Route {
+            method: method.to_owned(),
+            path: endpoint.to_owned(),
+        };
+        assert!(
+            routes
+                .insert(route, cells.map(str::to_owned).collect())
+                .is_none(),
+            "duplicate {method} {endpoint} in {}",
+            path.display()
+        );
+    }
+    Ok(routes)
 }
 
 fn registered_routes(root: &Path) -> std::io::Result<BTreeSet<Route>> {
@@ -315,12 +347,13 @@ fn registered_routes(root: &Path) -> std::io::Result<BTreeSet<Route>> {
         for (argument, handlers) in route_calls(source) {
             let Some(path) = string_literal(argument).or_else(|| constants.get(argument).copied())
             else {
-                continue;
+                panic!("unresolved route path: {argument}");
             };
             if !(path.starts_with("/api/") || path.starts_with("/health/")) {
                 continue;
             }
             let normalized = normalize_axum_path(path);
+            let before = routes.len();
             for (method, function) in [
                 ("GET", "get"),
                 ("POST", "post"),
@@ -329,12 +362,16 @@ fn registered_routes(root: &Path) -> std::io::Result<BTreeSet<Route>> {
                 ("DELETE", "delete"),
             ] {
                 if contains_call(handlers, function) {
-                    routes.insert(Route {
-                        method: method.to_owned(),
-                        path: normalized.clone(),
-                    });
+                    assert!(
+                        routes.insert(Route {
+                            method: method.to_owned(),
+                            path: normalized.clone(),
+                        }),
+                        "duplicate {method} {normalized} in Rust"
+                    );
                 }
             }
+            assert!(routes.len() > before, "unknown handler for {path}");
         }
     }
     Ok(routes)

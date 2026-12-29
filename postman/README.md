@@ -13,6 +13,10 @@ Chaque collection contient les 170 requêtes du contrat HTTP. Les scripts après
 les tokens et challenges. Pour les vérifications WebAuthn et les webhooks, fournir une preuve réelle
 ou une fixture signée par le fournisseur de test.
 
+Vérifier que les en-têtes ajoutés automatiquement par Postman ne doublent pas `Authorization`,
+`Origin`, `Idempotency-Key` ou `Cookie`. La [matrice locale](../docs/api/route-checks.md)
+décrit les résultats attendus sans session sur la base de test.
+
 Exécuter les requêtes choisies une par une. Certaines modifient/suppriment des données, envoient des SMS ou
 créent des opérations d’achat natives. La mention `⚠️` signale ces effets. Ne pas lancer toute la collection
 avec Collection Runner sur une base utilisée.

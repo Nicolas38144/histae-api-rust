@@ -292,6 +292,17 @@ async fn me_rechecks_the_session_and_preserves_authentication_errors() {
     let access = tokens
         .access_token(user_id(), session_id())
         .expect("access token");
+    let mut ambiguous = request("GET", "/api/auth/me", Some(&access), "");
+    ambiguous
+        .headers_mut()
+        .append(header::AUTHORIZATION, "Bearer other".parse().unwrap());
+    let rejected = app.clone().oneshot(ambiguous).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        json_body(rejected).await["error"]["code"],
+        "authentication_required"
+    );
+
     let response = app
         .clone()
         .oneshot(request("GET", "/api/auth/me", Some(&access), ""))

@@ -146,9 +146,7 @@ async fn google_notification(
     headers: HeaderMap,
     ValidatedJson(NotificationBody(body)): ValidatedJson<NotificationBody>,
 ) -> Result<Json<Value>, ApiError> {
-    let authorization = headers
-        .get("authorization")
-        .and_then(|value| value.to_str().ok());
+    let authorization = crate::http::single_header(&headers, "authorization");
     notification(state, StoreProvider::GooglePlay, body, authorization).await
 }
 async fn notification(

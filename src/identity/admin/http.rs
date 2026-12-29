@@ -243,13 +243,9 @@ fn monitoring_policy(
             "Superadministrator access is required.",
         ));
     }
-    let method = headers
-        .get("x-forwarded-method")
-        .and_then(|value| value.to_str().ok())
+    let method = crate::http::single_header(headers, "x-forwarded-method")
         .and_then(|value| Method::from_bytes(value.as_bytes()).ok());
-    let uri = headers
-        .get("x-forwarded-uri")
-        .and_then(|value| value.to_str().ok());
+    let uri = crate::http::single_header(headers, "x-forwarded-uri");
     if method.is_none()
         || !uri.is_some_and(|value| {
             value.starts_with("/monitoring/grafana/")
@@ -263,9 +259,7 @@ fn monitoring_policy(
             "The monitoring authorization request is invalid.",
         ));
     }
-    let origin = headers
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok());
+    let origin = crate::http::single_header(headers, header::ORIGIN);
     if (headers.contains_key(header::ORIGIN)
         || !matches!(method, Some(Method::GET | Method::HEAD | Method::OPTIONS)))
         && origin != Some(config.origin.as_str())
@@ -615,11 +609,8 @@ fn verify_mutation_origin(parts: &Parts, config: &AdminAuthConfig) -> Result<(),
     if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return Ok(());
     }
-    let valid = parts
-        .headers
-        .get(header::ORIGIN)
-        .and_then(|value| value.to_str().ok())
-        == Some(config.origin.as_str());
+    let valid =
+        crate::http::single_header(&parts.headers, header::ORIGIN) == Some(config.origin.as_str());
     if valid {
         Ok(())
     } else {
@@ -632,7 +623,7 @@ fn verify_mutation_origin(parts: &Parts, config: &AdminAuthConfig) -> Result<(),
 }
 
 fn read_session_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
-    let header = headers.get(header::COOKIE)?.to_str().ok()?;
+    let header = crate::http::single_header(headers, header::COOKIE)?;
     let prefix = format!("{name}=");
     let mut matches = header
         .split(';')
@@ -911,6 +902,11 @@ mod tests {
             read_session_cookie(&headers, "histae_admin_session"),
             Some(token.clone())
         );
+        headers.append(
+            header::COOKIE,
+            HeaderValue::from_static("histae_admin_session=duplicate"),
+        );
+        assert_eq!(read_session_cookie(&headers, "histae_admin_session"), None);
         headers.insert(
             header::COOKIE,
             HeaderValue::from_str(&format!(
@@ -944,6 +940,17 @@ mod tests {
             .into_parts()
             .0;
         assert!(verify_mutation_origin(&valid, &config(false)).is_ok());
+        let mut repeated = valid;
+        repeated.headers.append(
+            header::ORIGIN,
+            HeaderValue::from_static("http://localhost:5173"),
+        );
+        assert_eq!(
+            verify_mutation_origin(&repeated, &config(false))
+                .unwrap_err()
+                .code(),
+            "invalid_admin_request_origin"
+        );
 
         let invalid = Request::builder()
             .method(Method::POST)
@@ -978,6 +985,16 @@ mod tests {
             HeaderValue::from_static("/monitoring/prometheus/query?g0.expr=up"),
         );
         assert!(monitoring_policy(&headers, &config(false), AdminRole::Superadmin).is_ok());
+        for key in ["x-forwarded-method", "x-forwarded-uri"] {
+            let mut repeated = headers.clone();
+            repeated.append(key, headers[key].clone());
+            assert_eq!(
+                monitoring_policy(&repeated, &config(false), AdminRole::Superadmin)
+                    .unwrap_err()
+                    .code(),
+                "invalid_monitoring_request"
+            );
+        }
         assert_eq!(
             monitoring_policy(&headers, &config(false), AdminRole::Admin)
                 .unwrap_err()

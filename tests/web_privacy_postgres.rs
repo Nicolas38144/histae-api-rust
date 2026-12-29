@@ -18,6 +18,19 @@ async fn origin_and_cookie_guards_precede_field_validation_and_never_accept_targ
 -> TestResult {
     let f = Fixture::new(100, 100).await?;
     let result: TestResult = async {
+        let mut send = f.request(
+            "POST",
+            "/api/web/account/otp/send",
+            None,
+            &json!({"user_id":f.user,"phone_number":PHONE}).to_string(),
+        );
+        for _ in 0..2 {
+            send.headers_mut()
+                .append("idempotency-key", Uuid::new_v4().to_string().parse()?);
+        }
+        let (status, _, body) = f.send(send).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body["error"]["code"], "invalid_request_body");
         for (method, path) in [
             ("POST", "/api/web/privacy/deletion-token"),
             ("DELETE", "/api/web/privacy/account"),

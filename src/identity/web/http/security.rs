@@ -4,12 +4,7 @@ pub(crate) fn validate_website_origin(
     config: &WebAccountConfig,
     headers: &HeaderMap,
 ) -> Result<(), ApiError> {
-    if headers.get_all(header::ORIGIN).iter().count() != 1
-        || headers
-            .get(header::ORIGIN)
-            .and_then(|value| value.to_str().ok())
-            != Some(config.origin.as_str())
-    {
+    if crate::http::single_header(headers, header::ORIGIN) != Some(config.origin.as_str()) {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "invalid_web_request_origin",
@@ -26,13 +21,7 @@ fn cookie_name(config: &WebAccountConfig) -> &'static str {
     }
 }
 pub(crate) fn token(headers: &HeaderMap, config: &WebAccountConfig) -> Option<String> {
-    if headers.get_all(header::COOKIE).iter().count() != 1 {
-        return None;
-    }
-    let mut values = headers
-        .get(header::COOKIE)?
-        .to_str()
-        .ok()?
+    let mut values = crate::http::single_header(headers, header::COOKIE)?
         .split(';')
         .filter_map(|part| part.trim().split_once('='))
         .filter(|(name, _)| *name == cookie_name(config));

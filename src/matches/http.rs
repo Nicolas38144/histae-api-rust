@@ -352,9 +352,7 @@ async fn send_message(
             "message_rate_limit_exceeded",
         )
         .await?;
-    let idempotency_key = headers
-        .get("idempotency-key")
-        .and_then(|value| value.to_str().ok());
+    let idempotency_key = crate::http::single_header(&headers, "idempotency-key");
     let message = state
         .service
         .send_message(match_id, identity.actor(), &body.content, idempotency_key)

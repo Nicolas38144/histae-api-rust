@@ -726,11 +726,11 @@ async fn readiness_shares_a_single_recent_result_and_reports_dependency_failure(
 }
 
 #[tokio::test]
-async fn cors_preflight_matches_fastify_and_bypasses_the_http_lifecycle() {
+async fn cors_preflight_has_defensive_headers_without_consuming_admission() {
     let observer = Arc::new(Observations::default());
     let (allowed_app, _) = app(
         None,
-        Environment::Test,
+        Environment::Production,
         &["https://mobile.example"],
         RateLimiter::memory(&hash_key()),
         100,
@@ -768,7 +768,13 @@ async fn cors_preflight_matches_fastify_and_bypasses_the_http_lifecycle() {
         "Authorization, Content-Type, Idempotency-Key, X-Request-ID, Accept-Language"
     );
     assert!(!response.headers().contains_key("x-request-id"));
-    assert!(!response.headers().contains_key(header::CACHE_CONTROL));
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert!(
+        response
+            .headers()
+            .contains_key(header::STRICT_TRANSPORT_SECURITY)
+    );
     assert!(observer.0.lock().expect("observations").is_empty());
 
     let (app, _) = app(

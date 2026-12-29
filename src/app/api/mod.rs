@@ -1,3 +1,5 @@
+#[cfg(all(test, feature = "postgres-integration"))]
+mod contract;
 mod resources;
 mod router;
 

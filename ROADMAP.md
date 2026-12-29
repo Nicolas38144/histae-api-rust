@@ -10,6 +10,7 @@ Point du 29 décembre 2026. Les validations ci-dessous ont eu lieu en local sur 
 
 ## Corrections et ajouts proposés
 
+- [x] **Renforcer les contrôles HTTP communs.** Le 29 décembre, harmonisation du traitement des en-têtes répétés pour les autorisations, les sessions, l’origine, la supervision, les clés d’idempotence et les identifiants de requête. Les prérequêtes CORS reçoivent aussi les protections du navigateur. Le [rapport des 170 routes](docs/api/route-checks.md#résultats-et-corrections-du-29-décembre-2026) détaille les huit constats, les corrections et leurs limites.
 - [x] **Aligner les versions de Flutter.** Le [workflow interprojets](.github/workflows/release-contracts.yml) et la CI mobile utilisent Flutter 3.50.4. Le contrat partagé passe avec `flutter pub get --enforce-lockfile`.
 - [x] **Couvrir les pages vides de bout en bout.** Le 29 décembre, un essai local Flutter–Axum a confirmé la reprise après deux pages vides et 798 décisions simulées, puis l’affichage unique du profil restant. Le [workflow](tests/README.md#pages-vides-et-rotation-des-clés) vérifie séparément la pagination Rust et la reprise après trois pages vides dans l’app.
 - [x] **Raccorder un webhook facultatif.** La [configuration Compose](compose.alert-webhook.yaml) lit le destinataire dans un fichier secret. Le 29 décembre, le récepteur isolé a reçu `HistaeWebhookTest` à 11 h 55 min 17 s UTC, puis sa résolution à 11 h 55 min 19 s UTC. Les délais étaient raccourcis pour le test.
@@ -17,6 +18,8 @@ Point du 29 décembre 2026. Les validations ci-dessous ont eu lieu en local sur 
 
 ## Tests à effectuer
 
+- [x] **Routeur assemblé sur base jetable.** Le 29 décembre, les 170 opérations sur 138 chemins ont fourni les réponses attendues sans session. Les contrôles couvrent aussi les 73 réponses `HEAD`, les listes `Allow`, les 36 mutations admin sous session avec origine répétée, les 23 exigences d’authentification récente et les 14 accès réservés au superadmin. Le [lanceur PostgreSQL](tests/README.md#postgresql-isolé) inclut désormais cette vérification.
+- [x] **Régression locale du 29 décembre.** Sur Debian 13, 434 tests Rust, 122 tests sur PostgreSQL/PostGIS isolé, 4 sur Valkey et 1 sur RustFS ont réussi. Formatage, compilation avec et sans fonctionnalités par défaut et Clippy passent. Aucun appel à la production.
 - [x] **Contrat HTTP.** Les 51 tests de `route_inventory`, `http_contract`, `profiles_contract` et `discovery_contract` passent. La saturation des 256 requêtes ou des huit traitements photo renvoie `503` avec `Retry-After`. Les places redeviennent disponibles après expiration ou annulation. Le test Flutter s’exécute séparément.
 - [x] **Services isolés.** Les [suites](tests/README.md) passent avec PostgreSQL/PostGIS, Valkey et RustFS jetables. Découverte (12), revue Google Play (11), Valkey (4), codec (6) et S3 (1). Un seul des deux usages concurrents du challenge aboutit, le rejeu échoue et le compteur Valkey repart à un après expiration.
 - [x] **Plusieurs répliques en local.** Des routeurs Axum indépendants reprennent le même curseur avec la [clé de découverte partagée](docs/deployment/production-secrets.md#clé-des-curseurs). Après rotation JWT, un jeton renouvelé permet de poursuivre. Seule la rotation de la clé de découverte entraîne `400 invalid_cursor`.

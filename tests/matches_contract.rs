@@ -898,6 +898,25 @@ async fn rejects_invalid_message_bodies_keys_and_cursor_combinations() {
         }})
     );
 
+    let mut duplicate = json_request(
+        "POST",
+        &format!("/api/matches/{match_id}/messages"),
+        Some(&token),
+        Some(&valid_key.to_string()),
+        r#"{"content":"Bonjour"}"#,
+    );
+    duplicate.headers_mut().append(
+        "idempotency-key",
+        Uuid::new_v4().to_string().parse().unwrap(),
+    );
+    let rejected = app.clone().oneshot(duplicate).await.unwrap();
+    assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(rejected).await["error"]["code"],
+        "invalid_idempotency_key"
+    );
+    assert_eq!(store.calls(), 0);
+
     let maximum = app
         .clone()
         .oneshot(json_request(

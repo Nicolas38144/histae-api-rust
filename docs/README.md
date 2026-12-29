@@ -19,6 +19,7 @@ Utiliser une cible isolée pour les essais qui écrivent des données.
 ## Intégrer un client
 
 - [Contrat HTTP](api/http-contract.md) pour les entrées, les réponses et le traitement des erreurs.
+- [Vérification des 170 routes](api/route-checks.md) pour les accès, les statuts attendus et les contrôles locaux.
 - [Collections Postman](../postman/README.md) pour tester les routes en français ou en anglais.
 - [Flutter](api/mobile-transition.md), [langues](api/internationalization.md) et [rotation des sessions](features/refresh-recovery.md)
   pour gérer les décisions, une reconnexion et les changements de version.

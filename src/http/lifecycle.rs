@@ -29,7 +29,7 @@ const MOBILE_WRITE_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone)]
 pub struct LifecycleState {
-    environment: Environment,
+    pub(super) environment: Environment,
     trust_proxy: TrustedProxies,
     limiter: RateLimiter,
     global_policy: LimitPolicy,
@@ -507,9 +507,7 @@ pub fn apply_security_headers(headers: &mut HeaderMap, environment: Environment)
 }
 
 fn request_id(headers: &HeaderMap) -> Result<String, crate::shared::id::IdUnavailable> {
-    headers
-        .get(const { HeaderName::from_static("x-request-id") })
-        .and_then(|value| value.to_str().ok())
+    super::single_header(headers, "x-request-id")
         .and_then(|value| Uuid::parse_str(value).ok())
         .filter(|value| {
             value.get_version() == Some(Version::Random) && value.get_variant() == Variant::RFC4122
@@ -582,6 +580,8 @@ mod tests {
             request_id(&headers).expect("request identifier"),
             valid.to_ascii_lowercase()
         );
+        headers.append("x-request-id", HeaderValue::from_str(&valid).unwrap());
+        assert_ne!(request_id(&headers).unwrap(), valid.to_ascii_lowercase());
         let mut wrong_version = Uuid::new_v4().to_string();
         wrong_version.replace_range(14..15, "1");
         headers.insert(

@@ -5,6 +5,7 @@
 Cette référence décrit les requêtes et réponses exposées aux clients mobiles, web et
 administratifs ainsi qu’aux fournisseurs. Les tableaux recensent **170 couples méthode–chemin**.
 L’inventaire Axum et les deux collections Postman sont comparés aux tableaux par un test.
+La [matrice de vérification](route-checks.md) indique la réponse attendue de chaque route sans session.
 
 ## Sommaire
 
@@ -41,7 +42,9 @@ Les corps sont JSON, sauf l’upload photo multipart. Les champs inconnus sont r
 - Dates de naissance : date calendrier stricte `YYYY-MM-DD`, jamais un timestamp.
 - Horodatages : ISO 8601 avec fuseau ; traiter les curseurs comme des chaînes opaques.
 - Prix du catalogue : centimes, avec devise explicite. Distances : kilomètres.
-- En-têtes communs : `Cache-Control: no-store`, protections navigateur et `X-Request-ID`. Un UUID v4 fourni dans `X-Request-ID` est conservé ; sinon un identifiant est généré. HSTS est ajouté en production.
+- Envoyer une seule valeur par en-tête `Authorization`, `Idempotency-Key` ou `Origin` lorsque la route l’exige. Une valeur répétée échoue au contrôle correspondant. Pour les sessions web et admin, regrouper les cookies dans un seul en-tête `Cookie` et transmettre une seule fois le cookie de session.
+- Les réponses portent `Cache-Control: no-store` et les protections du navigateur. La configuration de production ajoute HSTS. L’API conserve un `X-Request-ID` unique au format UUID v4. S’il est absent, répété ou invalide, elle génère un nouvel identifiant.
+- Lorsque CORS est activé, les prérequêtes `OPTIONS` avec `Origin` et `Access-Control-Request-Method` reçoivent aussi les protections du navigateur et `no-store`. Elles restent sans `X-Request-ID` et ne consomment pas le quota global. Seule une origine unique autorisée reçoit `Access-Control-Allow-Origin`.
 - Les identifiants des messages, notifications et événements outbox peuvent être des UUID v4 historiques
   ou des UUID v7 nouvellement générés. Leur forme JSON reste une chaîne UUID ; les clients les traitent
   comme des identifiants opaques. Les clés d’idempotence et les identifiants d’authentification restent en v4.
@@ -542,7 +545,7 @@ Voir [les types, données de routage et conditions de livraison](../features/pus
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
 | GET | `/api/users/me/subscription` | `200` état effectif Apple / Google, cadeaux Histae et compte de revue. |
-| GET | `/api/billing/store-products` | Query `provider=app_store\|google_play` → `200 { provider, offers: [{ billing_period, product_id, base_plan_id }] }` ; public, aucun prix natif. |
+| GET | `/api/billing/store-products` | Query `provider=app_store\|google_play` → `200 { provider, offers: [{ billing_period, product_id, base_plan_id }] }` ; public, aucun prix natif. Le paramètre `provider` est obligatoire. Une boutique désactivée renvoie `503 store_unavailable`. |
 | POST | `/api/users/me/subscription/purchase-intents` | `{ provider: app_store\|google_play }` → `200 { provider, account_binding, offers }`, compte onboardé. |
 | POST | `/api/users/me/subscription/apple/verify` | `{ reference: transactionId }` → `204` après preuve serveur ; relire l’abonnement. |
 | POST | `/api/users/me/subscription/google-play/verify` | `{ reference: purchaseToken }` → `204` après preuve serveur ; relire l’abonnement. |
@@ -750,7 +753,7 @@ Toutes les routes suivantes exigent la session admin. Expiration inactive de 30 
 
 Un nom de passkey normalisé contient 1–100 caractères, au plus 200 octets. Interdit de révoquer la passkey courante ou la dernière active ; révoquer une autre passkey invalide les sessions qui en dépendent. Pour fermer la session courante, utiliser logout, pas la révocation ciblée.
 
-Erreurs : `invalid_or_expired_admin_bootstrap`, `invalid_or_expired_webauthn_challenge`, `webauthn_registration_failed`, `webauthn_authentication_failed`, `admin_session_invalid`, `admin_reauthentication_required`, `invalid_admin_request_origin`, `last_admin_credential`, `current_admin_credential`, `current_admin_session`, `admin_session_not_found`, `admin_credential_not_found`, `admin_auth_rate_limit_exceeded`.
+Erreurs : `invalid_admin_auth_request`, `invalid_or_expired_admin_bootstrap`, `invalid_or_expired_webauthn_challenge`, `webauthn_registration_failed`, `webauthn_authentication_failed`, `admin_session_invalid`, `admin_reauthentication_required`, `invalid_admin_request_origin`, `last_admin_credential`, `current_admin_credential`, `current_admin_session`, `admin_session_not_found`, `admin_credential_not_found`, `admin_auth_rate_limit_exceeded`.
 
 ### Édition et lecture des textes juridiques
 
@@ -995,6 +998,7 @@ Les dead letters exposent type, tentatives et code normalisé, jamais payload/ag
 ## Validation du contrat
 
 `cargo test --locked --test route_inventory` compare les couples méthode–chemin déclarés dans
-Axum à ceux des tableaux et des collections Postman. Les réponses automatiques à HEAD et aux
+Axum à ceux des tableaux, de la matrice de vérification et des collections Postman.
+Le [test sur PostgreSQL isolé](../../tests/README.md#postgresql-isolé) appelle le routeur assemblé. Les réponses automatiques à HEAD et aux
 preflights CORS sont hors inventaire. Les suites HTTP et PostgreSQL testent les corps, statuts,
 autorisations et règles de rejeu. Voir [Tests](../../tests/README.md).

@@ -157,15 +157,8 @@ async fn remove(
 }
 
 fn normalize_idempotency_key(headers: &HeaderMap) -> Result<Uuid, ApiError> {
-    let values = headers.get_all("idempotency-key");
-    let mut values = values.iter();
-    let value = values
-        .next()
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if values.next().is_some() {
-        return Err(invalid_idempotency_key());
-    }
+    let value = crate::http::single_header(headers, "idempotency-key")
+        .ok_or_else(invalid_idempotency_key)?;
     let normalized = value.trim().to_lowercase();
     let uuid = Uuid::parse_str(&normalized).map_err(|_| invalid_idempotency_key())?;
     if uuid.get_version() != Some(Version::Random)

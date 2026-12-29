@@ -53,7 +53,7 @@ de [tests/outbox_postgres/legal.rs](outbox_postgres/legal.rs) et la [recette des
 | --- | --- | --- |
 | Unitaire | Modules `#[cfg(test)]` de `src/` | Règles métier, configuration, cryptographie et cycles de vie |
 | Contrat HTTP | `*_contract.rs`, `http_contract.rs` | Statuts, JSON, validation, authentification et permissions |
-| Inventaire | `route_inventory.rs` | Correspondance des routes Axum, du contrat et des collections Postman FR/EN |
+| Inventaire | `route_inventory.rs` | Correspondance des routes Axum, du contrat, des rôles admin, de la matrice de vérification et des collections Postman FR/EN |
 | PostgreSQL | Suites activées par `postgres-integration` | Requêtes, contraintes, migrations, verrous et concurrence |
 | Valkey / S3 | `redis_integration`, `media_integration` | Adaptateurs sur services locaux |
 | Codec | `photo_codec.rs`, `fixtures/photos/` | Conversion, formats, taille, métadonnées et gestion du processus Node |
@@ -123,6 +123,17 @@ python3 scripts/verify-continuation-postgres.py --sudo-docker \
 Avec un accès Docker déjà administré, omettre `sudo -v` et `--sudo-docker`.
 Cargo reste exécuté par l’utilisateur courant. Le lanceur vérifie la présence des images avant
 création et refuse de télécharger implicitement une image manquante.
+
+Pour vérifier uniquement les [170 routes assemblées](../docs/api/route-checks.md) avec le migrateur compilé ci-dessus, utiliser la commande suivante.
+
+```bash
+python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --test assembled_routes
+```
+
+La suite complète inclut ce contrôle. Il utilise le routeur de l’API en mémoire et une base
+jetable. Il compare le statut, le code JSON et les en-têtes de chaque opération aux attentes,
+puis vérifie `HEAD` et les méthodes annoncées par `Allow`. Pour toute nouvelle route,
+mettre à jour la matrice avec le contrat et fournir un exemple adapté si nécessaire.
 
 Pour cibler des suites sur un schéma neuf :
 

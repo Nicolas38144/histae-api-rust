@@ -2,6 +2,11 @@
 
 Chaque ligne indique le rôle minimum. Le superadmin conserve les droits admin. « Récente » impose en plus une authentification WebAuthn récente. Les quatre cérémonies initiales ont leurs propres contrôles de challenge, de preuve ou de jeton. Le [contrat HTTP](http-contract.md) décrit les motifs, paramètres et erreurs par opération.
 
+Les mutations sous session exigent un seul `Origin` conforme. Envoyer un seul en-tête `Cookie`
+avec une seule occurrence du cookie de session. Pour la supervision, le proxy doit fournir
+une seule valeur de `X-Forwarded-Method` et de `X-Forwarded-Uri`. Toute origine transmise
+doit être unique et conforme.
+
 | Méthode | Route | Accès | Récente |
 |---|---|---|---|
 | POST | `/api/admin/auth/bootstrap/options` | Cérémonie | Non |

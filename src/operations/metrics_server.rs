@@ -112,10 +112,7 @@ async fn handler(State(state): State<ServerState>, request: Request) -> Response
         return response;
     }
     if !authorized(
-        request
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok()),
+        crate::http::single_header(request.headers(), header::AUTHORIZATION),
         &state.token,
     ) {
         let mut response = plain(StatusCode::UNAUTHORIZED, "Unauthorized\n");
@@ -311,6 +308,17 @@ mod tests {
             (StatusCode::OK, "metric 1\n")
         );
         assert_eq!(result.2[header::CACHE_CONTROL], "no-store");
+        let repeated = Request::builder()
+            .uri("/metrics")
+            .header(
+                header::AUTHORIZATION,
+                "Bearer 01234567890123456789012345678901",
+            )
+            .header(header::AUTHORIZATION, "Bearer other")
+            .body(Body::empty())
+            .unwrap();
+        let response = app(Ok("metric 1\n")).oneshot(repeated).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
     #[tokio::test]
     async fn normalizes_renderer_failures() {

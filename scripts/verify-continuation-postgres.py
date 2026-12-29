@@ -27,6 +27,8 @@ ADMIN_TESTS = ("sms_safety_postgres", "outbox_postgres", "postgres_compatibility
 # This target also contains a separate S3 integration test.
 POSTGRES_FILTERS = {"media_integration": "postgres_protocol_preserves_replay_replacement_and_consumption"}
 
+ALL_TESTS = ("assembled_routes",) + TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS)
+
 
 class VerificationError(RuntimeError):
     """A verification failure whose message contains no credentials or SQL."""
@@ -37,7 +39,7 @@ def main():
     parser.add_argument("--api-image", default="histae-api-rust:local",
                         help="Locally built API image containing the current migrator")
     parser.add_argument("--postgres-image", default="histae-postgres:18.7-postgis3.7.0")
-    parser.add_argument("--test", action="append", choices=TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS))
+    parser.add_argument("--test", action="append", choices=ALL_TESTS)
     parser.add_argument("--native-migrator", type=Path, help="Use a freshly built local db-migrate binary over the published loopback port")
     parser.add_argument("--native-maintenance", type=Path, help="Smoke the maintenance binary with its restricted PostgreSQL login")
     parser.add_argument("--native-phone-sync", type=Path, help="Optional live public-feed smoke after isolated tests; never sends SMS")
@@ -262,14 +264,26 @@ def main():
                 HISTAE_TEST_MAINTENANCE_PASSWORD=maintenance_password,
             )
             environment.setdefault("CARGO_BUILD_JOBS", "2")
-            selected = args.test or (TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS))
+            selected = args.test or ALL_TESTS
             # Exercise compatibility with pre-009 clients in the shared fixture.
             # Strict-by-default is tested in the separate publication database.
             owner_sql("""INSERT INTO legal_publication(consent_type,document_version,require_explicit) VALUES
                 ('terms_of_service_acceptance','terms-v1',false), ('privacy_notice_acknowledgement','privacy-v1',false),
                 ('sensitive_data_consent','sensitive-v1',false), ('location_consent','location-v1',false)""")
+            if "assembled_routes" in selected:
+                result = subprocess.run(
+                    ["cargo", "test", "--locked", "--features", "postgres-integration",
+                     "--lib", "app::api::contract::assembled_routes", "--", "--exact"],
+                    cwd=ROOT, env=dict(environment, HISTAE_TEST_ROUTES_ISOLATED="true"),
+                    text=True, stdout=subprocess.PIPE,
+                )
+                print(result.stdout, end="", flush=True)
+                # A renamed or filtered-out Rust test also exits with success.
+                if result.returncode or "test result: ok. 1 passed;" not in result.stdout:
+                    raise VerificationError("Assembled HTTP route contract failed")
             for administrator_fixture in (False, True):
-                targets = [target for target in selected if target not in POSTGRES_FILTERS and (target in ADMIN_TESTS) == administrator_fixture]
+                group = ADMIN_TESTS if administrator_fixture else TESTS
+                targets = [target for target in selected if target in group]
                 if not targets:
                     continue
                 command = ["cargo", "test", "--locked", "--features", "postgres-integration"]
