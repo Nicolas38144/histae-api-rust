@@ -127,29 +127,17 @@ impl PersistentStatus for PgOperationalStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct DependencyConfiguration {
-    pub redis: bool,
-    pub sweego: bool,
-}
-
 #[derive(Clone)]
 pub struct OperationalStatusView {
     metrics: Arc<OperationalMetrics>,
     persistent: Arc<dyn PersistentStatus>,
-    dependencies: DependencyConfiguration,
 }
 
 impl OperationalStatusView {
-    pub fn new(
-        metrics: Arc<OperationalMetrics>,
-        persistent: Arc<dyn PersistentStatus>,
-        dependencies: DependencyConfiguration,
-    ) -> Self {
+    pub fn new(metrics: Arc<OperationalMetrics>, persistent: Arc<dyn PersistentStatus>) -> Self {
         Self {
             metrics,
             persistent,
-            dependencies,
         }
     }
 
@@ -207,11 +195,7 @@ impl OperationalStatusView {
             .dependencies
             .iter()
             .map(|(name, counters)| {
-                let enabled = match *name {
-                    "redis" => self.dependencies.redis,
-                    "sweego" => self.dependencies.sweego,
-                    _ => true,
-                };
+                let enabled = metrics.dependency_config.enabled(name);
                 let status = if !enabled {
                     "disabled"
                 } else {
@@ -537,15 +521,7 @@ mod tests {
                 maintenance: Vec::new(),
             },
         });
-        let view = OperationalStatusView::new(
-            metrics,
-            persistent,
-            DependencyConfiguration {
-                redis: false,
-                sweego: false,
-            },
-        );
-
+        let view = OperationalStatusView::new(metrics, persistent);
         let snapshot = view.snapshot().await.expect("snapshot");
         assert_eq!(snapshot["runtime"]["runtime"], "rust");
         assert!(snapshot["runtime"].get("heap_used_bytes").is_none());

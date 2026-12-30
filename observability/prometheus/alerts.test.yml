@@ -341,17 +341,33 @@ tests:
         values: 0x2
       - series: histae_dependency_up{instance="api2",dependency="postgres"}
         values: 1x2
+      - series: histae_dependency_calls_total{instance="api1",dependency="postgres"}
+        values: 1x2
+      - series: histae_dependency_calls_total{instance="api2",dependency="postgres"}
+        values: 1x2
+      - series: histae_dependency_enabled{instance="api1",dependency="redis"}
+        values: 0x2
+      - series: histae_dependency_up{instance="api1",dependency="redis"}
+        values: 0x2
+      - series: histae_dependency_calls_total{instance="api1",dependency="redis"}
+        values: 1x2
+      - series: histae_dependency_enabled{instance="api2",dependency="sweego"}
+        values: 1x2
+      - series: histae_dependency_up{instance="api2",dependency="sweego"}
+        values: 0x2
+      - series: histae_dependency_calls_total{instance="api2",dependency="sweego"}
+        values: 0x2
       - series: histae_outbox_queue_events{instance="api1",queue="store_billing",status="pending"}
         values: 4x2
       - series: histae_outbox_queue_events{instance="api2",queue="store_billing",status="pending"}
         values: 4x2
     promql_expr_test:
-      - expr: histae_dependency_up * histae_dependency_enabled
+      - expr: histae_dependency_up and (histae_dependency_enabled == 1) and (histae_dependency_calls_total > 0)
         eval_time: 1m
         exp_samples:
-          - labels: '{instance="api1",dependency="postgres"}'
+          - labels: 'histae_dependency_up{instance="api1",dependency="postgres"}'
             value: 0
-          - labels: '{instance="api2",dependency="postgres"}'
+          - labels: 'histae_dependency_up{instance="api2",dependency="postgres"}'
             value: 1
       - expr: max by (queue, status) (histae_outbox_queue_events)
         eval_time: 1m
@@ -391,3 +407,29 @@ tests:
       - eval_time: 8m
         alertname: HistaeDownloadFailures
         exp_alerts: []
+
+  - name: dashboard firing count returns to zero after the last alert resolves
+    interval: 1m
+    input_series:
+      - series: up{job="histae-api"}
+        values: 1x3
+      - series: histae_sweego_traffic_spike
+        values: 0 1 1 0
+      - series: histae_sweego_sending_suspended
+        values: 0 1 0 0
+      # This warning stays pending during the entire test.
+      - series: histae_maintenance_work_remaining{maintenance_job="photos"}
+        values: 1x3
+    promql_expr_test:
+      - expr: sum(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 0m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: sum(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 1m
+        exp_samples: [{labels: '{}', value: 2}]
+      - expr: sum(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 2m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: sum(ALERTS{alertstate="firing"}) or vector(0)
+        eval_time: 3m
+        exp_samples: [{labels: '{}', value: 0}]

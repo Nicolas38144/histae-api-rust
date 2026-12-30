@@ -68,8 +68,25 @@ pub struct HttpCounters {
     pub buckets: [u64; 11],
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct DependencyConfiguration {
+    pub redis: bool,
+    pub sweego: bool,
+}
+
+impl DependencyConfiguration {
+    pub(super) fn enabled(self, name: &str) -> bool {
+        match name {
+            "redis" => self.redis,
+            "sweego" => self.sweego,
+            _ => true,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct MetricsSnapshot {
+    pub(super) dependency_config: DependencyConfiguration,
     pub started_at: SystemTime,
     pub uptime: Duration,
     pub http: Vec<HttpCounters>,
@@ -94,6 +111,7 @@ struct State {
 }
 
 pub struct OperationalMetrics {
+    dependency_config: DependencyConfiguration,
     started_at: SystemTime,
     started: Instant,
     state: Mutex<State>,
@@ -107,7 +125,12 @@ impl Default for OperationalMetrics {
 
 impl OperationalMetrics {
     pub fn new() -> Self {
+        Self::with_dependencies(DependencyConfiguration::default())
+    }
+
+    pub(crate) fn with_dependencies(dependency_config: DependencyConfiguration) -> Self {
         Self {
+            dependency_config,
             started_at: SystemTime::now(),
             started: Instant::now(),
             state: Mutex::new(State {
@@ -221,6 +244,7 @@ impl OperationalMetrics {
     pub fn snapshot(&self) -> MetricsSnapshot {
         let Ok(state) = self.state.lock() else {
             return MetricsSnapshot {
+                dependency_config: self.dependency_config,
                 started_at: self.started_at,
                 uptime: self.started.elapsed(),
                 http: Vec::new(),
@@ -230,6 +254,7 @@ impl OperationalMetrics {
             };
         };
         MetricsSnapshot {
+            dependency_config: self.dependency_config,
             started_at: self.started_at,
             uptime: self.started.elapsed(),
             streams: state.streams.clone(),

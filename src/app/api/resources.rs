@@ -6,7 +6,7 @@ use crate::infra::{postgres::Database, postgres_locks::AccountActivityPool, redi
 use crate::media::s3::S3ObjectStorage;
 use crate::notifications::sse::RealtimeService;
 use crate::operations::{
-    metrics::OperationalMetrics,
+    metrics::{DependencyConfiguration, OperationalMetrics},
     prometheus::{MetricsRenderer, PrometheusExporter},
     status::{PersistentStatus, PgOperationalStatus},
 };
@@ -29,7 +29,11 @@ impl ApiResources {
     pub(super) async fn connect(config: &AppConfig) -> Result<Self, &'static str> {
         crate::moderation::text::TextModerator::validate_rules()
             .map_err(|_| "invalid_moderation_rules")?;
-        let metrics = Arc::new(OperationalMetrics::new());
+        let dependencies = DependencyConfiguration {
+            redis: config.rate_limit.store == RateLimitStore::Valkey,
+            sweego: config.sms.provider == SmsProvider::Sweego,
+        };
+        let metrics = Arc::new(OperationalMetrics::with_dependencies(dependencies));
         let database = Database::connect(&config.postgres)
             .await
             .map_err(|_| "postgres_connection_failed")?
@@ -37,8 +41,7 @@ impl ApiResources {
         let activity = AccountActivityPool::connect(&config.postgres)
             .await
             .map_err(|_| "account_activity_unavailable")?;
-        let valkey_enabled = config.rate_limit.store == RateLimitStore::Valkey;
-        let redis = RedisService::connect(&config.redis, valkey_enabled)
+        let redis = RedisService::connect(&config.redis, dependencies.redis)
             .await
             .map_err(|_| "redis_connection_failed")?
             .with_metrics(Arc::clone(&metrics));
@@ -61,7 +64,7 @@ impl ApiResources {
             Arc::new(PgSmsSafetyStore::new(database.clone())),
             config.sms.safety.clone(),
             config.phone.hash_key.clone(),
-            config.sms.provider == SmsProvider::Sweego,
+            dependencies.sweego,
         );
         let sessions = Arc::new(
             MobileSessionRepository::new(database.clone()).with_review_cycle(
@@ -78,8 +81,7 @@ impl ApiResources {
         let persistent_status = Arc::new(PgOperationalStatus::new(
             database.clone(),
             Arc::clone(&callbacks),
-            config.sms.provider == SmsProvider::Sweego
-                && !config.sms.webhook_secret.expose_secret().is_empty(),
+            dependencies.sweego && !config.sms.webhook_secret.expose_secret().is_empty(),
             sms_safety.clone(),
         ));
         Ok(Self {

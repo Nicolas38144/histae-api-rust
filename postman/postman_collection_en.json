@@ -3421,7 +3421,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "limit, cursor → 200 { events, next_cursor }, newest first."
+                "description": "limit, cursor → 200 { events, next_cursor }, newest first. For the next page, pass next_cursor unchanged as cursor. Do not rebuild it from the date."
               },
               "response": []
             }
@@ -4766,7 +4766,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "limit, cursor → 200 { events, next_cursor }."
+                "description": "limit, cursor → 200 { events, next_cursor }. For the next page, pass next_cursor unchanged as cursor. Do not rebuild it from the date."
               },
               "response": []
             },

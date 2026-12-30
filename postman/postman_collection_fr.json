@@ -3421,7 +3421,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "limit, cursor → 200 { events, next_cursor }, récents d’abord."
+                "description": "limit, cursor → 200 { events, next_cursor }, récents d’abord. Pour la suite, transmettre next_cursor tel quel dans cursor, sans reconstruire la date."
               },
               "response": []
             }
@@ -4766,7 +4766,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "limit, cursor → 200 { events, next_cursor }."
+                "description": "limit, cursor → 200 { events, next_cursor }. Pour la suite, transmettre next_cursor tel quel dans cursor, sans reconstruire la date."
               },
               "response": []
             },

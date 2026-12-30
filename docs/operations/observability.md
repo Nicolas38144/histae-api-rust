@@ -25,7 +25,9 @@ Les outils utilisent des volumes persistants et des réseaux privés. Leurs plaf
 1,25 Gio. Prometheus conserve au plus 15 jours ou 2 Go de séries. Les logs Docker sont bornés à cinq fichiers de 10 Mo.
 
 Prometheus évalue les règles et affiche les alertes dans son onglet **Alerts**. Grafana affiche
-le nombre d’alertes actives. La pile n’envoie aucune notification externe. Ne jamais publier le
+dans **Firing alerts** le nombre instantané d’alertes actives, hors alertes en attente.
+Le compteur revient à zéro après la dernière résolution. Une erreur de requête reste une erreur.
+La pile n’envoie aucune notification externe. Ne jamais publier le
 port 9091 dans Cloudflare ni sur Internet.
 
 <a id="supervision-integree-au-developpement"></a>
@@ -240,6 +242,13 @@ mesurer le budget, pas de supprimer immédiatement la limite.
 <a id="dependency-errors"></a>
 
 ## Dépendance indisponible ou instable
+
+Le panneau **Last dependency outcome** montre, par instance, les dépendances activées
+(`histae_dependency_enabled=1`) ayant déjà servi (`histae_dependency_calls_total>0`).
+La valeur `histae_dependency_up` vaut 1 après un succès et 0 après un échec.
+Avant le premier appel, la jauge vaut 0 et le panneau omet cette dépendance.
+L’API et Prometheus utilisent le dernier résultat enregistré, y compris si l’horloge
+recule. Les dates de dernier succès et de dernière erreur restent disponibles pour le diagnostic.
 
 Le label `dependency` appartient à la liste fermée `postgres`, `redis`, `object_storage`, `sweego`. Vérifier son healthcheck, réseau, TLS, credentials et quotas sans imprimer de secret. Pour S3 et les achats natifs,
 préserver les traces PostgreSQL et laisser l’outbox/réconciliation reprendre ; ne pas relancer un POST dont l’issue

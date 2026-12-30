@@ -1,5 +1,6 @@
 //! Exercise the real assembly, with only disposable PostgreSQL state and a local storage probe.
 mod budget;
+mod pagination;
 mod permissions;
 
 use super::ApiResources;
@@ -146,6 +147,7 @@ async fn assembled_routes() {
     let app = resources.router(&config).unwrap();
     permissions::google_notification(&app).await;
     let sessions = permissions::sessions(&resources, &config).await;
+    pagination::admin_events(&app, &config, &resources, &sessions).await;
     let mut methods = BTreeMap::<_, BTreeSet<_>>::new();
     let mut errors = Vec::new();
     let mut count = 0;

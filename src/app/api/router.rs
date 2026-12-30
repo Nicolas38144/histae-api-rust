@@ -19,7 +19,7 @@ use crate::billing::service::BillingService;
 use crate::catalog::http::{CatalogHttpState, routes as catalog_routes};
 use crate::catalog::pg::PgCatalogRepository;
 use crate::catalog::service::CatalogService;
-use crate::config::{AppConfig, RateLimitStore, SmsProvider};
+use crate::config::{AppConfig, RateLimitStore};
 use crate::discovery::cursor::FeedCursorCodec;
 use crate::discovery::http::{DiscoveryHttpState, routes as discovery_routes};
 use crate::discovery::pg::{PgDiscoveryRepository, PgSwipeStore};
@@ -58,7 +58,7 @@ use crate::notifications::devices::DeviceService;
 use crate::notifications::http::{NotificationHttpState, routes as notification_routes};
 use crate::notifications::pg::PgNotificationRepository;
 use crate::notifications::sse::{SessionActivity, SseHttpState, routes as sse_routes};
-use crate::operations::status::{DependencyConfiguration, OperationalStatusView};
+use crate::operations::status::OperationalStatusView;
 use crate::outbox::admin::{OutboxAdminService, PgOutboxAdminRepository};
 use crate::outbox::http::{OutboxAdminHttpState, routes as outbox_admin_routes};
 use crate::outbox::pg::PgOutboxRepository;
@@ -301,10 +301,6 @@ impl ApiResources {
         let operations = Arc::new(OperationalStatusView::new(
             Arc::clone(&self.metrics),
             self.persistent_status.clone(),
-            DependencyConfiguration {
-                redis: self.redis.enabled(),
-                sweego: config.sms.provider == SmsProvider::Sweego,
-            },
         ));
         let admin_metrics = AdminMetricsService::new(
             Arc::new(PgAdminMetricsRepository::new(self.database.clone())),

@@ -290,14 +290,11 @@ pub fn render_snapshot(
             &mut output,
             "histae_dependency_enabled",
             "Whether the dependency is configured for this process.",
-            1.0,
+            f64::from(snapshot.dependency_config.enabled(name)),
             &labels,
         );
-        let up = match (values.last_success_at, values.last_error_at) {
-            (Some(success), Some(error)) => success >= error,
-            (Some(_), None) => true,
-            _ => false,
-        };
+        // Wall-clock timestamps can coincide or go backwards.
+        let up = values.last_outcome == Some(true);
         gauge(
             &mut output,
             "histae_dependency_up",
@@ -746,6 +743,68 @@ pub(crate) fn resident_memory_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dependency_gauges_follow_configuration_even_before_the_first_call() {
+        use crate::operations::metrics::DependencyConfiguration;
+
+        for (redis, sweego) in [(true, false), (false, true)] {
+            let metrics =
+                OperationalMetrics::with_dependencies(DependencyConfiguration { redis, sweego });
+            let output = render_snapshot(&metrics.snapshot(), None, true);
+            for (name, enabled) in [
+                ("postgres", true),
+                ("object_storage", true),
+                ("redis", redis),
+                ("sweego", sweego),
+            ] {
+                for (suffix, value) in [
+                    ("enabled", u8::from(enabled)),
+                    ("up", 0),
+                    ("calls_total", 0),
+                ] {
+                    let sample =
+                        format!(r#"histae_dependency_{suffix}{{dependency="{name}"}} {value}"#);
+                    assert!(output.lines().any(|line| line == sample), "{sample}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn last_dependency_outcome_is_independent_of_wall_clock_order() {
+        for success in [true, false] {
+            let metrics = OperationalMetrics::new();
+            for outcome in [!success, success] {
+                metrics.record_dependency_with_error("postgres", outcome, Duration::ZERO, None);
+            }
+            for (first, last) in [(1, 2), (1, 1), (2, 1)] {
+                let mut snapshot = metrics.snapshot();
+                let (_, counters) = snapshot
+                    .dependencies
+                    .iter_mut()
+                    .find(|(name, _)| *name == "postgres")
+                    .unwrap();
+                let (ok, error) = if success {
+                    (last, first)
+                } else {
+                    (first, last)
+                };
+                counters.last_success_at = Some(UNIX_EPOCH + Duration::from_secs(ok));
+                counters.last_error_at = Some(UNIX_EPOCH + Duration::from_secs(error));
+                let output = render_snapshot(&snapshot, None, true);
+                for (suffix, value) in [
+                    ("up", u64::from(success)),
+                    ("last_success_timestamp_seconds", ok),
+                    ("last_error_timestamp_seconds", error),
+                ] {
+                    let sample =
+                        format!(r#"histae_dependency_{suffix}{{dependency="postgres"}} {value}"#);
+                    assert!(output.lines().any(|line| line == sample), "{sample}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn download_failure_histograms_start_at_zero_and_are_emitted_once() {
         use crate::http::lifecycle::HttpObserver;

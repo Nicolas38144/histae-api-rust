@@ -6,6 +6,59 @@ Le second lot est intégré dans `dbacdff`, la simplification de la supervision 
 les corrections STAT-21 à STAT-30 dans `7390612` et STAT-31 à STAT-33 dans `7bb2347`.
 Aucun déploiement ni test sur des services de production.
 
+## Audit correctif STAT-34 à STAT-37 — 30 décembre 2026 (UTC)
+
+Les quatre constats ont été reproduits sur `94a9613`. Les corrections conservent les
+170 routes, les permissions, les champs JSON, le schéma et les seuils d’alerte.
+
+### STAT-34 — Préserver les événements à la limite de deux pages
+
+- [x] Les curseurs de [l’historique d’authentification](src/identity/admin/domain.rs)
+  et des [tâches en échec](src/outbox/admin/service.rs) conservent les microsecondes de
+  PostgreSQL et l’UUID de départage. Le passage de `.123900Z` à `.123Z` écartait les
+  événements suivants dans la même milliseconde. Les dates affichées sont inchangées.
+- [x] Les [anciens curseurs](src/shared/cursor.rs) restent lisibles. Un curseur déjà émis
+  ne permet pas de retrouver sa précision perdue. Pour relire les événements éventuellement
+  omis, reprendre la liste depuis la première page. Le [contrat HTTP](docs/api/http-contract.md)
+  et les [collections Postman](postman/README.md) précisent l’utilisation de `next_cursor`.
+
+### STAT-35 — Distinguer une dépendance inactive d’un échec
+
+- [x] L’[API](src/app/api/resources.rs) fournit l’activation de Valkey et Sweego dans
+  l’[instantané commun](src/operations/metrics.rs) à l’administration et à Prometheus.
+  Les jauges restent disponibles avant le premier appel.
+- [x] Le panneau **Last dependency outcome** du [tableau Grafana](observability/grafana/dashboards/histae-operations.json)
+  affiche uniquement les dépendances activées et déjà appelées, par instance. Il conserve
+  le zéro d’un véritable échec, même si une autre réplique a réussi.
+
+### STAT-36 — Publier le dernier résultat même si l’horloge recule
+
+- [x] L’[export Prometheus](src/operations/prometheus.rs) utilise `last_outcome` comme
+  l’[administration](src/operations/status.rs). Les deux dates restent disponibles à des
+  fins de diagnostic. Les tests couvrent un succès suivi d’un échec et l’inverse avec des
+  horodatages croissants, égaux ou inversés.
+
+### STAT-37 — Remettre le compteur à zéro après la dernière résolution
+
+- [x] Le panneau **Firing alerts** interroge la valeur instantanée. Une réponse vide
+  devient zéro grâce à `or vector(0)`. Une erreur de requête reste visible.
+  Le [scénario Prometheus](observability/prometheus/alerts.test.yml) vérifie la séquence
+  0, 2, 1, 0 avec deux alertes Sweego simulées et une alerte de maintenance en attente.
+
+### Vérifications locales du 30 décembre 2026 (UTC)
+
+- [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans
+  fonctionnalités par défaut, Clippy général et strict. 444 tests Rust réussis, aucun ignoré.
+- [x] **PostgreSQL 18.7 et PostGIS 3.7 jetables.** Les 10 tests ciblés passent, dont
+  l’assemblage des 170 routes, les trois instances API, les métriques administratives,
+  l’outbox et la modération. Le [test HTTP](src/app/api/contract/pagination.rs) parcourt
+  les deux listes avec `limit=1`, trois événements dans la même milliseconde dont deux
+  au même instant, sans omission ni doublon. Il vérifie le dernier curseur nul et
+  l’acceptation d’un ancien curseur sur chaque route. Données fictives uniquement.
+- [x] **Supervision sans réseau.** Prometheus 3.17.0 valide 20 scénarios et les 17
+  expressions Grafana. Grafana 13.4.1 charge le tableau et son API locale restitue les
+  requêtes instantanées des panneaux 4 et 8. Aucun contrôle visuel dans un navigateur.
+
 ## Refactoring après STAT-33 — 30 décembre 2026
 
 - [x] Le [worker](src/outbox/worker.rs) calcule son délai de reprise avec la tentative

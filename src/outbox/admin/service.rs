@@ -155,7 +155,7 @@ fn decode_cursor(value: Option<&str>) -> Result<Option<DeadLetterCursor>, Outbox
 
 fn encode_cursor(at: &str, id: Uuid) -> Result<String, OutboxAdminError> {
     let timestamp = crate::shared::datetime::parse_timestamp(at)
-        .map(crate::shared::datetime::wire_millis)
+        .map(crate::shared::datetime::wire_micros)
         .map_err(|_| OutboxAdminError::InvalidCursor)?;
     cursor::encode(&timestamp, id).map_err(|_| OutboxAdminError::InvalidCursor)
 }
@@ -235,7 +235,7 @@ mod tests {
             .unwrap_or_else(|_| unreachable!())
             .unwrap_or_else(|| unreachable!());
         assert_eq!(decoded.id, id);
-        assert_eq!(decoded.at.millisecond(), 123);
+        assert_eq!(decoded.at.microsecond(), 123_456);
         assert_eq!(
             normalize_reason("  Stockage re\u{301}tabli  "),
             Ok("Stockage rétabli".to_owned())

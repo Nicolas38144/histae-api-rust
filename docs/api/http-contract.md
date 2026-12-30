@@ -111,6 +111,11 @@ Dans le feed, une page vide avec `next_cursor` non nul indique que la recherche 
 
 `offset` est déprécié ; seules les routes qui le mentionnent l’acceptent. Avec un curseur, il doit être nul. Les curseurs évitent les décalages d’offset, mais **ne figent pas un instantané** : un nouveau message, un changement de statut ou de position peut modifier l’ordre ou l’éligibilité pendant le parcours. Dédupliquer les identifiants côté client et rafraîchir la liste si nécessaire.
 
+Pour `GET /api/admin/auth/events` et `GET /api/admin/outbox/dead-letters`, le curseur conserve
+l’instant à la microseconde et l’UUID de départage. Réutiliser `next_cursor` tel quel.
+Les anciens curseurs à la milliseconde restent acceptés. Recommencer à la première page
+pour relire les événements éventuellement omis lors d’un parcours antérieur.
+
 Les listes non paginées ne doivent pas recevoir arbitrairement `limit` ou `cursor`.
 
 <a id="idempotence-et-reponses-perdues"></a>

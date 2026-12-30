@@ -43,7 +43,7 @@
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
       "id": 4,
       "options": { "colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showPercentChange": false, "textMode": "auto", "wideLayout": true },
-      "targets": [{ "expr": "sum(ALERTS{alertstate=\"firing\"})", "refId": "A" }],
+      "targets": [{ "expr": "sum(ALERTS{alertstate=\"firing\"}) or vector(0)", "instant": true, "range": false, "refId": "A" }],
       "title": "Firing alerts",
       "type": "stat"
     },
@@ -83,7 +83,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
       "id": 8,
       "options": { "displayMode": "gradient", "minVizHeight": 10, "minVizWidth": 0, "namePlacement": "auto", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true, "sizing": "auto", "valueMode": "color" },
-      "targets": [{ "expr": "histae_dependency_up * histae_dependency_enabled", "legendFormat": "{{dependency}} / {{instance}}", "refId": "A" }],
+      "targets": [{ "expr": "histae_dependency_up and (histae_dependency_enabled == 1) and (histae_dependency_calls_total > 0)", "instant": true, "range": false, "legendFormat": "{{dependency}} / {{instance}}", "refId": "A" }],
       "title": "Last dependency outcome",
       "type": "bargauge"
     },

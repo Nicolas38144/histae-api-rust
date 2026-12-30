@@ -110,6 +110,9 @@ async fn three_api_instances() {
         let metrics = renderer.render().await.unwrap();
         for sample in [
             "histae_metrics_collection_success 0",
+            r#"histae_dependency_enabled{dependency="redis"} 0"#,
+            r#"histae_dependency_enabled{dependency="sweego"} 0"#,
+            r#"histae_dependency_enabled{dependency="postgres"} 1"#,
             "histae_postgres_pool_connections{state=\"active\"} 12",
             "histae_postgres_pool_connections{state=\"waiting\"} 1",
             "histae_postgres_pool_max_connections 12",
