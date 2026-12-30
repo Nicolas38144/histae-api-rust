@@ -3063,7 +3063,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "Superadmin only. Proxy authorization: 204 with X-Histae-Monitoring-User, 401 without a session, 403 without permission. Forwarded mutations require the exact Origin."
+                "description": "Superadmin only. Proxy authorization: 204 with X-Histae-Monitoring-User, 401 without a session, 403 without permission. Forwarded mutations require the exact Origin. Only /monitoring/grafana/ and /monitoring/prometheus/ are allowed. Other prefixes return 400 invalid_monitoring_request."
               },
               "response": []
             },

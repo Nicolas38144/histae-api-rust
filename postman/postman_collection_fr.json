@@ -3063,7 +3063,7 @@
                 "auth": {
                   "type": "noauth"
                 },
-                "description": "Superadmin uniquement. Contrôle pour le proxy : 204 avec X-Histae-Monitoring-User, 401 sans session, 403 sans permission. Les mutations transférées exigent Origin exact."
+                "description": "Superadmin uniquement. Contrôle pour le proxy : 204 avec X-Histae-Monitoring-User, 401 sans session, 403 sans permission. Les mutations transférées exigent Origin exact. Seuls /monitoring/grafana/ et /monitoring/prometheus/ sont acceptés. Tout autre préfixe renvoie 400 invalid_monitoring_request."
               },
               "response": []
             },

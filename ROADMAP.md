@@ -2,7 +2,33 @@
 
 Point du 30 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
 Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
-Le second lot part de `564de0a`. Aucun déploiement ni test sur des services de production.
+Le second lot est intégré dans `dbacdff`. Aucun déploiement ni test sur des services de production.
+
+## Supervision simplifiée — 30 décembre 2026
+
+- [x] La pile garde Prometheus et Grafana. Le service de livraison externe, sa configuration, son volume déclaré, le relais de test, son panneau et son alerte ont été retirés. Les alertes restent consultables dans Prometheus. Les plafonds mémoire cumulés des deux services sont de 1,25 Gio.
+- [x] Le [contrôle du proxy](docs/api/admin-permissions.md), Caddy, les scripts de déploiement et le dashboard se limitent aux deux outils. Les 170 routes HTTP sont conservées.
+- [x] **Local sur Debian 13.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut et Clippy strict sur toutes les cibles. 291 tests de bibliothèque, 17 tests de contrat HTTP et 3 tests d’inventaire. Quatre configurations Prometheus, 29 règles, 17 expressions Grafana, découverte de trois répliques fictives, quatre tests Valkey et un test RustFS. Caddy valide sa configuration. Les cinq configurations Compose et les 18 tests de déploiement simulé passent. Sur une copie locale du dashboard avec Node.js 22.22.1, TypeScript, ESLint, build et 257 tests Vitest réussissent.
+- [ ] **Lors de la livraison.** Mettre à jour ensemble l’API, le dashboard, le proxy et les scripts. Vérifier les conteneurs orphelins de l’ancienne pile. Les ressources déjà déployées et les volumes existants n’ont pas été modifiés.
+
+## Analyse statique STAT-21 à STAT-30 — 30 décembre 2026
+
+Les dix constats sont ouverts. Le [rapport détaillé](docs/development/audit-stat-21-30.md)
+donne les références de code et propose un scénario de vérification locale par constat.
+Les courses entre transactions restent à reproduire.
+
+| Constat | Priorité | Risque identifié |
+| --- | --- | --- |
+| STAT-21 | Haute | Une purge concurrente peut supprimer un événement remis en file. |
+| STAT-22 | Haute | La rétention peut effacer une décision de découverte renouvelée. |
+| STAT-23 | Haute | Une erreur du stockage bloque les nouveaux envois de photo jusqu’au nettoyage. |
+| STAT-24 | Haute | La désactivation d’une boutique peut épuiser les essais des événements déjà en file. |
+| STAT-25 | Moyenne | Une réservation d’événement peut consommer un essai avant son traitement. |
+| STAT-26 | Moyenne | Le suivi perd le reliquat de purge de l’outbox au cycle suivant. |
+| STAT-27 | Moyenne | Deux passes de nettoyage peuvent reprendre les mêmes objets photo. |
+| STAT-28 | Moyenne | Le dashboard et le suivi opérationnel comptent différemment les achats remplacés. |
+| STAT-29 | Moyenne | Un 401 tardif peut évincer du cache un jeton push déjà renouvelé. |
+| STAT-30 | Moyenne | Le proxy intercepte le rechargement de la page Supervision du dashboard. |
 
 ## Audit correctif STAT-11 à STAT-20
 
@@ -30,7 +56,7 @@ Les plafonds de connexions et la mémoire PostgreSQL restent inchangés.
 - [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut, Clippy général et strict. Les 441 tests de `cargo test --locked --all-targets` passent, sans test ignoré.
 - [x] **PostgreSQL.** 125 tests sur base neuve, dont les 170 routes assemblées et les trois API. Sur base mise à niveau, 12 tests ciblés couvrent le budget, la maintenance concurrente, les achats et l’outbox. [Procédure locale](tests/README.md).
 - [x] **Migration et droits.** PostgreSQL 18.7 et PostGIS 3.7 jetables. Création, reprise du socle historique peuplé, second passage, recréation du schéma et réactivation du rôle de maintenance. Droits de planification refusés à l’API et à l’outbox.
-- [x] **Supervision.** Compose dev et production validés localement, y compris la configuration de production sans supervision. Quatre configurations Prometheus, 30 règles, 18 expressions Grafana et réception puis résolution sur un relais Alertmanager fictif.
+- [x] **Supervision.** Compose dev et production validés localement, y compris la configuration de production sans supervision. Quatre configurations Prometheus, 30 règles, 18 expressions Grafana sur cette révision.
 - [x] **Services jetables.** Les quatre tests Valkey et le test S3 sur RustFS passent lors de la réexécution complète du [script final](scripts/verify-local-services.sh).
 - [x] **Achats.** Six tests Node du vérificateur de boutiques avec données fictives et serveurs locaux.
 - [ ] **Recette ultérieure.** Tester la disparition d’une réplique et l’arrêt en charge sur une pile complète. La découverte DNS utilise trois conteneurs factices et la saturation SQL trois routeurs en mémoire. Aucun achat réel ni appel aux boutiques.
@@ -58,7 +84,7 @@ les tests et les limites pour chaque constat. « Validé » correspond au périm
 | STAT-04 | CORRIGÉ ET VALIDÉ | 22 déclarations dans 3 workflows, 7 actions épinglées à des commits officiels vérifiés. Actionlint réussi. |
 | STAT-05 | CORRIGÉ ET VALIDÉ | Préparation autonome et assistée bornée à 45 s par défaut. Téléchargement séparé. Annulation et retour de la connexion vérifiés. |
 | STAT-06 | CORRIGÉ ET VALIDÉ | [Trois API](#budget-postgresql-pour-trois-api) dans le budget PostgreSQL. Pic mesuré de 85 connexions sur 97 ordinaires. |
-| STAT-07 | PARTIELLEMENT CORRIGÉ | Refus 503, reprise, envoi et résolution vérifiés sur relais fictif. Permanence humaine et sonde indépendante à raccorder. |
+| STAT-07 | PÉRIMÈTRE RÉVISÉ | Alertes locales consultables dans Prometheus. Le canal de livraison externe du premier lot a été retiré. |
 | STAT-08 | CORRIGÉ ET VALIDÉ | Preuves locales et CI reliées à leurs révisions. Recette et livraison rouvertes faute de preuve sur le lot final. |
 | STAT-09 | PARTIELLEMENT CORRIGÉ | WebP portable facultatif testé. `DATA_EXPORT_INCLUDE_PHOTO=false` par défaut en attente de décision produit et de recette mobile. |
 | STAT-10 | PARTIELLEMENT CORRIGÉ | Prérequêtes CORS mesurées séparément. Évaluer les volumes et limites en amont avant toute nouvelle restriction. |
@@ -67,7 +93,7 @@ les tests et les limites pour chaque constat. « Validé » correspond au périm
 
 - [x] **Local, Debian 13 et Rust 1.100.0.** Formatage, compilation avec et sans fonctionnalités par défaut, Clippy général et strict, 439 tests Rust et RustSec sur 343 dépendances. Les 3 tests d’inventaire passent après actualisation de Postman FR/EN.
 - [x] **Services jetables.** 123 tests PostgreSQL/PostGIS, dont l’assemblage des 170 routes. Vérification additionnelle de la mise à niveau géographique, séparation des rôles et deux restaurations fictives jusqu’à 013. Quatre tests Valkey et un RustFS réussis.
-- [x] **Supervision locale.** Compose, quatre configurations Prometheus, 30 règles, tests d’alertes, 18 requêtes Grafana et Alertmanager validés. Aucune livraison externe.
+- [x] **Supervision locale.** Compose, quatre configurations Prometheus, 30 règles, tests d’alertes, 18 requêtes Grafana validés sur cette révision. Aucune livraison externe.
 - [x] **Clients sur copies temporaires.** Profils, six slugs et quatre langues concordants. 56 tests Flutter, 33 Vitest, 10 Chromium dashboard avec authentificateur virtuel, génération du site et 6 Chromium site avec réponses simulées.
 - [x] **CI hébergée de départ uniquement.** GitHub confirme les cinq runs réussis de l’API `f8949e62`, de l’app `e43d064c`, du dashboard `525de69f` et du site `e8e1cfed`. Voir les [SHA complets et numéros de runs](docs/development/audit-stat.md#ci-hébergée).
 
@@ -80,7 +106,7 @@ sont réexaminées individuellement avec leurs prérequis, commandes et critère
 - [ ] **Livraison et staging.** Après autorisation de publication, obtenir une CI verte du nouveau SHA et du workflow inter-dépôts. Relier les clients à la même base de recette pour les inscriptions, retraits, changements d’édition, rotations et sessions WebAuthn.
 - [ ] **Appareils et prestataires.** Vérifier les passkeys physiques, la reconnexion SSE sur appareils Flutter et le cycle des achats avec Apple Sandbox et le canal de test Google Play.
 - [ ] **Produit et validation humaine.** Faire approuver les textes et procédures, décider de l’inclusion du WebP et valider sa conservation sur les clients distribués.
-- [ ] **Astreinte externe.** Choisir et configurer le relais privé, faire confirmer réception et résolution, puis tester une panne de l’hôte de recette depuis une infrastructure indépendante.
+- [ ] **Suivi des incidents.** Organiser la consultation des alertes et tester la perte de l’hôte de recette depuis une infrastructure indépendante.
 
 ## Historique antérieur au lot STAT
 
@@ -97,7 +123,6 @@ Les résultats ci-dessous décrivent les lots précédents sur leurs révisions 
 - [x] **Renforcer les contrôles HTTP communs.** Le 29 décembre, harmonisation du traitement des en-têtes répétés pour les autorisations, les sessions, l’origine, la supervision, les clés d’idempotence et les identifiants de requête. Les prérequêtes CORS reçoivent aussi les protections du navigateur. Le [rapport des 170 routes](docs/api/route-checks.md#résultats-et-corrections-du-29-décembre-2026) détaille les huit constats, les corrections et leurs limites.
 - [x] **Aligner les versions de Flutter.** Le [workflow interprojets](.github/workflows/release-contracts.yml) et la CI mobile utilisent Flutter 3.50.4. Le contrat partagé passe avec `flutter pub get --enforce-lockfile`.
 - [x] **Couvrir les pages vides de bout en bout.** Le 29 décembre, un essai local Flutter–Axum a confirmé la reprise après deux pages vides et 798 décisions simulées, puis l’affichage unique du profil restant. Le [workflow](tests/README.md#pages-vides-et-rotation-des-clés) vérifie séparément la pagination Rust et la reprise après trois pages vides dans l’app.
-- [x] **Raccorder un webhook facultatif.** La [configuration Compose](compose.alert-webhook.yaml) lit le destinataire dans un fichier secret. Le 29 décembre, le récepteur isolé a reçu `HistaeWebhookTest` à 11 h 55 min 17 s UTC, puis sa résolution à 11 h 55 min 19 s UTC. Les délais étaient raccourcis pour le test.
 
 ### Tests des lots précédents
 

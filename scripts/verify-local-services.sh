@@ -16,7 +16,6 @@ for service in rustfs rustfs-init; do
   fi
 done
 prometheus_image=$(awk '/image: prom\/prometheus:/ {print $2; exit}' docker-compose.observability.yml)
-alertmanager_image=$(awk '/image: prom\/alertmanager:/ {print $2; exit}' docker-compose.observability.yml)
 work=$(mktemp -d)
 valkey=
 storage=
@@ -27,7 +26,7 @@ cleanup() {
   if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
   if [[ -n "$valkey" ]]; then docker stop "$valkey" >/dev/null || true; fi
   if [[ -n "$storage" ]]; then docker stop "$storage" >/dev/null || true; fi
-  rm -f "$work/dashboard.yml" "$work/compose.env" "$work/metrics" "$work/webhook"
+  rm -f "$work/dashboard.yml" "$work/compose.env" "$work/metrics"
   rmdir "$work"
 }
 trap cleanup EXIT
@@ -35,8 +34,6 @@ export HISTAE_ENV_FILE="$work/compose.env"
 for key in $(grep -hoE '\$\{[A-Z_0-9]+:\?' compose*.yaml | cut -d'{' -f2 | cut -d: -f1 | sort -u); do
   printf '%s=%s\n' "$key" "$(openssl rand -hex 32)"
 done > "$HISTAE_ENV_FILE"
-export HISTAE_ALERT_WEBHOOK_FILE="$work/webhook"
-printf 'http://127.0.0.1:8080/alerts\n' > "$HISTAE_ALERT_WEBHOOK_FILE"
 # Check defaults independently of overrides in the caller's shell.
 unset POSTGRES_POOL_MAX HISTAE_API_POSTGRES_POOL_MAX
 python3 scripts/check-postgres-budget.py
@@ -47,7 +44,7 @@ fi
 # The production configuration must also resolve without the optional monitoring stack.
 METRICS_ENABLED=false docker compose --env-file "$HISTAE_ENV_FILE" -f compose.yaml -f compose.production.yaml config --format json |
   jq -e '.services | .api.environment.METRICS_ENABLED == "false" and
-    .prometheus == null and .alertmanager == null and .grafana == null' >/dev/null
+    .prometheus == null and .grafana == null' >/dev/null
 for mode in dev production; do
   files=(-f compose.yaml -f "compose.$mode.yaml")
   if [[ $mode == production ]]; then files+=(-f compose.production-observability.yaml); fi
@@ -59,7 +56,6 @@ for mode in dev production; do
              .maintenance.environment.POSTGRES_PASSWORD != .api.environment.POSTGRES_PASSWORD) |
       [.api, ."outbox-worker", .maintenance] |
       all(. != null and (.stop_grace_period == "1m0s" or .stop_grace_period == "60s") and (.environment.POSTGRES_POOL_MAX // "12") == "12")' >/dev/null
-  docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" -f compose.alert-webhook.yaml config --quiet
 done
 printf 'test-only' > "$work/metrics"
 docker run --rm -v "$work/metrics:/run/secrets/histae_metrics_token:ro" \
@@ -91,9 +87,6 @@ jq -e '{groups: [{name: "dashboard", rules: [
   observability/grafana/dashboards/histae-operations.json > "$work/dashboard.yml"
 docker run --rm -v "$work/dashboard.yml:/dashboard.yml:ro" \
   --entrypoint promtool "$prometheus_image" check rules /dashboard.yml
-docker run --rm -v "$PWD/observability/alertmanager:/etc/alertmanager:ro" \
-  --entrypoint amtool "$alertmanager_image" check-config /etc/alertmanager/alertmanager.yml
-bash scripts/verify-alert-webhook.sh
 valkey=$(docker run --rm -d -p 127.0.0.1::6379 "$valkey_image")
 HISTAE_TEST_VALKEY_ADDR=$(docker port "$valkey" 6379/tcp)
 export HISTAE_TEST_VALKEY_ADDR HISTAE_TEST_VALKEY_PASSWORD='' HISTAE_TEST_VALKEY_ISOLATED=true

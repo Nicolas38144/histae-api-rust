@@ -1,4 +1,4 @@
-# Supervision privée, projet indépendant ; 1,5 Gio de plafonds mémoire cumulés.
+# Supervision privée, projet indépendant ; 1,25 Gio de plafonds mémoire cumulés.
 # Ajouter compose.observability-container.yaml quand l'API tourne dans Docker.
 # compose.dev.yaml réutilise ces services, sans publier leurs ports sur l'hôte.
 name: histae-observability
@@ -40,38 +40,6 @@ services:
     cpus: 1.0
     healthcheck:
       test: [CMD, wget, --spider, --quiet, http://127.0.0.1:9090/-/healthy]
-      interval: 10s
-      timeout: 3s
-      retries: 10
-      start_period: 10s
-      start_interval: 2s
-    depends_on:
-      alertmanager:
-        condition: service_healthy
-
-  # Groupe les alertes ; le canal de notification est configuré par l'exploitation.
-  alertmanager:
-    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
-    logging: *monitoring-logging
-    restart: unless-stopped
-    command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
-    ports:
-      - "127.0.0.1:9093:9093"
-    volumes:
-      - ./observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - histae-alertmanager-data:/alertmanager
-    read_only: true
-    tmpfs:
-      - /tmp:size=16m,noexec,nosuid,nodev
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    pids_limit: 128
-    mem_limit: 256m
-    cpus: 0.5
-    healthcheck:
-      test: [CMD, wget, --spider, --quiet, http://127.0.0.1:9093/-/healthy]
       interval: 10s
       timeout: 3s
       retries: 10
@@ -125,7 +93,6 @@ services:
 
 volumes:
   histae-prometheus-data:
-  histae-alertmanager-data:
   histae-grafana-data:
 
 secrets:

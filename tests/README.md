@@ -191,11 +191,10 @@ cargo test --locked --test photo_codec
 bash scripts/verify-local-services.sh
 ```
 
-Le lanceur valide Compose avec et sans webhook, contrôle les délais d’arrêt et exécute promtool.
+Le lanceur valide Compose, contrôle les délais d’arrêt et exécute promtool.
 Trois conteneurs temporaires partagent le même alias DNS sur un réseau interne pour vérifier
-la découverte de trois cibles distinctes. Le lanceur vérifie ensuite
-[le déclenchement et la résolution](../docs/operations/observability.md#test-controle-des-alertes)
-avec les images Alertmanager et Node du dépôt. Il crée ensuite
+la découverte de trois cibles distinctes. Le lanceur vérifie les expressions Grafana et
+[les règles d’alerte](../docs/operations/observability.md#test-controle-des-alertes). Il crée ensuite
 Valkey et RustFS sur des ports éphémères de bouclage, teste le quota, les
 abonnements et les URL privées, puis arrête ses propres conteneurs. Il positionne
 `HISTAE_TEST_VALKEY_ISOLATED=true` uniquement pour cette cible jetable.
@@ -214,7 +213,7 @@ npm --prefix services/store-verifier test
 
 Voir son [guide](../services/store-verifier/README.md), les [achats natifs](../docs/features/store-billing.md)
 et les procédures de [supervision](../docs/operations/observability.md#test-controle-des-alertes) pour les règles
-Prometheus, leur validation avec `promtool` et les essais contrôlés d’Alertmanager.
+Prometheus et leur validation avec `promtool`.
 
 Pour les avis Rust, le [workflow RustSec](../.github/workflows/rustsec.yml)
 installe l’outil isolément puis exécute `bash scripts/audit-rust.sh`.

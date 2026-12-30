@@ -7,6 +7,9 @@ avec une seule occurrence du cookie de session. Pour la supervision, le proxy do
 une seule valeur de `X-Forwarded-Method` et de `X-Forwarded-Uri`. Toute origine transmise
 doit être unique et conforme.
 
+Le contrôle de supervision autorise uniquement les chemins sous `/monitoring/grafana/`
+et `/monitoring/prometheus/` pour un superadmin.
+
 | Méthode | Route | Accès | Récente |
 |---|---|---|---|
 | POST | `/api/admin/auth/bootstrap/options` | Cérémonie | Non |

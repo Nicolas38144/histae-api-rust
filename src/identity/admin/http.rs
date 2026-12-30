@@ -250,7 +250,6 @@ fn monitoring_policy(
         || !uri.is_some_and(|value| {
             value.starts_with("/monitoring/grafana/")
                 || value.starts_with("/monitoring/prometheus/")
-                || value.starts_with("/monitoring/alertmanager/")
         })
     {
         return Err(ApiError::new(
@@ -985,6 +984,22 @@ mod tests {
             HeaderValue::from_static("/monitoring/prometheus/query?g0.expr=up"),
         );
         assert!(monitoring_policy(&headers, &config(false), AdminRole::Superadmin).is_ok());
+        let mut other = headers.clone();
+        other.insert(
+            "x-forwarded-uri",
+            HeaderValue::from_static("/monitoring/grafana/"),
+        );
+        assert!(monitoring_policy(&other, &config(false), AdminRole::Superadmin).is_ok());
+        other.insert(
+            "x-forwarded-uri",
+            HeaderValue::from_static("/monitoring/unknown/"),
+        );
+        assert_eq!(
+            monitoring_policy(&other, &config(false), AdminRole::Superadmin)
+                .unwrap_err()
+                .code(),
+            "invalid_monitoring_request"
+        );
         for key in ["x-forwarded-method", "x-forwarded-uri"] {
             let mut repeated = headers.clone();
             repeated.append(key, headers[key].clone());

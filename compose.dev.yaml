@@ -216,19 +216,6 @@ services:
       test: [CMD, wget, --spider, --quiet, http://127.0.0.1:9090/monitoring/prometheus/-/ready]
     networks: [observability, backend]
 
-  alertmanager:
-    extends: { file: docker-compose.observability.yml, service: alertmanager }
-    ports: !reset []
-    command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
-      - --web.external-url=${ADMIN_WEBAUTHN_ORIGIN:-https://dashboard.histae.com}/monitoring/alertmanager/
-      - --web.route-prefix=/monitoring/alertmanager
-      - --cluster.listen-address=
-    healthcheck:
-      test: [CMD, wget, --spider, --quiet, http://127.0.0.1:9093/monitoring/alertmanager/-/ready]
-    networks: [observability]
-
   grafana:
     extends: { file: docker-compose.observability.yml, service: grafana }
     ports: !reset []
@@ -252,7 +239,6 @@ secrets:
 
 volumes:
   histae-prometheus-data:
-  histae-alertmanager-data:
   histae-grafana-data:
   histae-rust-postgres-data:
   histae-rustfs-dev-data:

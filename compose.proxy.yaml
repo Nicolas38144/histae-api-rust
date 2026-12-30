@@ -16,11 +16,6 @@ services:
       backend:
       monitoring:
         aliases: [histae-dev-prometheus]
-  alertmanager:
-    networks:
-      observability:
-      monitoring:
-        aliases: [histae-dev-alertmanager]
   grafana:
     environment:
       GF_SERVER_ROOT_URL: ${ADMIN_WEBAUTHN_ORIGIN:-https://dashboard.histae.com}/monitoring/grafana/

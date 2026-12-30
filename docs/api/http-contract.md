@@ -740,7 +740,7 @@ Toutes les routes suivantes exigent la session admin. Expiration inactive de 30 
 | --- | --- | --- |
 | GET | `/api/admin/auth/session` | Vérification passive sans renouvellement. |
 | POST | `/api/admin/auth/session/activity` | Sans corps, même réponse 200. Renouvelle uniquement l’inactivité sur interaction humaine. [Contrat dashboard](admin-permissions.md). |
-| GET | `/api/admin/auth/monitoring` | **Superadmin** ; contrôle du proxy → `204` avec `X-Histae-Monitoring-User`. Exige `X-Forwarded-Method` et `X-Forwarded-Uri` sous `/monitoring/grafana/`, `/monitoring/prometheus/` ou `/monitoring/alertmanager/`. Toute Origin fournie doit être exacte ; obligatoire pour une méthode transférée non sûre. |
+| GET | `/api/admin/auth/monitoring` | **Superadmin** ; contrôle du proxy → `204` avec `X-Histae-Monitoring-User`. Exige `X-Forwarded-Method` et `X-Forwarded-Uri` sous `/monitoring/grafana/` ou `/monitoring/prometheus/`. Tout autre préfixe renvoie `400 invalid_monitoring_request`. Toute Origin fournie doit être exacte ; obligatoire pour une méthode transférée non sûre. |
 | GET | `/api/admin/me` | `200 { user_id, role }`, alias métier ; préférer la route session. |
 | POST | `/api/admin/auth/logout` | Aucun corps → `204`, expire aussi le cookie. |
 | GET | `/api/admin/auth/credentials` | Passkeys actives, marqueur de la passkey courante, sans clé publique. |

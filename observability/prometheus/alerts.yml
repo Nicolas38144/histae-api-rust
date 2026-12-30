@@ -36,13 +36,6 @@ groups:
         annotations:
           summary: Repeated server-side download failures
           runbook_url: docs/operations/observability.md#stream-outcomes
-      - alert: HistaeAlertDeliveryFailed
-        expr: sum(increase(alertmanager_notification_requests_failed_total{integration="webhook"}[10m])) >= 3 or min(up{job="histae-alertmanager"}) == 0
-        for: 2m
-        labels: { severity: critical, component: monitoring }
-        annotations:
-          summary: Check Alertmanager and the private receiver independently
-          runbook_url: docs/operations/observability.md#webhook-privé
       - alert: HistaeAuthenticationFailuresHigh
         expr: sum(increase(histae_http_responses_total{status=~"401|403"}[10m])) > 50
         for: 2m

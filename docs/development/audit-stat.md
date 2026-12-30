@@ -107,20 +107,11 @@ Le [test isolé](../../src/app/api/contract/budget.rs) confirme le pic à trois 
 Voir les [conditions de remplacement](../database/database.md#dimensionner-postgresql-avant-réplication)
 avant toute réplication. Ce contrôle ne mesure pas les performances sous charge.
 
-### STAT-07 · PARTIELLEMENT CORRIGÉ
+### STAT-07 · PÉRIMÈTRE RÉVISÉ LE 30 DÉCEMBRE 2026
 
-Le [mode par défaut](../../observability/alertmanager/alertmanager.yml) reste local. La [surcharge](../../compose.alert-webhook.yaml)
-charge le destinataire par fichier secret. Le [webhook](../../observability/alertmanager/webhook.yml)
-désactive les redirections et transmet les résolutions. Les quatre configurations Prometheus
-collectent maintenant Alertmanager, y compris les préfixes des piles intégrées.
-Le [récepteur isolé](../../scripts/verify-alert-webhook.mjs) a refusé la première livraison avec 503,
-constaté le compteur d’échec, reçu la nouvelle tentative à 17 h 07 min 24 s UTC et la résolution
-à 17 h 07 min 26 s UTC. Les délais de groupement étaient réduits.
-
-Une alerte de panne de livraison doit aussi être consultable hors du canal en panne. Le
-[runbook](../operations/observability.md#webhook-privé) précise les droits du fichier, le filtrage
-des métadonnées, le choix du relais et la sonde indépendante. Aucune permanence humaine ni
-infrastructure externe n’a été configurée ou testée.
+Le canal de livraison externe testé dans le premier lot a été retiré. Les alertes restent
+consultables dans Prometheus. Une [sonde indépendante](../operations/observability.md#surveillance-indépendante)
+reste à prévoir pour suivre la perte de l’hôte.
 
 ### STAT-08 · CORRIGÉ ET VALIDÉ
 
@@ -199,7 +190,7 @@ pour l’API, le dashboard et le site. Les résultats d’alors restent historiq
 | [Lanceur PostgreSQL](../../scripts/verify-continuation-postgres.py) avec le migrateur natif recompilé | 123 réussites, 27 suites, dont le routeur assemblé et 4 scénarios de droits et exports. Passage de mise à niveau géographique avec `--test outbox_postgres` également réussi. |
 | [Séparation des rôles](../../scripts/verify-postgres-roles.sh) | Installation, second passage et remise à zéro sur instance jetable réussis |
 | [Restauration](../../scripts/verify-migration-copy.sh) sur PostgreSQL 18.7 / PostGIS 3.7.0 | `--fixture` et `--fixture-v11` jusqu’à 013 avec le nouveau migrateur. 69 tables contrôlées dans chaque cas, registre, preuves et second passage stables. |
-| [Services jetables](../../scripts/verify-local-services.sh) | 4 tests Valkey et 1 RustFS réussis. Configurations Compose dev et production validées hors ligne avec secrets fictifs, sans démarrage de production. Quatre configurations Prometheus, 30 règles, tests promtool, Alertmanager et webhook réussis. |
+| [Services jetables](../../scripts/verify-local-services.sh) | 4 tests Valkey et 1 RustFS réussis. Configurations Compose dev et production validées hors ligne avec secrets fictifs, sans démarrage de production. Quatre configurations Prometheus, 30 règles, tests promtool réussis sur cette révision. |
 | `bash scripts/audit-rust.sh` | cargo-audit 0.23.0, 1 709 avis chargés, 343 dépendances examinées, aucun échec. Graphe SQLx PostgreSQL seul. |
 | Contrats croisés | Les deux comparaisons jq du workflow ont réussi sur les trois SHA clients ci-dessus. Profils identiques, six slugs et quatre langues concordants. |
 | Copies temporaires des clients | 56 tests Flutter, 33 tests Vitest du dashboard (contrat et documents). Le test de contrat isolé fait partie des 33. |
@@ -226,7 +217,7 @@ de recette autorisé. N’inscrire aucune donnée personnelle dans le dossier de
 | 7. Contrats inter-dépôts | **Validé localement au périmètre des fixtures et parseurs.** | Reproduire les étapes jq, Vitest et Flutter du [workflow](../../.github/workflows/release-contracts.yml). Conserver le run commun sur les SHA définitifs, puis comparer les réponses d’une même base avec les clients connectés. |
 | 8. Reconnexion SSE | **Partiel.** Flux, reprise et perte de relais testés dans les suites Rust et Valkey. | Deux appareils Flutter réels avec comptes fictifs, réseau de recette. Provoquer coupure, changement de réseau, arrière-plan et redémarrage du relais. Vérifier la relecture persistante, l’absence de doublon et la fin après révocation. |
 | 9. Contention SQL | **Partiel.** Verrous, annulations, concurrence et plans de requête testés localement. | Fixer les objectifs de latence, les volumes, la répartition des lectures, écritures et exports. Tester les pics prévus avec les [budgets](../database/database.md#dimensionner-postgresql-avant-réplication) à une, deux puis trois API. Mesurer p95, erreurs, attentes, saturation et retour à la normale. |
-| 10. Astreinte | **Partiel.** Refus, reprise, envoi et résolution sur relais fictif. | Sélectionner une permanence et un relais privé. Monter le secret, vérifier l’acquittement humain puis la résolution. Démontrer une notification indépendante lors de la perte simulée de l’hôte de recette. Voir [le runbook](../operations/observability.md#webhook-privé). |
+| 10. Astreinte | **Partiel.** Consultation locale des alertes. | Organiser le suivi et tester la perte de l’hôte depuis une infrastructure indépendante. |
 | 11. Anciennes éditions | **Partiel.** Archives et publication PostgreSQL testées. Le lecteur Chromium simulé rejette une empreinte erronée et ne substitue pas une version. | Conserver une édition fictive, en publier une seconde sur la pile de recette. Relire la première par URL versionnée dans chaque langue via le proxy, comparer le contenu et l’empreinte, vérifier 404 sur une version inconnue et la reprise après indisponibilité. |
 | 12. Inscription et consentements | **Partiel.** Identité, quatre documents, décisions et retraits vérifiés par suites séparées. | Sur la même pile de recette isolée, contrôler `/health/ready` et les quatre entrées de `/api/legal/documents` avant inscription. Avec numéros de test, vérifier OTP, les quatre décisions, refus, reprise, changement d’édition avant validation, preuve persistée et retrait. Valider aussi sur les clients mobiles distribués. |
 

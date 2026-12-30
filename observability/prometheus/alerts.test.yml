@@ -238,7 +238,7 @@ tests:
       - eval_time: 15m
         alertname: HistaeDownloadFailures
         exp_alerts: []
-  - name: ordinary latency and genuine timeouts and relay failures remain visible
+  - name: ordinary latency and genuine timeouts remain visible
     interval: 1m
     input_series:
       - series: histae_http_request_duration_seconds_count
@@ -248,8 +248,6 @@ tests:
       - series: 'histae_http_request_duration_seconds_bucket{le="+Inf"}'
         values: 0+10x20
       - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="timeout"}'
-        values: 0+1x20
-      - series: 'alertmanager_notification_requests_failed_total{integration="webhook"}'
         values: 0+1x20
     alert_rule_test:
       - eval_time: 15m
@@ -266,13 +264,6 @@ tests:
             exp_annotations:
               summary: Repeated server-side download failures
               runbook_url: docs/operations/observability.md#stream-outcomes
-      - eval_time: 15m
-        alertname: HistaeAlertDeliveryFailed
-        exp_alerts:
-          - exp_labels: { severity: critical, component: monitoring }
-            exp_annotations:
-              summary: Check Alertmanager and the private receiver independently
-              runbook_url: docs/operations/observability.md#webhook-privé
 
   - name: a busy replica alerts independently of two mostly idle pools
     interval: 1m

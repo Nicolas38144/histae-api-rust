@@ -68,13 +68,12 @@ historique. Les refus locaux ne sont pas comptés comme des appels Sweego en éc
 
 Prometheus déclenche `HistaeSweegoTrafficSpike` et `HistaeSweegoSendingSuspended`. La détection dépend
 de la collecte et de l’évaluation ; le garde bloque directement l’envoi fournisseur, sans attendre
-les métriques. Les alertes restent visibles dans Prometheus/Alertmanager ; le destinataire existant
-ne transmet pas d’e-mail. Aucun e-mail ou SMS d’alerte n’est envoyé par cette fonctionnalité.
-Le pic avertit l’opérateur ; il ne déclenche pas une suspension globale automatique.
+les métriques. Les alertes sont consultables dans Prometheus. La pile n’envoie aucun e-mail ou
+SMS d’alerte. Un pic seul ne déclenche aucune suspension globale automatique.
 
 Les jauges `histae_sweego_send_attempts{window="5m|1h|24h"}` sont partagées entre les instances qui
 lisent la même base : utiliser `max` pour une vue commune, jamais la somme de ces copies.
-La protection reste active lorsque Prometheus, Alertmanager ou Grafana sont arrêtés. Leurs services
+La protection reste active lorsque Prometheus ou Grafana sont arrêtés. Leurs services
 sont facultatifs pour les plafonds et la suspension ; l’API, le worker outbox et PostgreSQL sont requis pour le parcours mobile.
 
 ## Livraison et vérification

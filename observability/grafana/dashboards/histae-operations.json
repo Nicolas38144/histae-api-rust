@@ -162,15 +162,6 @@
       "targets": [{"expr": "sum by (origin) (rate(histae_cors_preflights_total[5m]))", "legendFormat": "{{origin}}", "refId": "A"}],
       "title": "CORS preflights per second",
       "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "histae-prometheus"},
-      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 52},
-      "id": 17,
-      "targets": [{"expr": "sum(increase(alertmanager_notification_requests_failed_total{integration=\"webhook\"}[10m]))", "legendFormat": "Failed requests over 10 min", "refId": "A"}],
-      "title": "Webhook delivery failures",
-      "type": "timeseries"
     }
   ],
   "refresh": "15s",
@@ -182,6 +173,6 @@
   "timezone": "browser",
   "title": "Histae Operations",
   "uid": "histae-operations",
-  "version": 3,
+  "version": 4,
   "weekStart": ""
 }

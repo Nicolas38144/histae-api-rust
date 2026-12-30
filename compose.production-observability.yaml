@@ -27,22 +27,6 @@ services:
       monitoring:
         aliases: [histae-production-prometheus]
 
-  alertmanager:
-    extends: { file: docker-compose.observability.yml, service: alertmanager }
-    ports: !reset []
-    command:
-      - --config.file=/etc/alertmanager/alertmanager.yml
-      - --storage.path=/alertmanager
-      - --web.external-url=${ADMIN_WEBAUTHN_ORIGIN:?Define ADMIN_WEBAUTHN_ORIGIN}/monitoring/alertmanager/
-      - --web.route-prefix=/monitoring/alertmanager
-      - --cluster.listen-address=
-    healthcheck:
-      test: [CMD, wget, --spider, --quiet, http://127.0.0.1:9093/monitoring/alertmanager/-/ready]
-    networks:
-      observability:
-      monitoring:
-        aliases: [histae-production-alertmanager]
-
   grafana:
     extends: { file: docker-compose.observability.yml, service: grafana }
     ports: !reset []
@@ -75,7 +59,6 @@ services:
 
 volumes:
   histae-prometheus-data:
-  histae-alertmanager-data:
   histae-grafana-data:
 
 secrets:

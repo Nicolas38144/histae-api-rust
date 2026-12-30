@@ -2,7 +2,7 @@
 
 [Index](../README.md) · [Exploitation](operations.md) · [Performance SQL](../database/sql-performance.md)
 
-Ce guide couvre l’export Prometheus privé de l’API, la pile locale Prometheus/Alertmanager/Grafana, les seuils
+Ce guide couvre l’export Prometheus privé de l’API, la pile locale Prometheus et Grafana, les seuils
 initiaux et la conduite à tenir. Les seuils sont des points de départ à recalibrer avec des mesures de charge
 sur la topologie déployée. Ils ne doivent jamais introduire un label utilisateur, un identifiant métier ou une donnée personnelle.
 
@@ -22,10 +22,10 @@ restent disponibles pour les routes enregistrées et pour ce regroupement.
 Le serveur applicatif principal ne publie aucun endpoint Prometheus. En développement Docker, les métriques
 sont activées automatiquement sur `api:9091`, sans publication du port sur l’hôte.
 Les outils utilisent des volumes persistants et des réseaux privés. Leurs plafonds mémoire cumulés sont de
-1,5 Gio ; Prometheus conserve au plus 15 jours ou 2 Go de séries. Les logs Docker sont bornés à cinq fichiers de 10 Mo.
+1,25 Gio. Prometheus conserve au plus 15 jours ou 2 Go de séries. Les logs Docker sont bornés à cinq fichiers de 10 Mo.
 
-Par défaut, Compose conserve les alertes dans Prometheus et Alertmanager sans notification externe.
-Le [webhook facultatif](#webhook-privé) permet de prévenir un relais privé. Ne jamais publier le
+Prometheus évalue les règles et affiche les alertes dans son onglet **Alerts**. Grafana affiche
+le nombre d’alertes actives. La pile n’envoie aucune notification externe. Ne jamais publier le
 port 9091 dans Cloudflare ni sur Internet.
 
 <a id="supervision-integree-au-developpement"></a>
@@ -58,12 +58,12 @@ le port 9091 de chaque adresse. Vérifier une cible `up{job="histae-api"}` par r
 dans Prometheus. Une cible en échec ou la disparition de toutes les cibles déclenche
 l’alerte après sa temporisation. Une baisse du nombre de répliques encore joignables
 nécessite de comparer ce nombre à l’effectif prévu. Les services sont joignables depuis le réseau monitoring
-par les alias `histae-production-prometheus`, `histae-production-alertmanager` et
+par les alias `histae-production-prometheus` et
 `histae-production-grafana`. L’override dev `compose.proxy.yaml` fournit les alias
 `histae-dev-*` pour le même type d’intégration.
 
 Pour intégrer un proxy d’administration, exposer les préfixes
-`/monitoring/prometheus/`, `/monitoring/alertmanager/` et `/monitoring/grafana/` sur
+`/monitoring/prometheus/` et `/monitoring/grafana/` sur
 l’origine admin. Pour chaque requête, appeler `GET /api/admin/auth/monitoring` avec le cookie
 de session superadmin, la méthode et l’URI d’origine dans `X-Forwarded-Method` et
 `X-Forwarded-Uri`, et l’en-tête `Origin` du client lorsqu’il est présent. L’origine exacte
@@ -76,39 +76,7 @@ Dans Prometheus, vérifier la cible `histae-api`. Un `401` indique de vérifier 
 Un refus de connexion invite à contrôler les réseaux et le listener. Les compteurs locaux
 redémarrent avec leur processus, tandis que les files et états de maintenance restent en base.
 
-## Webhook privé
-
-Après validation du canal d’astreinte, ajouter [compose.alert-webhook.yaml](../../compose.alert-webhook.yaml)
-en dernier aux fichiers de supervision de la pile. Cet ajout remplace uniquement la configuration
-d’Alertmanager et lui monte un secret. Le [destinataire](../../observability/alertmanager/webhook.yml)
-reçoit les notifications groupées `firing` et `resolved` au format JSON Alertmanager. Les redirections
-HTTP sont désactivées. Un service de messagerie qui attend un autre format nécessite un relais.
-
-1. Utiliser un relais HTTPS accessible depuis le réseau privé d’Alertmanager. Le réseau
-   `observability` est interne. En développement, raccorder le relais à ce réseau. L’adresse
-   `127.0.0.1` désigne le conteneur lui-même.
-2. Placer l’URL complète sur une ligne dans `.secrets/histae_alert_webhook`. Limiter la lecture
-   au compte d’exploitation et à l’utilisateur du conteneur. Pour un autre emplacement, définir
-   `HISTAE_ALERT_WEBHOOK_FILE` avec le chemin du fichier. Garder l’URL hors de Git et des journaux.
-3. Vérifier la configuration avec `docker compose … config --quiet`, puis recréer Alertmanager
-   avec les mêmes fichiers. Répéter après rotation du secret. Retirer le fichier Compose
-   supplémentaire et recréer le service pour désactiver les envois.
-
-Avant toute activation, utiliser le [test isolé](#test-controle-des-alertes). La validation
-du canal choisi exige ensuite une confirmation de réception et de résolution par l’astreinte.
-
-Le [test isolé](../../scripts/verify-alert-webhook.mjs) renvoie d’abord 503, attend la nouvelle tentative,
-vérifie le compteur de refus et reçoit ensuite la résolution. Un relais doit dédupliquer les
-notifications reçues plusieurs fois. Observer dans Prometheus `up{job="histae-alertmanager"}`
-et `alertmanager_notification_requests_failed_total{integration="webhook"}`.
-L’alerte `HistaeAlertDeliveryFailed` reste visible dans Prometheus même si son canal de livraison échoue.
-Le fichier par défaut ne transmet aucune notification externe.
-
-Le webhook standard transmet les labels, annotations, empreintes et liens techniques d’Alertmanager.
-Limiter l’accès au réseau privé, exclure les données de compte et les secrets des annotations.
-Pour retransmettre hors du réseau, conserver uniquement le nom d’alerte, la gravité, le composant,
-l’état et l’heure. Ne pas transférer la charge brute ou les liens internes. Vérifier les droits de
-lecture du fichier monté avec l’identité effective du conteneur.
+## Surveillance indépendante
 
 **Perte de l’hôte.** Installer sur une infrastructure indépendante une sonde HTTPS sans identifiants
 vers une cible de disponibilité autorisée ou un récepteur de battements sortants. Vérifier dans
@@ -126,7 +94,6 @@ Elle utilise les mêmes secrets, mais publie les interfaces uniquement sur loopb
 | --- | --- | --- |
 | Grafana | `http://localhost:3001` | `histae-admin` et le mot de passe fichier Grafana |
 | Prometheus | `http://localhost:9090` | Accès local uniquement |
-| Alertmanager | `http://localhost:9093` | Accès local uniquement |
 
 Préparer les secrets avec le script ci-dessus, puis définir dans `.env` :
 
@@ -150,7 +117,7 @@ Conserver la même sélection de fichiers Compose pour les commandes suivantes.
 
 Cette pile autonome n’est pas raccordée aux routes `/monitoring/*` du dashboard. Prévoir un accès
 administratif authentifié et un canal de notification avant son usage en production. Éviter de lancer une
-seconde collecte autonome sur l’API dev si les trois services intégrés répondent déjà au besoin.
+seconde collecte autonome sur l’API dev si les deux services intégrés répondent déjà au besoin.
 
 ## Seuils initiaux
 
@@ -160,7 +127,6 @@ seconde collecte autonome sur l’API dev si les trois services intégrés répo
 | Réponses `5xx` | plus de 2 % avec au moins 20 requêtes/10 min, pendant 5 min | critique |
 | Latence p95 des réponses HTTP ordinaires | plus de 750 ms/10 min, au moins 20 mesures ordinaires, pendant 5 min | avertissement |
 | Transferts en erreur ou expirés | au moins 3 en 10 min, pendant 1 min | avertissement |
-| Livraison des alertes | au moins 3 échecs de requêtes webhook en 10 min ou cible Alertmanager indisponible pendant 2 min | critique |
 | `401` + `403` | plus de 50/10 min, pendant 2 min | avertissement |
 | `429` | plus de 20/10 min, pendant 2 min | avertissement |
 | Dernière opération d’une dépendance | échec pendant 5 min après au moins un appel | critique |
@@ -176,8 +142,8 @@ d’avoir identifié la saturation, la requête ou la dépendance concernée.
 
 ## Escalade et acquittement
 
-En développement, la personne qui injecte l’incident acquitte et résout l’alerte dans Alertmanager. Pour un
-environnement exploité :
+En développement, contrôler le déclenchement et le retour à la normale dans Prometheus.
+Pour un environnement exploité, organiser la consultation des alertes et leur suivi en équipe.
 
 1. une alerte critique doit être examinée sous 15 minutes ; sécuriser d’abord les données et éviter tout rejeu
    aveugle d’un effet externe ;
@@ -331,16 +297,12 @@ sont planifiées pendant la [maintenance](operations.md#maintenance-reguliere).
 ## Test contrôlé des alertes
 
 `alerts.test.yml` injecte des séries synthétiques. Le test vérifie les alertes, y compris les délais de
-téléchargement, les refus de livraison et l’exclusion des connexions longues du p95 HTTP. Exécuter `promtool test rules` après toute modification.
-
-Pour tester la livraison, exécuter `bash scripts/verify-alert-webhook.sh` ou la suite
-`bash scripts/verify-local-services.sh`. Le premier lanceur crée un Alertmanager jetable sans réseau
-externe et un récepteur Node sur la même boucle locale. Il utilise un fichier d’URL fictif et
-raccourcit les délais de groupement. Il injecte `HistaeWebhookTest` via l’API d’Alertmanager,
-puis vérifie le refus 503, la nouvelle tentative et la résolution de la même alerte. Il ne lit aucun secret de la pile.
+téléchargement et l’exclusion des connexions longues du p95 HTTP. Exécuter
+`bash scripts/verify-local-services.sh` pour contrôler les configurations, la découverte
+DNS, le déclenchement et la résolution des alertes ainsi que les expressions Grafana.
 
 Pour vérifier toute la chaîne locale, arrêter volontairement **l’API seulement** pendant plus de deux minutes,
-observer `HistaeMetricsUnavailable` dans Prometheus puis Alertmanager, suivre le runbook ci-dessus, redémarrer l’API
+observer `HistaeMetricsUnavailable` dans Prometheus, suivre le runbook ci-dessus, redémarrer l’API
 et vérifier la résolution. Ne jamais arrêter PostgreSQL, Valkey ou S3 partagés pour ce test. Archiver seulement
 le nom de l’alerte et les horodatages, sans capture contenant une configuration ou un secret.
 
