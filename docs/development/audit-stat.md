@@ -99,11 +99,13 @@ supplémentaires à tous les workers. Seules [l’API](../../src/app/api/resourc
 Le [migrateur](../../src/bin/db_migrate.rs) et [l’enrôlement](../../src/bin/admin_bootstrap.rs)
 bornent désormais leurs pools séquentiels à une connexion. Aucun changement de capacité serveur.
 
-Le [calculateur](../../scripts/check-postgres-budget.py) avec les valeurs de [Compose](../../compose.production.yaml)
-et cinq places d’exploitation donne 87, 121 et 155 places pour une, deux et trois API. Il rejette
-les deux dépassements. Les exemples de [dimensionnement](../database/database.md#dimensionner-postgresql-avant-réplication)
-à 16 et 10 connexions principales par API donnent 93 et 95. Séparation des rôles et migrations
-validées localement. Un calcul de capacité ne garantit pas les performances sous charge.
+Avec les anciens pools de 30 pour l’API et de 20 pour les workers, le calcul initial donnait
+87, 121 et 155 places pour une, deux et trois API. La correction complémentaire du 29 décembre
+plafonne les pools principaux à 12. Le [calculateur](../../scripts/check-postgres-budget.py)
+donne désormais 53, 69 et 85 places, dont cinq pour l’exploitation.
+Le [test isolé](../../src/app/api/contract/budget.rs) confirme le pic à trois API.
+Voir les [conditions de remplacement](../database/database.md#dimensionner-postgresql-avant-réplication)
+avant toute réplication. Ce contrôle ne mesure pas les performances sous charge.
 
 ### STAT-07 · PARTIELLEMENT CORRIGÉ
 

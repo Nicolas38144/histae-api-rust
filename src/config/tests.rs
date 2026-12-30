@@ -2,6 +2,28 @@ use super::validation::trust_proxy;
 use super::*;
 
 #[test]
+fn postgres_main_pool_respects_smaller_requests_and_caps_legacy_values() {
+    let load = |values: &[(&str, &str)]| database::load(&base(values), Environment::Test);
+    assert_eq!(load(&[]).unwrap().max_connections, 12);
+    for (raw, expected) in [
+        ("", 12),
+        ("1", 1),
+        (" 8 ", 8),
+        ("12", 12),
+        ("13", 12),
+        ("20", 12),
+        ("30", 12),
+        ("200", 12),
+    ] {
+        let config = load(&[("POSTGRES_POOL_MAX", raw)]).unwrap();
+        assert_eq!(config.max_connections, expected, "{raw}");
+    }
+    for raw in ["0", "-1", "201", "invalid"] {
+        assert!(load(&[("POSTGRES_POOL_MAX", raw)]).is_err(), "{raw}");
+    }
+}
+
+#[test]
 fn legal_production_configuration_only_requires_four_public_https_urls() {
     let urls = [
         ("TERMS_OF_SERVICE_URL", "https://example.org/terms"),

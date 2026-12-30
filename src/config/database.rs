@@ -1,10 +1,20 @@
 use super::{ConfigError, EnvironmentSource, types::*, validation::*};
 use std::path::PathBuf;
 
+// Budget for three APIs, one outbox and one maintenance process on the
+// bundled server. Dedicated advisory-lock sessions are counted separately.
+const MAIN_POOL_LIMIT: u32 = 12;
+
 pub(super) fn load(
     source: &EnvironmentSource,
     environment: Environment,
 ) -> Result<PostgresConfig, ConfigError> {
+    // Keep accepting legacy values (API 30, workers 20) without exceeding
+    // the budget on deployments that still supply those environment variables.
+    let max_connections = match source.value("POSTGRES_POOL_MAX")?.as_deref() {
+        None | Some("") => MAIN_POOL_LIMIT,
+        Some(value) => (integer(value, "POSTGRES_POOL_MAX", 1, 200)? as u32).min(MAIN_POOL_LIMIT),
+    };
     let postgres = PostgresConfig {
         host: source.required("POSTGRES_HOST")?,
         port: integer(
@@ -21,12 +31,7 @@ pub(super) fn load(
             "require" | "verify-ca" | "verify-full" => true,
             _ => return Err(ConfigError::invalid("POSTGRES_SSLMODE")),
         },
-        max_connections: integer(
-            &source.or("POSTGRES_POOL_MAX", "20")?,
-            "POSTGRES_POOL_MAX",
-            1,
-            200,
-        )? as u32,
+        max_connections,
         connect_timeout: duration(
             &source.or("POSTGRES_CONNECT_TIMEOUT", "5s")?,
             "POSTGRES_CONNECT_TIMEOUT",

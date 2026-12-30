@@ -1,4 +1,5 @@
 //! Exercise the real assembly, with only disposable PostgreSQL state and a local storage probe.
+mod budget;
 mod permissions;
 
 use super::ApiResources;
@@ -124,8 +125,7 @@ async fn request(
     response
 }
 
-#[tokio::test]
-async fn assembled_routes() {
+async fn local_fixture() -> (AppConfig, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let config = test_config(format!("http://{}", listener.local_addr().unwrap()));
     let storage = tokio::spawn(async move {
@@ -136,6 +136,12 @@ async fn assembled_routes() {
         .await
         .unwrap()
     });
+    (config, storage)
+}
+
+#[tokio::test]
+async fn assembled_routes() {
+    let (config, storage) = local_fixture().await;
     let resources = ApiResources::connect(&config).await.unwrap();
     let app = resources.router(&config).unwrap();
     permissions::google_notification(&app).await;

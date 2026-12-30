@@ -135,6 +135,22 @@ jetable. Il compare le statut, le code JSON et les en-têtes de chaque opératio
 puis vérifie `HEAD` et les méthodes annoncées par `Allow`. Pour toute nouvelle route,
 mettre à jour la matrice avec le contrat et fournir un exemple adapté si nécessaire.
 
+Pour vérifier le [budget des trois API](../docs/database/database.md#dimensionner-postgresql-avant-réplication)
+avec le même migrateur, lancer les deux contrôles suivants.
+
+```bash
+python3 scripts/check-postgres-budget.py
+python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --test postgres_budget
+```
+
+Le premier calcule les plafonds. Le second fait partie de la suite PostgreSQL complète.
+Il assemble trois routeurs indépendants, occupe les pools principaux et maintient 16 verrous
+d’activité sur des identifiants fictifs. Il ouvre les connexions des rôles outbox, maintenance,
+synchronisation et migration, et simule l’enrôlement administrateur et cinq clients supplémentaires.
+Il vérifie 85 sessions dans `pg_stat_activity` pour 97 places ordinaires, puis libère une connexion
+par API et attend trois réponses 200 simultanées sur `/health/ready`.
+Les traitements des jobs et la charge HTTP réelle ne sont pas reproduits.
+
 Pour cibler des suites sur un schéma neuf :
 
 ```bash

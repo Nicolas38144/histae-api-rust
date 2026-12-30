@@ -33,10 +33,19 @@ for key in $(grep -hoE '\$\{[A-Z_0-9]+:\?' compose*.yaml | cut -d'{' -f2 | cut -
 done > "$HISTAE_ENV_FILE"
 export HISTAE_ALERT_WEBHOOK_FILE="$work/webhook"
 printf 'http://127.0.0.1:8080/alerts\n' > "$HISTAE_ALERT_WEBHOOK_FILE"
+# Check defaults independently of overrides in the caller's shell.
+unset POSTGRES_POOL_MAX HISTAE_API_POSTGRES_POOL_MAX
+python3 scripts/check-postgres-budget.py
+if python3 scripts/check-postgres-budget.py --api 4 >/dev/null; then
+  echo 'Expected the four-API rollout to exceed the PostgreSQL budget.' >&2
+  exit 1
+fi
 for mode in dev production; do
   files=(-f compose.yaml -f "compose.$mode.yaml")
   if [[ $mode == production ]]; then files+=(-f compose.production-observability.yaml); fi
-  docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" config --quiet
+  docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" --profile jobs config --format json |
+    jq -e '.services | [.api, ."outbox-worker", .maintenance] |
+      all(. != null and (.environment.POSTGRES_POOL_MAX // "12") == "12")' >/dev/null
   docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" -f compose.alert-webhook.yaml config --quiet
 done
 printf 'test-only' > "$work/metrics"

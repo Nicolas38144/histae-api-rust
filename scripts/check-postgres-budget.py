@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Check configured peak connections, including concurrent jobs. No database access."""
+"""Model peak connections including concurrent jobs. No database or .env access.
+Supply effective pool sizes to model earlier releases. Count additional clients with --other.
+"""
 import argparse
 from pathlib import Path
 import re
@@ -14,12 +16,12 @@ def setting(name):
     return int(value[1])
 
 
-parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--api", type=int, default=1, help="Peak simultaneous replicas including rollout")
-parser.add_argument("--api-pool", type=int, default=30, help="HISTAE_API_POSTGRES_POOL_MAX")
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+parser.add_argument("--api", type=int, default=3, help="Peak simultaneous replicas including rollout")
+parser.add_argument("--api-pool", type=int, default=12, help="Effective main pool per API")
 parser.add_argument("--outbox", type=int, default=1)
 parser.add_argument("--maintenance", type=int, default=1)
-parser.add_argument("--worker-pool", type=int, default=20, help="POSTGRES_POOL_MAX for both workers")
+parser.add_argument("--worker-pool", type=int, default=12, help="Effective main pool per worker")
 parser.add_argument("--other", type=int, default=5, help="Additional ordinary clients, monitoring and margin")
 args = parser.parse_args()
 if min(vars(args).values()) < 0 or not 1 <= args.api_pool <= 200 or not 1 <= args.worker_pool <= 200:

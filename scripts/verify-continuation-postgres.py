@@ -27,7 +27,11 @@ ADMIN_TESTS = ("sms_safety_postgres", "outbox_postgres", "postgres_compatibility
 # This target also contains a separate S3 integration test.
 POSTGRES_FILTERS = {"media_integration": "postgres_protocol_preserves_replay_replacement_and_consumption"}
 
-ALL_TESTS = ("assembled_routes",) + TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS)
+LIB_TESTS = {
+    "assembled_routes": "app::api::contract::assembled_routes",
+    "postgres_budget": "app::api::contract::budget::three_api_instances",
+}
+ALL_TESTS = tuple(LIB_TESTS) + TESTS + ADMIN_TESTS + tuple(POSTGRES_FILTERS)
 
 
 class VerificationError(RuntimeError):
@@ -270,17 +274,22 @@ def main():
             owner_sql("""INSERT INTO legal_publication(consent_type,document_version,require_explicit) VALUES
                 ('terms_of_service_acceptance','terms-v1',false), ('privacy_notice_acknowledgement','privacy-v1',false),
                 ('sensitive_data_consent','sensitive-v1',false), ('location_consent','location-v1',false)""")
-            if "assembled_routes" in selected:
+            for suite, test_name in LIB_TESTS.items():
+                if suite not in selected:
+                    continue
+                test_environment = environment.copy()
+                if suite == "postgres_budget":
+                    test_environment["HISTAE_TEST_MIGRATE_PASSWORD"] = migrate_password
                 result = subprocess.run(
                     ["cargo", "test", "--locked", "--features", "postgres-integration",
-                     "--lib", "app::api::contract::assembled_routes", "--", "--exact"],
-                    cwd=ROOT, env=environment,
+                     "--lib", test_name, "--", "--exact"],
+                    cwd=ROOT, env=test_environment,
                     text=True, stdout=subprocess.PIPE,
                 )
                 print(result.stdout, end="", flush=True)
                 # A renamed or filtered-out Rust test also exits with success.
                 if result.returncode or "test result: ok. 1 passed;" not in result.stdout:
-                    raise VerificationError("Assembled HTTP route contract failed")
+                    raise VerificationError(f"PostgreSQL library test failed: {suite}")
             for administrator_fixture in (False, True):
                 group = ADMIN_TESTS if administrator_fixture else TESTS
                 targets = [target for target in selected if target in group]

@@ -1,8 +1,18 @@
 # Feuille de route — API Rust
 
-Point du 29 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
-Cette reprise part de `f8949e6249241bc332c17151eee928b5f8c87198`. Les changements STAT
-restent **non commités**. Aucun déploiement ni test sur des services de production.
+Point du 30 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
+Le lot STAT est intégré dans `215b456`. La correction complémentaire du budget PostgreSQL
+part de cette révision. Aucun déploiement ni test sur des services de production.
+
+## Budget PostgreSQL pour trois API
+
+- [x] **Plafonds.** [Rust](src/config/database.rs) limite les pools principaux à 12 connexions, y compris avec les anciennes valeurs 30 et 20. Les valeurs plus basses sont conservées. Compose est aligné. Le fichier `.env` et les limites serveur restent inchangés.
+- [x] **Capacité.** Une, deux ou trois API demandent respectivement 53, 69 ou **85 connexions sur 97 ordinaires**. Le [budget](docs/database/database.md#dimensionner-postgresql-avant-réplication) inclut un worker outbox, une maintenance, les verrous, les tâches ponctuelles et cinq clients supplémentaires. Il reste 12 places ordinaires à trois API, en plus des trois réservées au superutilisateur.
+- [x] **Test isolé.** Le [scénario PostgreSQL](src/app/api/contract/budget.rs) intégré à la suite locale confirme 85 sessions simultanées dans `pg_stat_activity`, dont 16 sessions de verrous. Après restitution d’une connexion par API, les trois routeurs indépendants répondent 200 à `/health/ready`.
+- [x] **Remplacement.** Le [calculateur](scripts/check-postgres-budget.py) accepte 97 places et refuse 98. Quatre API en demanderaient 101. Actualiser les workers et la première API avant de répliquer, puis limiter à trois le nombre d’API simultanées pendant les mises à jour.
+- [x] **Local le 29 décembre 2026, Debian 13 et Rust 1.100.0.** Formatage, compilation avec et sans fonctionnalités par défaut, Clippy général et strict, 440 tests Rust, configurations Compose, quatre tests Valkey et un test RustFS réussis.
+- [x] **PostgreSQL/PostGIS jetable le 30 décembre 2026.** Les 124 tests passent, dont les 170 routes assemblées et le budget des trois API. Un premier échec du rejeu d’un « J’aime » ne s’est reproduit ni sur les 12 tests de découverte isolés ni sur la suite complète. Cause indéterminée.
+- [ ] **Recette ultérieure.** Mesurer les temps d’attente des pools, la latence et les erreurs sous trafic représentatif avec trois instances. Le test local vérifie le nombre de connexions et la réutilisation des pools.
 
 ## Audit correctif STAT
 
@@ -16,7 +26,7 @@ les tests et les limites pour chaque constat. « Validé » correspond au périm
 | STAT-03 | FAUX POSITIF | Les trois dépôts clients sont publics au 29 décembre. Contrôle des SHA après récupération. [Procédure GitHub App](docs/deployment/integration.md#accès-aux-contrats-interprojets) si leur visibilité change. |
 | STAT-04 | CORRIGÉ ET VALIDÉ | 22 déclarations dans 3 workflows, 7 actions épinglées à des commits officiels vérifiés. Actionlint réussi. |
 | STAT-05 | CORRIGÉ ET VALIDÉ | Préparation autonome et assistée bornée à 45 s par défaut. Téléchargement séparé. Annulation et retour de la connexion vérifiés. |
-| STAT-06 | CORRIGÉ ET VALIDÉ | Budget calculé avec 97 places ordinaires. Pour une, deux et trois API, estimation de 87, 121 et 155 places avec les hypothèses du [guide](docs/database/database.md#dimensionner-postgresql-avant-réplication). Ne pas répliquer avec les plafonds actuels. |
+| STAT-06 | CORRIGÉ ET VALIDÉ | [Trois API](#budget-postgresql-pour-trois-api) dans le budget PostgreSQL. Pic mesuré de 85 connexions sur 97 ordinaires. |
 | STAT-07 | PARTIELLEMENT CORRIGÉ | Refus 503, reprise, envoi et résolution vérifiés sur relais fictif. Permanence humaine et sonde indépendante à raccorder. |
 | STAT-08 | CORRIGÉ ET VALIDÉ | Preuves locales et CI reliées à leurs révisions. Recette et livraison rouvertes faute de preuve sur le lot final. |
 | STAT-09 | PARTIELLEMENT CORRIGÉ | WebP portable facultatif testé. `DATA_EXPORT_INCLUDE_PHOTO=false` par défaut en attente de décision produit et de recette mobile. |

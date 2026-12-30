@@ -273,8 +273,10 @@ Une panne Valkey entraîne un `503` sur les routes qui appliquent un quota.
 ## Pool PostgreSQL sous pression
 
 Contrôler connexions actives/attente, transactions longues, verrous, durée des requêtes et processus concurrents.
-Le pool d’activité de compte ajoute jusqu’à quatre sessions par processus. Corriger d’abord les transactions ou la
-concurrence ; augmenter `POSTGRES_POOL_MAX` sans vérifier la capacité serveur peut aggraver la panne.
+La métrique `histae_postgres_pool_max_connections` indique le plafond principal effectif de l’API
+(12 au maximum). Chaque API et chaque worker outbox ajoutent quatre sessions de verrous.
+Corriger les transactions longues et vérifier le [budget global](../database/database.md#dimensionner-postgresql-avant-réplication)
+avant de modifier la concurrence ou les effectifs.
 
 <a id="sweego"></a>
 

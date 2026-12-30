@@ -149,7 +149,7 @@ services:
       DATA_EXPORT_SPOOL_DIR: /var/lib/histae-exports
       DATA_EXPORT_PREPARE_TIMEOUT: ${DATA_EXPORT_PREPARE_TIMEOUT:-45s}
       DATA_EXPORT_INCLUDE_PHOTO: ${DATA_EXPORT_INCLUDE_PHOTO:-false}
-      POSTGRES_POOL_MAX: ${HISTAE_API_POSTGRES_POOL_MAX:-30}
+      POSTGRES_POOL_MAX: ${HISTAE_API_POSTGRES_POOL_MAX:-12}
     volumes:
       - photo-codec-socket:/run/histae-photo-codec:ro
       - data-export-spool:/var/lib/histae-exports

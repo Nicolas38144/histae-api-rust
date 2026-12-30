@@ -78,44 +78,60 @@ Le log `postgres_migration_completed` indique `processed_count=1` à l’initial
 
 ## Connexions et droits
 
-Le pool SQLx est borné par `POSTGRES_POOL_MAX`, avec des timeouts de connexion, requête et transaction inactive.
-Dans Compose, le service API reçoit `HISTAE_API_POSTGRES_POOL_MAX` (30 par défaut) comme valeur de
-`POSTGRES_POOL_MAX`. Cette variable permet de régler le pool API indépendamment des autres processus.
-L’API et chaque worker outbox ont en plus un pool de quatre sessions de verrous d’activité chacun.
+Les connexions SQLx ont des délais de connexion, de requête et de transaction inactive.
+[La configuration Rust](../../src/config/database.rs) limite chaque pool principal à 12 connexions,
+en natif comme sous Compose. Une valeur de `POSTGRES_POOL_MAX` entre 1 et 11 réduit le plafond.
+Une valeur absente ou vide donne 12. Les anciennes valeurs de 13 à 200 restent acceptées et
+sont ramenées à 12. Toute valeur non numérique ou hors de la plage 1 à 200 est refusée.
+Compose transmet `HISTAE_API_POSTGRES_POOL_MAX` à l’API sous le nom `POSTGRES_POOL_MAX`.
+Les workers utilisent directement `POSTGRES_POOL_MAX`.
 
 ### Dimensionner PostgreSQL avant réplication
 
 Le [serveur](../../docker/postgres/postgresql.conf) a 100 places dont trois réservées au superutilisateur.
-Le budget ordinaire est donc de 97. Les pools SQLx ouvrent les connexions à la demande.
-Prendre comme hypothèse haute le cumul de leurs plafonds, y compris les instances en cours de remplacement.
+Les pools ouvrent leurs connexions à la demande. Pour rester dans les 97 places ordinaires,
+additionner leurs plafonds sur **tous les processus simultanés**, remplacements compris.
 
-| Processus | Plafond dans Compose | Détail |
+| Processus | Plafond par exemplaire | Détail |
 | --- | ---: | --- |
-| API | 34 | 30 + 4 de verrous |
-| Outbox | 24 | 20 + 4 de verrous |
-| Maintenance | 20 | Pool principal partagé entre les tâches |
+| API | 16 | 12 + 4 de verrous |
+| Outbox | 16 | 12 + 4 de verrous |
+| Maintenance | 12 | Pool principal partagé entre les tâches |
 | Synchronisation téléphonique | 2 | Borne interne |
 | Migration | 1 | Le pool DDL se ferme avant l’initialisation de la clé |
 | Enrôlement administrateur | 1 | Une opération séquentielle |
-| Autres clients | 5 | Hypothèse de planification pour les sessions d’exploitation, sondes et imprévus |
+| Autres clients | 5 | Hypothèse pour les sessions d’exploitation, sondes et imprévus |
 
 Avec un exemplaire de chaque tâche auxiliaire et cinq places pour les autres clients,
-une API demande 87 places, deux en demandent 121 et trois en demandent 155.
-Seule une API tient dans ce budget par défaut. Les deux exemples suivants plafonnent respectivement
-le total à 93 et 95. Ils supposent des répliques identiques et aucun processus supplémentaire.
+le pic vaut `16 × nombre d’API + 37`.
+
+| API simultanées | Pic ordinaire | Places libres sur 97 |
+| ---: | ---: | ---: |
+| 1 | 53 | 44 |
+| 2 | 69 | 28 |
+| 3 | 85 | 12 |
+| 4 | 101 | Dépassement de 4 |
 
 ```sh
-python3 scripts/check-postgres-budget.py --api 2 --api-pool 16
-python3 scripts/check-postgres-budget.py --api 3 --api-pool 10
+# Trois API par défaut
+python3 scripts/check-postgres-budget.py
+# Exemple avec deux API, huit autres clients et des pools réduits
+python3 scripts/check-postgres-budget.py --api 2 --api-pool 10 --worker-pool 8 --other 8
 ```
 
-Reporter la valeur de `--api-pool` dans `HISTAE_API_POSTGRES_POOL_MAX`. Spécifier
-`--worker-pool` pour une valeur personnalisée de `POSTGRES_POOL_MAX`, `--outbox`,
-`--maintenance` et `--other` pour les autres effectifs. Le calcul ne lit aucun secret ni
-configuration active. Contrôler `SHOW max_connections`, `SHOW superuser_reserved_connections`
-et `SHOW reserved_connections` sur la base de recette avant de s’y fier. Un dépassement
-renvoie le code 1. Tester en recette les attentes des pools, les verrous, les latences et
-les erreurs avant d’adopter un plafond réduit. Prévoir aussi l’espace des exports par instance.
+Le calculateur lit le fichier serveur du dépôt, sans accès à la base ni au fichier `.env`.
+Un dépassement renvoie le code 1. Les options `--api-pool` et `--worker-pool` simulent des
+plafonds **effectifs**, même ceux d’anciens binaires. Ajuster `--outbox`, `--maintenance`
+et `--other` aux effectifs réels. Vérifier les paramètres `max_connections`,
+`superuser_reserved_connections` et `reserved_connections` si la base diffère du serveur fourni.
+
+**Mise à niveau.** Actualiser les workers et remplacer la première API avant de passer à trois.
+Une ancienne API à 34 connexions et deux nouvelles à 16 demanderaient encore 103 places avec
+les nouveaux workers. Vérifier la métrique `histae_postgres_pool_max_connections` sur chaque API.
+À trois instances, attendre la fermeture des pools d’une instance avant de démarrer sa remplaçante.
+Compter aussi toute API de charge partageant la base. Le [test local](../../tests/README.md#postgresql-isolé)
+vérifie la capacité en connexions. Mesurer séparément en recette les attentes des pools, les
+latences, les erreurs, les verrous et l’espace des exports par instance.
 
 Les verrous advisory exigent des sessions PostgreSQL stables : un pooler en mode transaction ne peut pas
 remplacer directement cette connexion de session.
