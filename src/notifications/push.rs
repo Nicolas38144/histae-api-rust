@@ -172,7 +172,7 @@ struct PushInner {
 }
 
 struct AccessToken {
-    value: String,
+    value: Arc<str>,
     expires_at: OffsetDateTime,
 }
 
@@ -254,12 +254,22 @@ impl PushService {
             return Ok(PushOutcome::Unregistered);
         }
         if response.status == StatusCode::UNAUTHORIZED.as_u16() {
-            *self.inner.access_token.lock().await = None;
+            self.invalidate_token(&access_token).await;
         }
         Err(PushDeliveryError)
     }
 
-    async fn google_access_token(&self) -> Result<String, PushDeliveryError> {
+    async fn invalidate_token(&self, rejected: &Arc<str>) {
+        let mut cache = self.inner.access_token.lock().await;
+        if cache
+            .as_ref()
+            .is_some_and(|token| Arc::ptr_eq(&token.value, rejected))
+        {
+            *cache = None;
+        }
+    }
+
+    async fn google_access_token(&self) -> Result<Arc<str>, PushDeliveryError> {
         let mut cache = self.inner.access_token.lock().await;
         let now = self.inner.clock.now();
         if let Some(token) = cache.as_ref()
@@ -289,12 +299,12 @@ impl PushService {
             return Err(PushDeliveryError);
         }
         let body = response.body.ok_or(PushDeliveryError)?;
-        let value = body
+        let value: Arc<str> = body
             .get("access_token")
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
             .ok_or(PushDeliveryError)?
-            .to_owned();
+            .into();
         let expires_in = body
             .get("expires_in")
             .and_then(Value::as_i64)
@@ -820,6 +830,7 @@ mod tests {
             Arc::new(Signer),
             Arc::new(FixedClock(OffsetDateTime::now_utc())),
         );
+        let first = service.google_access_token().await.expect("first token");
         assert_eq!(
             service
                 .send(fixture_message(
@@ -836,6 +847,14 @@ mod tests {
             ))
             .await
             .unwrap_or_else(|_| unreachable!());
+        // A second response from the first generation arrives after refresh.
+        let current = service
+            .google_access_token()
+            .await
+            .expect("refreshed token");
+        service.invalidate_token(&first).await;
+        let retained = service.google_access_token().await.expect("cached token");
+        assert!(Arc::ptr_eq(&current, &retained));
         assert_eq!(
             transport
                 .forms

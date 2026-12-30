@@ -165,6 +165,7 @@ pub struct OutboxWorker {
     config: OutboxWorkerConfig,
     worker_id: Uuid,
     last_purge_at: Option<OffsetDateTime>,
+    purge_remaining: bool,
     last_status_at: Option<OffsetDateTime>,
 }
 
@@ -182,6 +183,7 @@ impl OutboxWorker {
             config,
             worker_id: crate::shared::id::v4()?,
             last_purge_at: None,
+            purge_remaining: false,
             last_status_at: None,
         })
     }
@@ -251,9 +253,10 @@ impl OutboxWorker {
             let purge = self.purge_resolved(cutoff).await?;
             result.purged = purge.purged;
             result.purge_batches = purge.batches;
-            result.work_remaining |= purge.work_remaining;
+            self.purge_remaining = purge.work_remaining;
             self.last_purge_at = Some(now);
         }
+        result.work_remaining |= self.purge_remaining;
         Ok(result)
     }
 
@@ -361,20 +364,17 @@ enum ProcessResult {
 async fn process_event(
     store: Arc<dyn OutboxStore>,
     dispatcher: Arc<dyn OutboxDispatcher>,
-    event: OutboxEvent,
+    mut event: OutboxEvent,
     worker_id: Uuid,
     max_attempts: u16,
     max_retry_delay: Duration,
     lease: Duration,
 ) -> Result<ProcessResult, DatabaseError> {
+    if !store.start_attempt(event.id, worker_id).await? {
+        return Ok(ProcessResult::NoChange);
+    }
+    event.attempts = event.attempts.saturating_add(1).min(100);
     let operation: Result<ProcessResult, DispatchFailure> = async {
-        let renewed = store
-            .renew_claim(event.id, worker_id)
-            .await
-            .map_err(|_| DispatchFailure::transient("handler_failed"))?;
-        if !renewed {
-            return Ok(ProcessResult::NoChange);
-        }
         let dispatch = dispatcher.dispatch(&event, worker_id);
         tokio::pin!(dispatch);
         let interval = lease
@@ -551,6 +551,10 @@ mod tests {
             })
         }
 
+        fn start_attempt(&self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'_, bool> {
+            self.renew_claim(event_id, worker_id)
+        }
+
         fn renew_claim<'a>(&'a self, _event_id: Uuid, _worker_id: Uuid) -> OutboxFuture<'a, bool> {
             Box::pin(async move { Ok(self.renew.load(Ordering::SeqCst)) })
         }
@@ -686,7 +690,7 @@ mod tests {
             aggregate_id: Uuid::new_v4(),
             payload: serde_json::Map::new(),
             status: OutboxStatus::Processing,
-            attempts: 1,
+            attempts: 0,
         }
     }
 
@@ -926,14 +930,24 @@ mod tests {
         *store.purge.lock().expect("test mutex should be healthy") = VecDeque::from([500, 500]);
         let mut worker_config = config();
         worker_config.purge_max_batches = 2;
-        let result = worker(
+        let mut worker = worker(
             store,
             Arc::new(FakeDispatcher::new(FakeDispatch::Complete)),
             worker_config,
-        )
-        .run_once(OffsetDateTime::now_utc())
-        .await
-        .expect("fake store should succeed");
+        );
+        let now = OffsetDateTime::now_utc();
+        let result = worker.run_once(now).await.expect("first purge");
+        let later = worker
+            .run_once(now + SignedDuration::minutes(16))
+            .await
+            .expect("ordinary poll");
+        assert!(later.work_remaining);
+        assert_eq!(later.purge_batches, 0);
+        let cleared = worker
+            .run_once(now + SignedDuration::hours(1))
+            .await
+            .expect("second purge");
+        assert!(!cleared.work_remaining);
         assert_eq!(result.purged, 1_000);
         assert_eq!(result.purge_batches, 2);
         assert!(result.work_remaining);

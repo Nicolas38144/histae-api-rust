@@ -335,7 +335,9 @@ Exemple de réponse (URL illustrative) :
 }
 ```
 
-**Rejouer.** Pendant 24 heures, garder la même clé et les mêmes nom/MIME/octets : pas de nouvelle conversion ni écriture objet. Contenu différent : `409 idempotency_key_conflict` ; résultat remplacé/supprimé : `409 idempotency_key_consumed` ; traitement actif : `409 photo_update_in_progress`. L’URL signée expire après 60 secondes et impose `Cache-Control: private, no-store`, y compris pour les anciens objets ; ce n’est pas un identifiant durable. Recharger la ressource autorisée pour obtenir une nouvelle URL.
+**Rejouer.** Après publication, la même clé et les mêmes nom, type MIME et octets permettent de récupérer le résultat pendant 24 heures sans nouvelle conversion ni écriture objet. Contenu différent : `409 idempotency_key_conflict` ; résultat remplacé/supprimé : `409 idempotency_key_consumed` ; traitement actif : `409 photo_update_in_progress`. L’URL signée expire après 60 secondes et impose `Cache-Control: private, no-store`, y compris pour les anciens objets ; ce n’est pas un identifiant durable. Recharger la ressource autorisée pour obtenir une nouvelle URL.
+
+**Après une erreur de stockage.** Si le stockage ne confirme pas l’écriture, l’API renvoie `503 photo_storage_unavailable`. Renvoyer le même fichier avec la même clé. La conversion et l’écriture peuvent recommencer sur un objet distinct. La photo précédente reste visible jusqu’à publication. Si seule la signature de l’URL a échoué après publication, le nouvel essai récupère le résultat existant.
 
 **Délai de réponse.** L’API rend un `503 photo_processing_unavailable` avec `Retry-After: 5` si la requête atteint 12 secondes, lecture du corps comprise. Un traitement déjà admis peut se terminer après ce délai. Relire le profil ou renvoyer le même fichier avec la même clé d’idempotence. Une photo réellement invalide reste un `400 invalid_photo`.
 

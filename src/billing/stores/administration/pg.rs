@@ -15,14 +15,7 @@ use crate::{
 use sqlx::Row;
 use uuid::Uuid;
 
-const SOURCES_SQL: &str = r#"
-SELECT provider, count(*) AS subscriptions, count(DISTINCT user_id) FILTER(WHERE
-starts_at<=clock_timestamp() AND expires_at>clock_timestamp() AND (status IN ('active',
-'grace_period') OR (provider='google_play' AND status='canceled'))) AS active_accounts,
-count(*) FILTER(WHERE NOT acknowledged AND user_id IS NOT NULL) AS unacknowledged,
-max(verified_at) AS last_verified_at FROM billing_store_subscription GROUP BY provider
-ORDER BY provider
-"#;
+const SOURCES_SQL: &str = include_str!("sources.sql");
 
 const RECENT_SQL: &str = r#"
 SELECT user_id, provider, billing_period, status, expires_at, auto_renew, verified_at FROM

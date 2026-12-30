@@ -29,6 +29,33 @@ pub struct PgPhotoRepository {
 }
 
 impl PgPhotoRepository {
+    fn delete_pending(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, bool> {
+        Box::pin(async move {
+            self.database
+                .transaction(|connection| {
+                    Box::pin(async move {
+                        sqlx::query(
+                            "UPDATE photo_upload_request SET status = 'consumed', photo_id = NULL,
+                     updated_at = clock_timestamp() WHERE photo_id = $1",
+                        )
+                        .bind(photo_id)
+                        .execute(&mut *connection)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                        let result = sqlx::query(
+                            "DELETE FROM user_photo WHERE id = $1 AND status = 'deleting'",
+                        )
+                        .bind(photo_id)
+                        .execute(&mut *connection)
+                        .await
+                        .map_err(map_sqlx_error)?;
+                        Ok(result.rows_affected() == 1)
+                    })
+                })
+                .await
+        })
+    }
+
     pub fn new(database: Database, outbox: PgOutboxRepository) -> Self {
         Self { database, outbox }
     }
@@ -76,11 +103,17 @@ impl PhotoStore for PgPhotoRepository {
                 sqlx::query(
                     "INSERT INTO photo_upload_request
                      (user_id, idempotency_key, request_sha256, photo_id, status, created_at, updated_at, expires_at)
-                     VALUES ($1, $2, $3, $4, 'processing', $5, $5, $6)",
+                     VALUES ($1, $2, $3, $4, 'processing', $5, $5, $6)
+                     ON CONFLICT (user_id, idempotency_key) DO UPDATE
+                     SET status='processing', photo_id=EXCLUDED.photo_id, updated_at=EXCLUDED.updated_at,
+                         expires_at=EXCLUDED.expires_at
+                     WHERE photo_upload_request.status='retryable'
+                       AND photo_upload_request.request_sha256=EXCLUDED.request_sha256
+                     RETURNING photo_id",
                 )
                 .bind(photo.actor.user_id).bind(photo.idempotency_key).bind(photo.request_sha256.as_slice())
                 .bind(photo.id).bind(photo.created_at).bind(photo.expires_at)
-                .execute(&mut *connection).await.map_err(map_sqlx_error)?;
+                .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
                 Ok(CreationResult::Created)
             })).await
         })
@@ -255,27 +288,26 @@ impl PhotoStore for PgPhotoRepository {
     }
 
     fn complete_deletion(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, ()> {
+        Box::pin(async move { self.delete_pending(photo_id).await.map(|_| ()) })
+    }
+
+    fn fail_upload(&self, photo_id: Uuid, user_id: Uuid) -> PhotoStoreFuture<'_, ()> {
         Box::pin(async move {
-            self.database
-                .transaction(|connection| {
-                    Box::pin(async move {
-                        sqlx::query(
-                            "UPDATE photo_upload_request SET status = 'consumed', photo_id = NULL,
-                     updated_at = clock_timestamp() WHERE photo_id = $1",
-                        )
-                        .bind(photo_id)
-                        .execute(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        sqlx::query("DELETE FROM user_photo WHERE id = $1 AND status = 'deleting'")
-                            .bind(photo_id)
-                            .execute(&mut *connection)
-                            .await
-                            .map_err(map_sqlx_error)?;
-                        Ok(())
-                    })
-                })
-                .await
+            // A timed-out PUT can still reach storage. Keep its unique object
+            // key for delayed cleanup, detached from subsequent attempts.
+            self.database.transaction(|connection| Box::pin(async move {
+                let failed = sqlx::query(
+                    "UPDATE user_photo SET status='deleting', updated_at=clock_timestamp()
+                     WHERE id=$1 AND user_id=$2 AND status='processing'",
+                ).bind(photo_id).bind(user_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
+                if failed.rows_affected() == 1 {
+                    sqlx::query(
+                        "UPDATE photo_upload_request SET status='retryable', photo_id=NULL,
+                         updated_at=clock_timestamp() WHERE photo_id=$1 AND user_id=$2 AND status='processing'",
+                    ).bind(photo_id).bind(user_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
+                }
+                Ok(())
+            })).await
         })
     }
 
@@ -303,7 +335,7 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
         Box::pin(async move {
             let result = sqlx::query(
                 "DELETE FROM photo_upload_request
-                 WHERE (user_id, idempotency_key) IN (
+                 WHERE expires_at <= $1 AND (user_id, idempotency_key) IN (
                    SELECT user_id, idempotency_key FROM photo_upload_request
                    WHERE expires_at <= $1
                    ORDER BY expires_at, user_id, idempotency_key LIMIT $2
@@ -359,8 +391,27 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
         })
     }
 
-    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, ()> {
-        self.complete_deletion(photo_id)
+    fn renew_cleanup(
+        &self,
+        photo_id: Uuid,
+        claimed_at: time::OffsetDateTime,
+    ) -> PhotoMaintenanceFuture<'_, bool> {
+        Box::pin(async move {
+            let result = sqlx::query(
+                "UPDATE user_photo SET updated_at=clock_timestamp()
+                 WHERE id=$1 AND status='deleting' AND updated_at=$2",
+            )
+            .bind(photo_id)
+            .bind(claimed_at)
+            .execute(self.database.acquire().await?.as_mut())
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(result.rows_affected() == 1)
+        })
+    }
+
+    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, bool> {
+        self.delete_pending(photo_id)
     }
 }
 
@@ -399,6 +450,9 @@ fn existing_result(
     };
     if hash.as_slice() != photo.request_sha256 {
         return Ok(Some(CreationResult::IdempotencyConflict));
+    }
+    if request_status == "retryable" {
+        return Ok(None);
     }
     if request_status == "processing" {
         return Ok(Some(CreationResult::UpdateInProgress));

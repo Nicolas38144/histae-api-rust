@@ -48,7 +48,12 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
         S3ObjectStorage::new(&config.object_storage)
             .map_err(|_| "object_storage_invalid_configuration")?,
     );
-    let outbox = Arc::new(PgOutboxRepository::new(database.clone()));
+    let outbox = Arc::new(
+        PgOutboxRepository::new(database.clone()).with_store_availability(
+            config.store_billing.apple_enabled,
+            config.store_billing.google_enabled,
+        ),
+    );
     let otp_requests = Arc::new(PgOtpRequestStore::new(database.clone()));
     crate::identity::mobile::phone_blocklist::pg::check_key(&database, &config.phone.hash_key)
         .await

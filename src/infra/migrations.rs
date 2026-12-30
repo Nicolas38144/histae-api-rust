@@ -90,6 +90,7 @@ async fn apply_locked(
         (12, LEGAL_CONTENT.as_str()),
         (13, include_str!("../../db/013_legal_dashboard.sql")),
         (14, include_str!("../../db/014_maintenance.sql")),
+        (15, include_str!("../../db/015_retention_and_uploads.sql")),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(
@@ -294,6 +295,8 @@ pub(super) async fn verify_current_schema(
           AND tgrelid='public.user_profile'::regclass AND tgfoid=to_regprocedure('public.fct_keep_sex_lock()'))
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.user_profile'::regclass
           AND attname='identity_revision' AND attnotnull AND NOT attisdropped)
+       AND EXISTS(SELECT FROM pg_constraint WHERE conrelid='public.photo_upload_request'::regclass
+          AND conname='photo_upload_request_status_check' AND pg_get_constraintdef(oid) LIKE '%retryable%')
        AND to_regprocedure('public.fct_schedule_store_reconciliation(boolean,boolean)') IS NOT NULL
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.maintenance_job_status'::regclass
           AND attname='failed_count' AND attnotnull AND NOT attisdropped)

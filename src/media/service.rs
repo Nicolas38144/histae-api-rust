@@ -193,6 +193,7 @@ impl PhotoService {
             .is_err()
         {
             tracing::warn!(event_code = "photo_storage_failed", operation = "upload");
+            self.store.fail_upload(photo_id, user_id).await?;
             return Err(PhotoError::StorageUnavailable);
         }
         if !self.store.activate(photo_id, actor).await? {

@@ -14,11 +14,26 @@ use super::store::{OutboxFuture, OutboxStore};
 #[derive(Clone)]
 pub struct PgOutboxRepository {
     database: Database,
+    disabled_stores: Vec<&'static str>,
 }
 
 impl PgOutboxRepository {
     pub fn new(database: Database) -> Self {
-        Self { database }
+        Self {
+            database,
+            disabled_stores: Vec::new(),
+        }
+    }
+
+    pub fn with_store_availability(mut self, apple: bool, google: bool) -> Self {
+        self.disabled_stores.clear();
+        if !apple {
+            self.disabled_stores.push("app_store");
+        }
+        if !google {
+            self.disabled_stores.push("google_play");
+        }
+        self
     }
 
     pub async fn enqueue(
@@ -79,12 +94,20 @@ impl PgOutboxRepository {
                  WHERE status IN ('pending', 'processing')
                    AND ((status = 'pending' AND available_at <= $2)
                     OR (status = 'processing' AND locked_at <= $3))
+                   AND (cardinality($5::text[]) = 0 OR CASE
+                     WHEN event_type = 'billing.store.notification' THEN NOT EXISTS (
+                       SELECT FROM billing_store_notification n WHERE n.id = outbox_event.aggregate_id
+                         AND n.processed_at IS NULL AND n.provider = ANY($5))
+                     WHEN event_type IN ('billing.store.reconcile','billing.store.acknowledge') THEN NOT EXISTS (
+                       SELECT FROM billing_store_subscription s WHERE s.id = outbox_event.aggregate_id
+                         AND s.user_id IS NOT NULL AND s.provider = ANY($5))
+                     ELSE true END)
                  ORDER BY available_at, created_at, id
                  FOR UPDATE SKIP LOCKED
                  LIMIT $4
              )
              UPDATE outbox_event AS event
-             SET status = 'processing', attempts = LEAST(event.attempts + 1, 100),
+             SET status = 'processing',
                  locked_at = $2, locked_by = $1
              FROM candidates
              WHERE event.id = candidates.id
@@ -95,6 +118,7 @@ impl PgOutboxRepository {
         .bind(window.now)
         .bind(window.stale_before)
         .bind(i64::from(limit))
+        .bind(&self.disabled_stores)
         .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
@@ -111,6 +135,21 @@ impl OutboxStore for PgOutboxRepository {
         limit: u32,
     ) -> OutboxFuture<'a, Vec<OutboxEvent>> {
         Box::pin(self.claim_batch_query(worker_id, window, limit))
+    }
+
+    fn start_attempt(&self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'_, bool> {
+        Box::pin(async move {
+            let result = sqlx::query(
+                "UPDATE outbox_event SET locked_at = clock_timestamp(), attempts = LEAST(attempts + 1, 100)
+                 WHERE id = $1 AND status = 'processing' AND locked_by = $2",
+            )
+            .bind(event_id)
+            .bind(worker_id)
+            .execute(self.database.acquire().await?.as_mut())
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(result.rows_affected() == 1)
+        })
     }
 
     fn renew_claim<'a>(&'a self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'a, bool> {
@@ -193,8 +232,10 @@ impl OutboxStore for PgOutboxRepository {
         Box::pin(async move {
             let result = sqlx::query(
                 "DELETE FROM outbox_event
-                 WHERE id IN (
-                     SELECT id FROM (
+                 WHERE ((status = 'completed' AND processed_at <= $1)
+                     OR (status = 'discarded' AND resolved_at <= $1))
+                   AND id IN (
+                     SELECT locked.id FROM (
                          (SELECT id, processed_at AS cleanup_at
                           FROM outbox_event
                           WHERE status = 'completed' AND processed_at <= $1
@@ -207,8 +248,9 @@ impl OutboxStore for PgOutboxRepository {
                           ORDER BY resolved_at, id
                           LIMIT $2)
                      ) AS candidates
-                     ORDER BY cleanup_at, id
-                     LIMIT $2
+                     JOIN outbox_event locked ON locked.id = candidates.id
+                     ORDER BY cleanup_at, locked.id
+                     LIMIT $2 FOR UPDATE OF locked SKIP LOCKED
                  )",
             )
             .bind(before)

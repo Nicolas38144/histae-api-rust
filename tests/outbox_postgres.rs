@@ -386,7 +386,38 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
         .await?;
     assert_eq!(reclaimed.len(), 1);
     assert_eq!(reclaimed[0].id, third.id);
-    assert_eq!(reclaimed[0].attempts, 2);
+    assert_eq!(reclaimed[0].attempts, 0);
+    assert!(!repository.start_attempt(third.id, first_worker).await?);
+    assert!(repository.start_attempt(third.id, second_worker).await?);
+    assert!(repository.renew_claim(third.id, second_worker).await?);
+    let attempts: i16 = sqlx::query_scalar("SELECT attempts FROM outbox_event WHERE id=$1")
+        .bind(third.id)
+        .fetch_one(&mut *connection)
+        .await?;
+    assert_eq!(attempts, 1);
+
+    // Requeue one old event while the other can be purged immediately.
+    sqlx::query("UPDATE outbox_event SET status='completed',processed_at='1960-01-01',locked_at=NULL,locked_by=NULL WHERE id IN ($1,$2)")
+        .bind(first[0].id).bind(second[0].id).execute(&mut *connection).await?;
+    let mut tx = connection.begin().await?;
+    sqlx::query("UPDATE outbox_event SET status='pending',processed_at=NULL WHERE id=$1")
+        .bind(first[0].id)
+        .execute(&mut *tx)
+        .await?;
+    let count = tokio::time::timeout(
+        Duration::from_secs(3),
+        repository.purge_resolved(OffsetDateTime::UNIX_EPOCH, 10),
+    )
+    .await??;
+    tx.commit().await?;
+    assert_eq!(count, 1);
+    let remaining: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT id,status FROM outbox_event WHERE id IN ($1,$2)")
+            .bind(first[0].id)
+            .bind(second[0].id)
+            .fetch_all(&mut *connection)
+            .await?;
+    assert_eq!(remaining, vec![(first[0].id, "pending".to_owned())]);
     Ok(())
 }
 
@@ -504,7 +535,7 @@ async fn assert_durable_revocation(database: &Database) -> Result<(), Box<dyn st
         .find(|row| row.id == original.id)
         .expect("reclaimed invalidation");
     assert_eq!(event.payload, original.payload);
-    assert_eq!(event.attempts, original.attempts + 1);
+    assert_eq!(event.attempts, original.attempts);
     assert!(!repository.complete(event.id, first_worker, now).await?);
     assert!(!repository.renew_claim(event.id, first_worker).await?);
     assert_eq!(

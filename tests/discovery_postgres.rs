@@ -401,6 +401,21 @@ async fn thirty_day_swipes_preserve_replays_and_require_fresh_mutual_likes()
             .ok_or(FixtureError("renewed_mutual_like"))?
             .id;
 
+        let mut writer = database.acquire().await?;
+        let mut renewal = sqlx::Acquire::begin(&mut writer).await?;
+        sqlx::query("UPDATE swipe_decision SET swiped_at=now(), expires_at=now()+interval '30 days', decision='like' WHERE actor_id=$1 AND target_id=$2")
+            .bind(viewer).bind(old_pass).execute(&mut *renewal).await?;
+        tokio::time::timeout(Duration::from_secs(3), PrivacyMaintenanceRepository::new(database.clone())
+            .run_as_leader(OffsetDateTime::now_utc(), 10)).await??
+            .ok_or(FixtureError("privacy_leader"))?;
+        renewal.commit().await?;
+        let renewed = swipe_timestamps(&database, viewer, old_pass).await?;
+        assert_eq!(renewed.1 - renewed.0, SignedDuration::days(30));
+        assert!(renewed.1 > OffsetDateTime::now_utc());
+        sqlx::query("UPDATE swipe_decision SET swiped_at=now()-interval '31 days', expires_at=now()-interval '1 day' WHERE actor_id=$1 AND target_id=$2")
+            .bind(viewer).bind(old_pass).execute(&mut *writer).await?;
+        drop(writer);
+
         let purged = PrivacyMaintenanceRepository::new(database.clone())
             .run_as_leader(OffsetDateTime::now_utc(), 10)
             .await?

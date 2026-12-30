@@ -167,7 +167,10 @@ python3 scripts/verify-continuation-postgres.py --sudo-docker \
 
 `--postgres-image` sélectionne une autre image locale compatible. Pour tester le migrateur d’une
 image API reconstruite depuis les sources, omettre `--native-migrator` et préciser `--api-image`.
-Le test PostgreSQL de `media_integration` est inclus ; son test S3 nécessite le stockage objet séparément.
+Le test PostgreSQL de `media_integration` simule les erreurs de stockage avant et après
+écriture, la reprise avec la même clé et la réattribution du nettoyage. Le test S3 utilise
+un stockage local séparé. Pour reproduire les [cas de concurrence STAT-21 à STAT-28](../docs/development/audit-stat-21-30.md),
+sélectionner `--test outbox_postgres --test discovery_postgres --test media_integration --test store_billing_postgres --test maintenance_outbox_postgres` avec le lanceur isolé.
 
 `outbox_postgres` vérifie la stabilité du schéma après deux réexécutions, les identifiants des événements
 et la réparation d’un index invalide. Cette cible inclut aussi le passage en échec

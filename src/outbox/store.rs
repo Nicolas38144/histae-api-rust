@@ -17,6 +17,9 @@ pub trait OutboxStore: Send + Sync {
         limit: u32,
     ) -> OutboxFuture<'a, Vec<OutboxEvent>>;
 
+    /// Start a real dispatch only while the worker still owns the reservation.
+    fn start_attempt(&self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'_, bool>;
+
     fn renew_claim<'a>(&'a self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'a, bool>;
 
     fn complete<'a>(

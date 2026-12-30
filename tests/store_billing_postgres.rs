@@ -123,6 +123,69 @@ fn snapshot(provider: StoreProvider, binding: String, original: String) -> Store
     }
 }
 
+async fn check_suspended_store(
+    connection: &mut sqlx::PgConnection,
+    worker: &Database,
+    stores: &StoreRepository,
+    provider: StoreProvider,
+    id: Uuid,
+    kind: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::outbox::{pg::PgOutboxRepository, store::OutboxStore, types::ClaimWindow};
+    let apple = provider == StoreProvider::AppStore;
+    let paused = PgOutboxRepository::new(worker.clone()).with_store_availability(!apple, apple);
+    let window = ClaimWindow {
+        now: OffsetDateTime::UNIX_EPOCH,
+        stale_before: OffsetDateTime::UNIX_EPOCH - SignedDuration::minutes(5),
+    };
+    // Put these two fixtures ahead of unrelated events in the isolated database.
+    let original: (Uuid, OffsetDateTime, i16) = sqlx::query_as(
+        "SELECT id,available_at,attempts FROM outbox_event WHERE aggregate_id=$1 AND event_type=$2",
+    )
+    .bind(id)
+    .bind(kind)
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query("UPDATE outbox_event SET available_at='1960-01-01' WHERE id=$1")
+        .bind(original.0)
+        .execute(&mut *connection)
+        .await?;
+    let other = if apple {
+        StoreProvider::GooglePlay
+    } else {
+        StoreProvider::AppStore
+    };
+    let event_id = Uuid::new_v4().to_string();
+    stores
+        .receive(other, event_id.clone(), Some("synthetic-reference".into()))
+        .await?;
+    let other_id:Uuid=sqlx::query_scalar("UPDATE outbox_event o SET available_at='1961-01-01' FROM billing_store_notification n WHERE n.id=o.aggregate_id AND n.provider=$1 AND n.provider_event_id=$2 RETURNING n.id")
+        .bind(other.as_str()).bind(event_id).fetch_one(&mut *connection).await?;
+    let worker_id = Uuid::new_v4();
+    let claimed = paused.claim_batch(worker_id, window, 1).await?;
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].aggregate_id, other_id);
+    sqlx::query("DELETE FROM outbox_event WHERE id=$1")
+        .bind(claimed[0].id)
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("DELETE FROM billing_store_notification WHERE id=$1")
+        .bind(other_id)
+        .execute(&mut *connection)
+        .await?;
+    for _ in 0..11 {
+        assert!(paused.claim_batch(worker_id, window, 1).await?.is_empty());
+    }
+    let resumed = PgOutboxRepository::new(worker.clone()).with_store_availability(apple, !apple);
+    let claimed = resumed.claim_batch(worker_id, window, 1).await?;
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].id, original.0);
+    assert_eq!(i32::from(claimed[0].attempts), i32::from(original.2));
+    sqlx::query("UPDATE outbox_event SET status='pending',locked_at=NULL,locked_by=NULL,available_at=$2 WHERE id=$1")
+        .bind(original.0).bind(original.1).execute(&mut *connection).await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn authenticated_notification_is_retained_and_retried_on_its_reserved_verifier_route()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -191,7 +254,7 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
         config.clone(),
     );
     let worker = StoreBillingService::new(
-        StoreRepository::new(worker_database, SecretString::new("01".repeat(32))),
+        StoreRepository::new(worker_database.clone(), SecretString::new("01".repeat(32))),
         Arc::new(StoreVerifier::new(config.clone())?),
         config,
     );
@@ -204,6 +267,7 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
              ON o.event_type='billing.store.notification' AND o.aggregate_id=n.id
              WHERE n.provider=$1 AND n.provider_event_id=$2",
         ).bind(provider.as_str()).bind(event.to_string()).fetch_one(&mut *connection).await?;
+        check_suspended_store(&mut connection, &worker_database, &stores, provider, id, "billing.store.notification").await?;
         let delivery_kind = "billing.store.notification";
         assert_eq!(worker.process(delivery_kind, id).await, Err(StoreError::Unavailable));
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
@@ -234,6 +298,7 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
         .fetch_one(&mut *connection)
         .await?;
         assert!(scheduled);
+        check_suspended_store(&mut connection, &worker_database, &stores, provider, subscription_id, "billing.store.reconcile").await?;
         sqlx::query("UPDATE billing_store_subscription SET next_check_at=clock_timestamp() WHERE id=$1")
             .bind(subscription_id).execute(&mut *connection).await?;
         StoreRepository::schedule(&maintenance, true, true).await?;
@@ -405,6 +470,16 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     assert_ne!(encrypted, b"synthetic-play-token");
     let count:i64=sqlx::query_scalar("SELECT count(*) FROM outbox_event WHERE event_type='billing.store.acknowledge' AND aggregate_id=$1").bind(id).fetch_one(&mut *c).await?;
     assert_eq!(count, 1);
+    let outbox = job_role::connect(&postgres_config()?, "outbox").await?;
+    check_suspended_store(
+        &mut c,
+        &outbox,
+        &stores,
+        StoreProvider::GooglePlay,
+        id,
+        "billing.store.acknowledge",
+    )
+    .await?;
     sqlx::query("UPDATE outbox_event SET status='completed',processed_at=clock_timestamp() WHERE event_type='billing.store.acknowledge' AND aggregate_id=$1").bind(id).execute(&mut *c).await?;
     drop(c);
     stores
@@ -436,6 +511,28 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
             newer + SignedDuration::seconds(3),
         )
         .await?;
+    // The superseded token remains in history, but no longer needs acknowledgement.
+    let mut c = db.acquire().await?;
+    let mut tx = sqlx::Acquire::begin(&mut c).await?;
+    sqlx::query(
+        "UPDATE billing_store_subscription SET acknowledged=false WHERE id=$1 AND superseded",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    let count_sql = concat!(
+        "SELECT unacknowledged FROM (",
+        include_str!("../src/billing/stores/administration/sources.sql"),
+        ") s WHERE provider='google_play'"
+    );
+    let before: i64 = sqlx::query_scalar(count_sql).fetch_one(&mut *tx).await?;
+    let changed = sqlx::query("UPDATE billing_store_subscription SET acknowledged=true WHERE id=$1 AND superseded AND user_id IS NOT NULL")
+        .bind(id).execute(&mut *tx).await?;
+    assert_eq!(changed.rows_affected(), 1);
+    let after: i64 = sqlx::query_scalar(count_sql).fetch_one(&mut *tx).await?;
+    assert_eq!(before, after);
+    tx.rollback().await?;
+    drop(c);
     assert_eq!(
         stores
             .apply(

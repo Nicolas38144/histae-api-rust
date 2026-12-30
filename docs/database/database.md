@@ -13,7 +13,7 @@
 | [query_indexes.rs](../../src/infra/query_indexes.rs) | Réparation des index manquants ou invalides |
 | [drop_postgres.sql](../../db/drop_postgres.sql) | Suppression manuelle du schéma de test |
 
-Les évolutions 003 à 014 sont ordonnées par le migrateur. Pour les textes et les décisions,
+Les évolutions 003 à 015 sont ordonnées par le migrateur. Pour les textes et les décisions,
 les [tables juridiques](database-usage.md) et le [guide du catalogue](legal-catalog.md) détaillent le
 rôle des éditions, des preuves et des historiques. Sur une installation existante, contrôler le registre
 avant de choisir la [procédure de reprise](adoption.md).
@@ -39,7 +39,7 @@ les compteurs et les index qui séparent les parcours OTP.
 et le catalogue de la base.
 
 Suivre la [procédure d’adoption](adoption.md) avant déploiement. Le registre
-`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 014.
+`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 015.
 Suivre le [guide du catalogue juridique](legal-catalog.md) pour préserver les éditions et les consentements existants.
 Toute base historique inconnue nécessite un diagnostic sur copie avant migration.
 
@@ -48,6 +48,11 @@ et remplace la fonction de planification sans argument par une fonction à deux 
 Suspendre les lancements de maintenance et attendre la fin de la passe en cours avant la migration.
 Appliquer 014 avant de démarrer la nouvelle API et ses workers. Reprendre la planification avec
 le nouveau binaire. Parmi les rôles d’exécution, seul `histae_maintenance` peut appeler la fonction.
+
+La [migration 015](../../db/015_retention_and_uploads.sql) protège les décisions de découverte
+qu’un utilisateur renouvelle pendant une purge. Elle autorise l’état `retryable` pour les
+demandes de photo dont le stockage a échoué. Appliquer la migration avant de lancer les
+nouveaux binaires. Les photos publiées et les durées de rétention restent inchangées.
 
 Les tables de protection SMS conservent les décisions et la comptabilité d’envoi. Lors d’une restauration,
 conserver les tables de blocage téléphonique avec leur `PHONE_HASH_KEY`. Voir les [rôles](postgres-roles.md)

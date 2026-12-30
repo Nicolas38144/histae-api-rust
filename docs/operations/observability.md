@@ -62,6 +62,11 @@ par les alias `histae-production-prometheus` et
 `histae-production-grafana`. L’override dev `compose.proxy.yaml` fournit les alias
 `histae-dev-*` pour le même type d’intégration.
 
+Le dashboard sert la page `/monitoring` avec ou sans barre finale. Caddy redirige les deux
+chemins d’outils sans barre finale en 308 avant l’authentification. Lorsque la supervision est
+désactivée, les outils et leurs redirections renvoient 404. Pour tester ces cas en local,
+exécuter `sh tests/monitoring.sh` depuis le dépôt du proxy avec son image Caddy disponible.
+
 Pour intégrer un proxy d’administration, exposer les préfixes
 `/monitoring/prometheus/` et `/monitoring/grafana/` sur
 l’origine admin. Pour chaque requête, appeler `GET /api/admin/auth/monitoring` avec le cookie

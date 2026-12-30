@@ -11,24 +11,32 @@ Le second lot est intégré dans `dbacdff`. Aucun déploiement ni test sur des s
 - [x] **Local sur Debian 13.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut et Clippy strict sur toutes les cibles. 291 tests de bibliothèque, 17 tests de contrat HTTP et 3 tests d’inventaire. Quatre configurations Prometheus, 29 règles, 17 expressions Grafana, découverte de trois répliques fictives, quatre tests Valkey et un test RustFS. Caddy valide sa configuration. Les cinq configurations Compose et les 18 tests de déploiement simulé passent. Sur une copie locale du dashboard avec Node.js 22.22.1, TypeScript, ESLint, build et 257 tests Vitest réussissent.
 - [ ] **Lors de la livraison.** Mettre à jour ensemble l’API, le dashboard, le proxy et les scripts. Vérifier les conteneurs orphelins de l’ancienne pile. Les ressources déjà déployées et les volumes existants n’ont pas été modifiés.
 
-## Analyse statique STAT-21 à STAT-30 — 30 décembre 2026
+## Audit correctif STAT-21 à STAT-30 — 30 décembre 2026
 
-Les dix constats sont ouverts. Le [rapport détaillé](docs/development/audit-stat-21-30.md)
-donne les références de code et propose un scénario de vérification locale par constat.
-Les courses entre transactions restent à reproduire.
+Les dix constats déjà recensés sont corrigés localement. Le [rapport détaillé](docs/development/audit-stat-21-30.md)
+relie chacun au code et aux tests. Pour les prochaines revues, aucun quota de constats.
+Retenir uniquement les défauts démontrés dont la correction préserve les usages existants.
 
-| Constat | Priorité | Risque identifié |
+| Constat | Correction | Vérification locale |
 | --- | --- | --- |
-| STAT-21 | Haute | Une purge concurrente peut supprimer un événement remis en file. |
-| STAT-22 | Haute | La rétention peut effacer une décision de découverte renouvelée. |
-| STAT-23 | Haute | Une erreur du stockage bloque les nouveaux envois de photo jusqu’au nettoyage. |
-| STAT-24 | Haute | La désactivation d’une boutique peut épuiser les essais des événements déjà en file. |
-| STAT-25 | Moyenne | Une réservation d’événement peut consommer un essai avant son traitement. |
-| STAT-26 | Moyenne | Le suivi perd le reliquat de purge de l’outbox au cycle suivant. |
-| STAT-27 | Moyenne | Deux passes de nettoyage peuvent reprendre les mêmes objets photo. |
-| STAT-28 | Moyenne | Le dashboard et le suivi opérationnel comptent différemment les achats remplacés. |
-| STAT-29 | Moyenne | Un 401 tardif peut évincer du cache un jeton push déjà renouvelé. |
-| STAT-30 | Moyenne | Le proxy intercepte le rechargement de la page Supervision du dashboard. |
+| STAT-21 | La [purge de l’outbox](src/outbox/pg.rs) ignore les lignes verrouillées et revérifie statut et échéance. | Remise en file concurrente préservée, témoin ancien supprimé. |
+| STAT-22 | La [rétention](db/015_retention_and_uploads.sql) protège les décisions de découverte renouvelées. | Renouvellement sur une seconde connexion, validité de 30 jours puis purge après expiration. |
+| STAT-23 | Un [échec de stockage](src/media/service.rs) libère la réservation et conserve l’empreinte de la demande. | Refus avant écriture, réponse perdue après écriture, autre contenu refusé et reprise avec la même clé. |
+| STAT-24 | Le [worker](src/app/outbox.rs) filtre les tâches des boutiques désactivées avant de réserver le lot. | Onze passages sans perte d’essai, progression de l’autre boutique puis reprise. |
+| STAT-25 | Le [compteur de tentatives](src/outbox/worker.rs) avance au démarrage du traitement. | Reprise d’un bail expiré avant traitement, ancien propriétaire refusé, renouvellement sans surcoût. |
+| STAT-26 | Le worker conserve le reliquat de purge entre deux nettoyages. | Signal encore présent après 16 minutes, effacé à la purge suivante. |
+| STAT-27 | La [maintenance photo](src/media/maintenance.rs) revérifie chaque réservation avant suppression. | Reprise après six minutes, ancienne réservation refusée et une seule finalisation par objet. |
+| STAT-28 | Le [compteur des boutiques](src/billing/stores/administration/sources.sql) exclut les abonnements remplacés. | Modifier l’acquittement de l’ancien achat Google Play ne change plus le total. |
+| STAT-29 | Un [refus push](src/notifications/push.rs) invalide seulement le jeton utilisé pour cet envoi. | Deux refus du premier jeton autour d’un renouvellement, sans troisième authentification. |
+| STAT-30 | Le [proxy](../histae-reverse-proxy/Caddyfile) laisse le dashboard servir la page Supervision et contrôle les accès aux outils. | Page avec ou sans barre finale, redirections 308, accès selon le rôle et supervision coupée. |
+
+### Vérifications locales du 30 décembre 2026
+
+- [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut, Clippy général et strict. 441 tests Rust réussis, aucun ignoré.
+- [x] **PostgreSQL 18.7 et PostGIS 3.7.** 125 tests sur base neuve, dont les 170 routes et le budget de trois API. Sur le socle historique peuplé, 24 tests ciblés de découverte, maintenance, boutiques, outbox et photos. [Guide des tests](tests/README.md#postgresql-isolé).
+- [x] **Migration 015.** Création, mise à niveau, second passage, recréation de schéma et séparation des rôles. Restauration d’une sauvegarde fictive avec `verify-migration-copy.sh --fixture`, 69 tables contrôlées et registre stable.
+- [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. [Test Caddy](../histae-reverse-proxy/tests/monitoring.sh) sans réseau externe avec dashboard, autorisation et outils simulés.
+- [ ] **Livraison ultérieure.** Appliquer la [migration 015](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
 
 ## Audit correctif STAT-11 à STAT-20
 

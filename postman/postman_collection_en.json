@@ -970,7 +970,7 @@
                     }
                   ]
                 },
-                "description": "Multipart photo + idempotency key → 200 with the owner’s photo URL and moderation state. URL valid for 60 seconds, Cache-Control: private, no-store. A busy or unavailable codec returns 503 photo_processing_unavailable with Retry-After: 5. After 12 seconds the API returns that same 503. An admitted upload can still finish. Read the profile or retry the same file with the same key.\n\nPostman generates a new UUID v4 for each upload. If the response is lost, resend the same file with the original key shown in the Postman Console.\n\nChoose a local file for the photo multipart field; maximum size: 500,000 bytes."
+                "description": "Multipart photo + idempotency key → 200 with the owner’s photo URL and moderation state. URL valid for 60 seconds, Cache-Control: private, no-store. A busy or unavailable codec returns 503 photo_processing_unavailable with Retry-After: 5. After 12 seconds the API returns that same 503. An admitted upload can still finish. Read the profile or retry the same file with the same key. After a 503 photo_storage_unavailable, retry the same file with the original key. The previous photo remains visible until the new one is published.\n\nPostman generates a new UUID v4 for each upload. If the response is lost, resend the same file with the original key shown in the Postman Console.\n\nChoose a local file for the photo multipart field; maximum size: 500,000 bytes."
               },
               "response": []
             },

@@ -33,7 +33,12 @@ pub trait PhotoMaintenanceStore: Send + Sync {
         limit: u32,
     ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>>;
 
-    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, ()>;
+    fn renew_cleanup(
+        &self,
+        photo_id: Uuid,
+        claimed_at: OffsetDateTime,
+    ) -> PhotoMaintenanceFuture<'_, bool>;
+    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, bool>;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -117,11 +122,24 @@ impl PhotoMaintenanceService {
                 .await?;
             let photo_count = u64::try_from(photos.len()).unwrap_or(u64::MAX);
             for photo in photos {
-                let deleted = self.storage.delete(&photo.object_key).await.is_ok();
-                if deleted && self.store.complete_cleanup(photo.id).await.is_ok() {
-                    totals.cleaned = totals.cleaned.saturating_add(1);
-                } else {
+                // A slow batch may have been reclaimed while earlier objects
+                // were being deleted. Revalidate each claim outside storage I/O.
+                match self.store.renew_cleanup(photo.id, now).await {
+                    Ok(false) => continue,
+                    Err(_) => {
+                        totals.failed = totals.failed.saturating_add(1);
+                        continue;
+                    }
+                    Ok(true) => {}
+                }
+                if self.storage.delete(&photo.object_key).await.is_err() {
                     totals.failed = totals.failed.saturating_add(1);
+                    continue;
+                }
+                match self.store.complete_cleanup(photo.id).await {
+                    Ok(true) => totals.cleaned = totals.cleaned.saturating_add(1),
+                    Ok(false) => {}
+                    Err(_) => totals.failed = totals.failed.saturating_add(1),
                 }
             }
             let batch_count = batch.saturating_add(1);
@@ -186,13 +204,21 @@ mod tests {
             })
         }
 
-        fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, ()> {
+        fn renew_cleanup(
+            &self,
+            _photo_id: Uuid,
+            _claimed_at: OffsetDateTime,
+        ) -> PhotoMaintenanceFuture<'_, bool> {
+            Box::pin(async { Ok(true) })
+        }
+
+        fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, bool> {
             Box::pin(async move {
                 self.completed
                     .lock()
                     .map_err(|_| DatabaseError::QueryFailed)?
                     .push(photo_id);
-                Ok(())
+                Ok(true)
             })
         }
     }

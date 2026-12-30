@@ -31,5 +31,6 @@ pub trait PhotoStore: Send + Sync {
     ) -> PhotoStoreFuture<'_, Vec<PhotoObject>>;
     fn find_deleting(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, Option<PhotoObject>>;
     fn complete_deletion(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, ()>;
+    fn fail_upload(&self, photo_id: Uuid, user_id: Uuid) -> PhotoStoreFuture<'_, ()>;
     fn discard_processing(&self, photo_id: Uuid, user_id: Uuid) -> PhotoStoreFuture<'_, ()>;
 }

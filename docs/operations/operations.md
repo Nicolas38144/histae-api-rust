@@ -91,13 +91,20 @@ reprises d’après le statut et les compteurs métier, disponibles dans `GET /a
 Le worker réclame les événements avec `SKIP LOCKED` et renouvelle les leases avant les effets
 externes puis toutes les 100 secondes pendant un traitement long pour un bail
 de cinq minutes. Un échec de renouvellement abandonne le traitement sans
-acquittement. Les réservations non démarrées sont revalidées à leur tour.
+acquittement. Une tentative est comptée lorsque le traitement commence et que le worker
+confirme qu’il détient encore la réservation. Un renouvellement périodique ne consomme aucun essai.
 La mise à jour finale exige le même propriétaire. Le lot maximal est de 50
 pour cinq handlers simultanés. Un effet externe déjà accepté peut survivre à
 une interruption. Conserver les clés de déduplication et la réconciliation.
 Après dix tentatives en erreur, examiner les échecs définitifs. La rétention
 des tâches résolues est de sept jours. Les événements réessayables sont replanifiés avec backoff borné. Les échecs terminaux
 vont en dead letter. Le stockage durable et les checkpoints en PostgreSQL survivent au redémarrage.
+
+Si une boutique est désactivée, le worker laisse ses notifications ouvertes et les tâches
+liées à ses abonnements en file sans consommer d’essai. Elles restent visibles dans les
+indicateurs de retard. Vérifier la configuration de la boutique avant de diagnostiquer
+un retard. Redémarrer le worker avec la boutique réactivée pour reprendre ces événements.
+Les échecs définitifs déjà enregistrés nécessitent toujours une décision opérateur.
 
 Corriger la dépendance, diagnostiquer l’événement avec les codes normalisés et utiliser les
 [routes administratives de reprise](../api/http-contract.md#exploitation-et-reprises).

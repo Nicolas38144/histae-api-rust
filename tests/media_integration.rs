@@ -4,15 +4,22 @@ mod match_actor;
 #[path = "support/match_session.rs"]
 mod match_session;
 
+use histae_api_rust::infra::postgres_locks::AccountActivityPool;
+use histae_api_rust::media::domain::UploadPhoto;
+use histae_api_rust::media::service::{PhotoError, PhotoProcessor, PhotoService, ProcessorFuture};
+use histae_api_rust::media::storage::{ObjectStorageError, StorageFuture};
+use histae_api_rust::shared::clock::SystemClock;
 use std::env;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use histae_api_rust::config::{ObjectStorageConfig, PostgresConfig, SecretString};
 use histae_api_rust::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use histae_api_rust::media::codec::ProcessedPhoto;
 use histae_api_rust::media::domain::{CreationResult, ProcessingPhoto};
+use histae_api_rust::media::maintenance::PhotoMaintenanceStore;
 use histae_api_rust::media::pg::PgPhotoRepository;
 use histae_api_rust::media::s3::S3ObjectStorage;
 use histae_api_rust::media::storage::{ExportPhotoReader, PhotoObjectStorage};
@@ -114,6 +121,154 @@ async fn cleanup(
     Ok(())
 }
 
+struct TestCodec;
+
+impl PhotoProcessor for TestCodec {
+    fn process<'a>(&'a self, _: &'a UploadPhoto) -> ProcessorFuture<'a> {
+        Box::pin(async {
+            Ok(ProcessedPhoto {
+                body: b"RIFF....WEBP".to_vec(),
+                mime_type: "image/webp",
+                size_bytes: 12,
+                width: 2,
+                height: 2,
+                sha256: [9; 32],
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct UncertainStorage {
+    puts: std::sync::atomic::AtomicUsize,
+    objects: Mutex<std::collections::HashSet<String>>,
+}
+
+impl PhotoObjectStorage for UncertainStorage {
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        _: Vec<u8>,
+        _: &'static str,
+        _: &'static str,
+    ) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            let attempt = self.puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            // Reject the first PUT before writing and lose the second response.
+            if attempt > 0 {
+                self.objects.lock().unwrap().insert(key.to_owned());
+            }
+            if attempt < 2 {
+                return Err(ObjectStorageError);
+            }
+            Ok(())
+        })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> StorageFuture<'a, ()> {
+        Box::pin(async move {
+            self.objects.lock().unwrap().remove(key);
+            Ok(())
+        })
+    }
+    fn signed_get_url<'a>(&'a self, _: &'a str, _: u32) -> StorageFuture<'a, String> {
+        Box::pin(async { Ok("synthetic".into()) })
+    }
+    fn check(&self) -> StorageFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+async fn check_uncertain_upload(
+    database: &Database,
+    repository: &PgPhotoRepository,
+    previous: &ProcessingPhoto,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let storage = Arc::new(UncertainStorage::default());
+    let activity = AccountActivityPool::connect(&postgres_config()?).await?;
+    let service = PhotoService::new(
+        Arc::new(repository.clone()),
+        Arc::new(TestCodec),
+        storage.clone(),
+        activity.clone(),
+        Arc::new(SystemClock),
+    );
+    let key = Uuid::new_v4();
+    let upload = UploadPhoto {
+        filename: "example.webp".into(),
+        mime_type: "image/webp".into(),
+        body: vec![1],
+    };
+    for _ in 0..2 {
+        assert!(matches!(
+            service.upload(previous.actor, upload.clone(), key).await,
+            Err(PhotoError::StorageUnavailable)
+        ));
+        assert!(matches!(
+            service
+                .upload(
+                    previous.actor,
+                    UploadPhoto {
+                        body: vec![2],
+                        ..upload.clone()
+                    },
+                    key
+                )
+                .await,
+            Err(PhotoError::IdempotencyConflict)
+        ));
+        assert!(matches!(
+            repository.create_processing(previous.clone()).await?,
+            CreationResult::Replay(_)
+        ));
+    }
+    assert_eq!(storage.objects.lock().unwrap().len(), 1);
+    let expired = sqlx::query(
+        "UPDATE user_photo SET updated_at='1960-01-01' WHERE user_id=$1 AND status='deleting'",
+    )
+    .bind(previous.actor.user_id)
+    .execute(database.acquire().await?.as_mut())
+    .await?;
+    assert_eq!(expired.rows_affected(), 2);
+    service
+        .upload(previous.actor, upload, key)
+        .await
+        .map_err(|_| FixtureError("retry_upload"))?;
+    let claim = OffsetDateTime::UNIX_EPOCH;
+    let takeover = claim + SignedDuration::minutes(6);
+    for at in [claim, takeover] {
+        let objects = repository
+            .claim_cleanup_batch(
+                at,
+                at - SignedDuration::minutes(30),
+                at - SignedDuration::minutes(5),
+                10,
+            )
+            .await?;
+        assert_eq!(objects.len(), 2);
+        if at == takeover {
+            for object in objects {
+                assert!(!repository.renew_cleanup(object.id, claim).await?);
+                assert!(repository.renew_cleanup(object.id, takeover).await?);
+                storage.delete(&object.object_key).await?;
+                assert!(repository.complete_cleanup(object.id).await?);
+                assert!(!repository.complete_cleanup(object.id).await?);
+            }
+        }
+    }
+    let current: String =
+        sqlx::query_scalar("SELECT object_key FROM user_photo WHERE user_id=$1 AND status='ready'")
+            .bind(previous.actor.user_id)
+            .fetch_one(database.acquire().await?.as_mut())
+            .await?;
+    assert_eq!(
+        *storage.objects.lock().unwrap(),
+        std::collections::HashSet::from([current])
+    );
+    activity.close().await;
+    Ok(())
+}
+
 #[tokio::test]
 async fn postgres_protocol_preserves_replay_replacement_and_consumption()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -176,7 +331,14 @@ async fn postgres_protocol_preserves_replay_replacement_and_consumption()
             .bind(photo_id).fetch_one(database.acquire().await?.as_mut()).await?;
         assert_eq!(outbox_count, 1);
         repository.complete_deletion(photo_id).await?;
-        assert_eq!(repository.create_processing(ProcessingPhoto { id: Uuid::new_v4(), ..processing }).await?, CreationResult::IdempotencyConsumed);
+        assert_eq!(repository.create_processing(ProcessingPhoto { id: Uuid::new_v4(), ..processing.clone() }).await?, CreationResult::IdempotencyConsumed);
+        let next_id=Uuid::new_v4();
+        let next=ProcessingPhoto { id:next_id, object_key:format!("profile-photos/{user_id}/{next_id}.webp"),idempotency_key:Uuid::new_v4(),..processing };
+        assert_eq!(repository.create_processing(next.clone()).await?,CreationResult::Created);
+        assert!(repository.record_processed(next_id,user_id,&processed).await?);
+        assert!(repository.activate(next_id,next.actor).await?);
+        check_uncertain_upload(&database,&repository,&next).await?;
+        sqlx::query("DELETE FROM outbox_event WHERE aggregate_id=$1").bind(next_id).execute(database.acquire().await?.as_mut()).await?;
         Ok(())
     }.await;
     let cleanup_result = cleanup(&database, user_id, &[photo_id]).await;
