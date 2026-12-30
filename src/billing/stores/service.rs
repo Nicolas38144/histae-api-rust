@@ -1,6 +1,6 @@
 use super::{
-    PurchaseIntent, StoreError, StoreGateway, StoreOffer, StorePersistence, StoreProvider,
-    StoreSnapshot, VerificationSource,
+    PurchaseIntent, StoreError, StoreGateway, StoreJob, StoreOffer, StorePersistence,
+    StoreProvider, StoreSnapshot, VerificationSource,
 };
 use crate::{
     billing::domain::BillingPeriod, config::StoreBillingConfig, infra::crypto::sha256_hex,
@@ -175,16 +175,21 @@ impl StoreBillingService {
             .await
     }
     pub async fn process(&self, kind: &str, id: Uuid) -> Result<(), StoreError> {
-        let notification = kind == "billing.store.notification";
-        let Some((provider, reference, user)) = self.repository.reference(id, notification).await?
-        else {
+        let job = match kind {
+            "billing.store.notification" => StoreJob::Notification,
+            "billing.store.reconcile" => StoreJob::Reconciliation,
+            "billing.store.acknowledge" => StoreJob::Acknowledgement,
+            _ => return Err(StoreError::Invalid),
+        };
+        let Some((provider, reference, user)) = self.repository.reference(id, job).await? else {
             return Ok(());
         };
-        if kind == "billing.store.acknowledge" {
+        if job == StoreJob::Acknowledgement {
             self.enabled(provider)?;
             self.gateway.acknowledge(reference).await?;
             self.repository.acknowledged(id).await?;
         } else {
+            let notification = job == StoreJob::Notification;
             // Account removal must never reattach a purchase or reopen access.
             if !notification && user.is_none() {
                 return Ok(());
@@ -243,7 +248,7 @@ mod tests {
         fn reference(
             &self,
             _id: Uuid,
-            _notification: bool,
+            _job: StoreJob,
         ) -> StoreFuture<'_, Option<super::super::store::PurchaseReference>> {
             Box::pin(async { Err(StoreError::Unavailable) })
         }

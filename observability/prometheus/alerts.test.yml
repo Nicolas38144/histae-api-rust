@@ -358,3 +358,36 @@ tests:
         exp_samples:
           - labels: '{queue="store_billing",status="pending"}'
             value: 4
+
+  - name: first download failures after an idle period count across both outcomes
+    interval: 15s
+    input_series:
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="error"}'
+        values: 0x19 2x44
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="timeout"}'
+        values: 0x19 1x44
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: HistaeDownloadFailures
+        exp_alerts:
+          - exp_labels: { severity: warning, component: http }
+            exp_annotations:
+              summary: Repeated server-side download failures
+              runbook_url: docs/operations/observability.md#stream-outcomes
+      - eval_time: 16m
+        alertname: HistaeDownloadFailures
+        exp_alerts: []
+
+  - name: two initial download failures and cancellations stay below threshold
+    interval: 15s
+    input_series:
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="error"}'
+        values: 0x19 2x20
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="timeout"}'
+        values: 0x40
+      - series: 'histae_stream_lifetime_seconds_count{kind="download",outcome="cancelled"}'
+        values: 0x19 5x20
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: HistaeDownloadFailures
+        exp_alerts: []

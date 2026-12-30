@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use time::OffsetDateTime;
 
 use super::metrics::{
-    DURATION_BUCKETS_MS, LIFETIME_BUCKETS_MS, MetricsSnapshot, OperationalMetrics,
+    Counters, DURATION_BUCKETS_MS, LIFETIME_BUCKETS_MS, MetricsSnapshot, OperationalMetrics,
 };
 use super::status::{PersistentSnapshot, PersistentStatus, QueueSnapshot};
 use crate::http::lifecycle::{StreamKind, StreamOutcome};
@@ -211,7 +211,20 @@ pub fn render_snapshot(
             &format!(r#"kind="{}""#, label(kind)),
         );
     }
-    for ((kind, outcome), values) in &snapshot.streams.lifetimes {
+    // Give increase() a baseline before the first failed download. Keep
+    // unobserved streams out of the in-memory activity counters.
+    let lifetimes = &snapshot.streams.lifetimes;
+    let zero = Counters::default();
+    let baseline = [StreamOutcome::Error, StreamOutcome::Timeout]
+        .into_iter()
+        .map(|outcome| (StreamKind::Download, outcome))
+        .filter(|key| !lifetimes.contains_key(key))
+        .map(|key| (key, &zero));
+    for ((kind, outcome), values) in lifetimes
+        .iter()
+        .map(|(&key, values)| (key, values))
+        .chain(baseline)
+    {
         let outcome = match outcome {
             StreamOutcome::Completed => "completed",
             StreamOutcome::Error => "error",
@@ -225,7 +238,7 @@ pub fn render_snapshot(
             (&values.buckets, &LIFETIME_BUCKETS_MS),
             values.total_duration_ms / 1000.,
             values.calls,
-            &format!(r#"kind="{}",outcome="{}""#, label(kind), outcome),
+            &format!(r#"kind="{}",outcome="{}""#, label(&kind), outcome),
         );
     }
     for route in &snapshot.http {
@@ -734,6 +747,45 @@ pub(crate) fn resident_memory_bytes() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn download_failure_histograms_start_at_zero_and_are_emitted_once() {
+        use crate::http::lifecycle::HttpObserver;
+
+        let metrics = OperationalMetrics::new();
+        for count in [0, 3] {
+            let output = render_snapshot(&metrics.snapshot(), None, true);
+            for (name, outcome) in [
+                ("error", StreamOutcome::Error),
+                ("timeout", StreamOutcome::Timeout),
+            ] {
+                let labels = format!(r#"kind="download",outcome="{name}""#);
+                for (suffix, dimensions, expected) in [
+                    ("count", "", count),
+                    ("sum", "", count),
+                    ("bucket", r#",le="0.5""#, 0),
+                    ("bucket", r#",le="+Inf""#, count),
+                ] {
+                    let prefix =
+                        format!("histae_stream_lifetime_seconds_{suffix}{{{labels}{dimensions}}} ");
+                    let values = output
+                        .lines()
+                        .filter_map(|line| line.strip_prefix(&prefix))
+                        .collect::<Vec<_>>();
+                    assert_eq!(values, [expected.to_string()]);
+                }
+                if count == 0 {
+                    for _ in 0..3 {
+                        metrics.stream_finished(
+                            StreamKind::Download,
+                            outcome,
+                            Duration::from_secs(1),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn keeps_business_contract_and_reports_rust_truthfully() {
         let metrics = OperationalMetrics::new();

@@ -102,6 +102,11 @@ La maintenance planifie au plus 100 relectures dues par passe pour les boutiques
 avec suivi séparé des acquittements non terminés. Seule une insertion ou la remise en file d’un
 événement terminé repousse l’échéance de six heures. Un événement encore ouvert ou écarté
 ne consomme aucune place dans le lot et conserve son échéance.
+Si un achat Google Play a été remplacé entre la planification et la lecture de sa référence,
+le worker termine la réconciliation sans appeler le vérificateur. Un acquittement déjà en file
+reste traité séparément. Si la vérification était déjà partie, la base refuse toujours de
+réactiver l’ancien achat.
+
 Les notifications authentifiées sont dédupliquées puis traitées via l’outbox. Elles déclenchent une **relecture
 courante** chez le fournisseur, pas une confiance aveugle dans une notification ancienne.
 Une observation commencée avant une observation plus récente ne réécrit pas sa projection.

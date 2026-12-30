@@ -2,7 +2,61 @@
 
 Point du 30 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
 Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
-Le second lot est intégré dans `dbacdff`. Aucun déploiement ni test sur des services de production.
+Le second lot est intégré dans `dbacdff` et les corrections API de STAT-21 à STAT-30 dans `7390612`.
+Aucun déploiement ni test sur des services de production.
+
+## Audit correctif STAT-31 à STAT-33 — 30 décembre 2026
+
+Les trois constats confirmés sur `7390612` sont corrigés localement. Les seuils
+d’alerte, les contrats HTTP et le schéma PostgreSQL restent inchangés.
+
+### STAT-31 — Détecter les premières erreurs de téléchargement
+
+- [x] L’[export Prometheus](src/operations/prometheus.rs#L218) publie dès le démarrage
+  les deux histogrammes `download` pour `error` et `timeout` à zéro. Dès qu’une issue est
+  observée, ses mesures remplacent la série vide. Les compteurs internes de flux restent
+  réservés aux événements réels.
+- [x] Le [test Rust](src/operations/prometheus.rs#L751) vérifie compteurs, sommes et bornes,
+  sans doublon. Les [tests Prometheus](observability/prometheus/alerts.test.yml) contrôlent
+  le déclenchement après deux erreurs et une expiration, puis la résolution. Deux erreurs
+  et cinq annulations ne déclenchent rien. Comme pour tout calcul de hausse, une première
+  collecte doit précéder les échecs pour qu’ils soient comptés.
+
+### STAT-32 — Garder le signal de travail restant pendant une passe
+
+- [x] Le [démarrage](src/operations/maintenance.rs#L184) conserve la dernière valeur de
+  `work_remaining` pendant l’état `running`. Une première insertion garde la valeur initiale
+  à faux. La [fin de passe](src/operations/maintenance.rs#L221) publie la nouvelle valeur.
+  Une collecte pendant le traitement ne remet donc plus à zéro le délai de 15 minutes
+  de l’alerte. Ce correctif complète la mémorisation du reliquat par le worker en STAT-26.
+- [x] Le [test PostgreSQL](tests/maintenance_outbox_postgres.rs#L605) observe la ligne
+  depuis une autre connexion pendant les passes du rôle outbox. Il vérifie l’apparition,
+  le maintien puis la disparition du signal une fois le reliquat traité.
+
+### STAT-33 — Ignorer les réconciliations d’achats remplacés
+
+- [x] Le [service](src/billing/stores/service.rs#L178) distingue les trois opérations
+  de boutique. Seule la [lecture pour réconciliation](src/billing/stores/pg.rs#L87)
+  exclut un achat remplacé depuis la mise en file. Le worker termine alors la tâche sans
+  appel externe. Les notifications et les acquittements conservent leurs traitements.
+  En cas de remplacement après cette lecture, la protection existante en écriture reste active.
+- [x] Le [test Google Play](tests/store_billing_postgres.rs#L983) planifie la relecture
+  avant de remplacer l’achat. Le vérificateur local reçoit zéro demande de vérification
+  pour l’ancien achat et une pour le nouveau. L’acquittement en attente de l’ancien achat
+  aboutit et la base enregistre le résultat.
+
+### Vérifications locales du 30 décembre 2026
+
+- [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans
+  fonctionnalités par défaut, Clippy général et strict. 442 tests Rust réussis, aucun
+  ignoré. Après un premier échec du test du socket privé du codec photo, les six tests
+  du codec ont réussi en série puis la suite complète a réussi dans les conditions ordinaires.
+- [x] **Prometheus 3.17.0.** Les 19 scénarios `promtool` passent en conteneur sans réseau.
+- [x] **PostgreSQL 18.7 et PostGIS 3.7.** Sur [base jetable](tests/README.md#postgresql-isolé),
+  14 tests réussis, dont le contrôle des 170 routes assemblées, trois tests de maintenance,
+  neuf tests de boutiques et un test d’outbox.
+  Données fictives et vérificateur sur boucle locale. Aucun appel aux boutiques réelles
+  ni test en production.
 
 ## Supervision simplifiée — 30 décembre 2026
 

@@ -600,3 +600,60 @@ async fn competing_skip_cannot_hide_a_leader_or_partial_cleanup()
     db.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn outbox_backlog_stays_visible_until_a_pass_finishes_without_work()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::operations::maintenance::{
+        MaintenanceJobName, MaintenanceProgress, MaintenanceStatus, MaintenanceTracker,
+        PgMaintenanceStatusRepository,
+    };
+    let config = local_config()?;
+    let db = Database::connect(&config).await?;
+    let worker = job_role::connect(&config, "outbox").await?;
+    let reader = PgMaintenanceStatusRepository::new(db.clone());
+    let tracker =
+        MaintenanceTracker::new(Arc::new(PgMaintenanceStatusRepository::new(worker.clone())));
+    let job = MaintenanceJobName::Outbox;
+    let read = || async {
+        reader
+            .list()
+            .await?
+            .into_iter()
+            .find(|row| row.job_name == job)
+            .ok_or(DatabaseError::RowNotFound)
+    };
+    // Seed a completed pass, then observe the committed row from another
+    // connection while each of the following passes is still running.
+    for (previous, remaining) in [
+        (None, false),
+        (Some(false), true),
+        (Some(true), true),
+        (Some(true), false),
+    ] {
+        tracker
+            .track(
+                job,
+                async {
+                    let running = read().await?;
+                    assert_eq!(running.status, MaintenanceStatus::Running);
+                    if let Some(expected) = previous {
+                        assert_eq!(running.work_remaining, expected);
+                    }
+                    Ok::<_, DatabaseError>(Some(()))
+                },
+                |_| MaintenanceProgress {
+                    work_remaining: remaining,
+                    ..Default::default()
+                },
+                |_| "unused",
+            )
+            .await?;
+        let completed = read().await?;
+        assert_eq!(completed.status, MaintenanceStatus::Succeeded);
+        assert_eq!(completed.work_remaining, remaining);
+    }
+    worker.close().await;
+    db.close().await;
+    Ok(())
+}

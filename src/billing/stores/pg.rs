@@ -1,4 +1,4 @@
-use super::{StoreAccount, StoreError, StoreProvider, StoreSnapshot};
+use super::{StoreAccount, StoreError, StoreJob, StoreProvider, StoreSnapshot};
 use crate::config::SecretString;
 use crate::infra::{
     crypto::{open_secret, seal_secret, sha256_hex},
@@ -82,7 +82,14 @@ SELECT provider, reference_encrypted, NULL::uuid AS user_id FROM
 billing_store_notification WHERE id=$1 AND processed_at IS NULL
 "#;
 
-const SUBSCRIPTION_REFERENCE_SQL: &str = r#"
+// A replacement can commit between scheduling and dispatch. Only a
+// reconciliation becomes obsolete. A queued acknowledgement still runs.
+const RECONCILIATION_REFERENCE_SQL: &str = r#"
+SELECT provider, reference_encrypted, user_id FROM billing_store_subscription WHERE id=$1
+AND user_id IS NOT NULL AND NOT superseded
+"#;
+
+const ACKNOWLEDGEMENT_REFERENCE_SQL: &str = r#"
 SELECT provider, reference_encrypted, user_id FROM billing_store_subscription WHERE id=$1
 AND user_id IS NOT NULL
 "#;
@@ -307,12 +314,12 @@ impl StoreRepository {
     pub async fn reference(
         &self,
         id: Uuid,
-        notification: bool,
+        job: StoreJob,
     ) -> Result<Option<(StoreProvider, String, Option<Uuid>)>, StoreError> {
-        let query = if notification {
-            NOTIFICATION_REFERENCE_SQL
-        } else {
-            SUBSCRIPTION_REFERENCE_SQL
+        let query = match job {
+            StoreJob::Notification => NOTIFICATION_REFERENCE_SQL,
+            StoreJob::Reconciliation => RECONCILIATION_REFERENCE_SQL,
+            StoreJob::Acknowledgement => ACKNOWLEDGEMENT_REFERENCE_SQL,
         };
         let row = sqlx::query(query)
             .bind(id)
@@ -419,9 +426,9 @@ impl super::StorePersistence for StoreRepository {
     fn reference(
         &self,
         id: Uuid,
-        notification: bool,
+        job: StoreJob,
     ) -> super::StoreFuture<'_, Option<super::store::PurchaseReference>> {
-        Box::pin(StoreRepository::reference(self, id, notification))
+        Box::pin(StoreRepository::reference(self, id, job))
     }
     fn complete_notification(&self, id: Uuid) -> super::StoreFuture<'_, ()> {
         Box::pin(StoreRepository::complete_notification(self, id))

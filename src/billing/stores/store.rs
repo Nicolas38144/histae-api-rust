@@ -5,6 +5,13 @@ use super::{StoreAccount, StoreFuture, StoreProvider, StoreSnapshot};
 
 pub type PurchaseReference = (StoreProvider, String, Option<Uuid>);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoreJob {
+    Notification,
+    Reconciliation,
+    Acknowledgement,
+}
+
 /// Persistence required by native billing use cases. Provider calls never run
 /// while a database transaction or an ownership lock is held.
 pub trait StorePersistence: Send + Sync {
@@ -26,8 +33,7 @@ pub trait StorePersistence: Send + Sync {
         event_id: String,
         reference: Option<String>,
     ) -> StoreFuture<'_, ()>;
-    fn reference(&self, id: Uuid, notification: bool)
-    -> StoreFuture<'_, Option<PurchaseReference>>;
+    fn reference(&self, id: Uuid, job: StoreJob) -> StoreFuture<'_, Option<PurchaseReference>>;
     fn complete_notification(&self, id: Uuid) -> StoreFuture<'_, ()>;
     fn acknowledged(&self, id: Uuid) -> StoreFuture<'_, ()>;
 }

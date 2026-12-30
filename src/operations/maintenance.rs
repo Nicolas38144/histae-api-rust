@@ -180,12 +180,13 @@ impl MaintenanceStatusStore for PgMaintenanceStatusRepository {
     ) -> MaintenanceFuture<'a> {
         Box::pin(async move {
             sqlx::query(
+                // Keep the previous backlog visible until finish publishes the new result.
                 "INSERT INTO maintenance_job_status (job_name, run_id, status, started_at)
                  VALUES ($1, $2, 'running', $3)
                  ON CONFLICT (job_name) DO UPDATE
                  SET run_id = EXCLUDED.run_id, status = 'running', started_at = EXCLUDED.started_at,
                      finished_at = NULL, duration_ms = NULL, processed_count = 0, failed_count = 0,
-                     batch_count = 0, work_remaining = false,
+                     batch_count = 0,
                      last_error_code = NULL, updated_at = clock_timestamp()
                  WHERE maintenance_job_status.started_at <= EXCLUDED.started_at
                    AND maintenance_job_status.status <> 'running'

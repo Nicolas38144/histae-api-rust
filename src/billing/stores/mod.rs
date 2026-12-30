@@ -11,4 +11,4 @@ pub mod worker;
 pub use domain::*;
 pub use gateway::{StoreGateway, StoreVerifier, VerificationSource};
 pub use service::StoreBillingService;
-pub use store::StorePersistence;
+pub use store::{StoreJob, StorePersistence};

@@ -217,6 +217,11 @@ Le compteur `histae_stream_lifetime_seconds_count` distingue les fins normales c
 est fréquent. Pour les téléchargements, corréler les erreurs avec le disque, les délais de
 lecture et les redémarrages. Une interruption après 200 ne doit pas être additionnée aux 5xx.
 
+L’API expose les histogrammes `download` pour `error` et `timeout` à zéro dès le premier
+export. Une fois cette valeur collectée, Prometheus peut compter la première série
+d’échecs. Les erreurs antérieures à la première collecte ne sont pas mesurables par
+`increase()`. Les annulations restent exclues de l’alerte.
+
 Les prérequêtes restent hors de l’admission applicative. Contrôler séparément
 `histae_cors_preflights_total{origin="allowed"}` et `origin="denied"`. Le label reflète
 uniquement la décision d’origine. Aucune valeur d’origine, IP ou URL n’est publiée.
@@ -290,6 +295,10 @@ Les séries de maintenance utilisent `maintenance_job` pour `matches`, `photos`,
 `outbox`. Prometheus conserve `job="histae-api"` pour la cible. Mettre à jour ensemble
 les règles, les tableaux de bord et les requêtes personnalisées. Les répliques lisent
 les mêmes statuts persistants. Utiliser un maximum par tâche pour les regrouper.
+
+Pendant une passe `running`, `work_remaining` conserve la dernière valeur publiée.
+La première exécution commence à faux. La fin de la passe actualise la valeur.
+Le démarrage du traitement ne suffit donc plus à interrompre une alerte en attente.
 
 Vérifier `MAINTENANCE_MODE`, le planificateur et le dernier état enregistré.
 Si `work_remaining=1`, consulter `histae_maintenance_last_failed_items` avant d’augmenter

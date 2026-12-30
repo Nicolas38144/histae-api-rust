@@ -14,7 +14,7 @@ use histae_api_rust::{
         pg::PgBillingRepository,
         store::BillingStore,
         stores::{
-            StoreBillingService, StoreError, StoreProvider, StoreSnapshot, StoreVerifier,
+            StoreBillingService, StoreError, StoreJob, StoreProvider, StoreSnapshot, StoreVerifier,
             pg::StoreRepository,
         },
     },
@@ -271,13 +271,13 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
         let delivery_kind = "billing.store.notification";
         assert_eq!(worker.process(delivery_kind, id).await, Err(StoreError::Unavailable));
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        assert!(stores.reference(id, true).await?.is_some());
+        assert!(stores.reference(id, StoreJob::Notification).await?.is_some());
 
         let retry_started = std::time::Instant::now();
         worker.process(delivery_kind, id).await?;
         let retry_elapsed = retry_started.elapsed();
         assert_eq!(attempts.load(Ordering::Relaxed), 2);
-        assert!(stores.reference(id, true).await?.is_none());
+        assert!(stores.reference(id, StoreJob::Notification).await?.is_none());
         let subscription_id: Uuid = sqlx::query_scalar(
             "UPDATE billing_store_subscription SET next_check_at = clock_timestamp()
              WHERE user_id = $1 RETURNING id",
@@ -564,7 +564,12 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
     let detached:bool=sqlx::query_scalar("SELECT user_id IS NULL AND octet_length(reference_encrypted)=0 FROM billing_store_subscription WHERE id=$1").bind(id).fetch_one(&mut *c).await?;
     assert!(detached);
     drop(c);
-    assert!(stores.reference(id, false).await?.is_none());
+    assert!(
+        stores
+            .reference(id, StoreJob::Acknowledgement)
+            .await?
+            .is_none()
+    );
     cleanup(&db, &[first, second]).await?;
     Ok(())
 }
@@ -972,4 +977,132 @@ async fn subscription_invalidation_tracks_state_changes_without_provider_details
     }
     cleanup(&db, &[user]).await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn scheduled_reconciliation_skips_replaced_play_token_but_keeps_acknowledgement()
+-> Result<(), Box<dyn std::error::Error>> {
+    use axum::{Json, Router, routing::post};
+    use histae_api_rust::infra::crypto::sha256_hex;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let config = postgres_config()?;
+    let db = Database::connect(&config).await?;
+    let outbox = job_role::connect(&config, "outbox").await?;
+    let maintenance = job_role::connect(&config, "maintenance").await?;
+    let stores = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
+    let user = Uuid::new_v4();
+    insert_user(&db, user).await?;
+    let account = stores.purchase_account(match_actor::actor(user)).await?;
+    let purchase = |token: &str| {
+        let mut row = snapshot(
+            StoreProvider::GooglePlay,
+            account.google_id.clone(),
+            sha256_hex(token.as_bytes()),
+        );
+        row.base_plan_id = Some("monthly".into());
+        row
+    };
+    let old = Uuid::new_v4().to_string();
+    let new = Uuid::new_v4().to_string();
+    let mut successor = purchase(&new);
+    successor.linked_reference_hash = Some(sha256_hex(old.as_bytes()));
+    successor.acknowledgement_required = false;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route(
+            "/verify",
+            post({
+                let calls = calls.clone();
+                let response = successor.clone();
+                move || async move {
+                    calls.fetch_add(1, Ordering::Relaxed);
+                    Json(response)
+                }
+            }),
+        )
+        .route(
+            "/acknowledge",
+            post(|| async { Json(serde_json::json!({})) }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let billing = StoreBillingConfig {
+        apple_enabled: false,
+        google_enabled: true,
+        apple_monthly_product: String::new(),
+        apple_annual_product: String::new(),
+        google_product: "premium".into(),
+        google_monthly_plan: "monthly".into(),
+        google_annual_plan: "annual".into(),
+        verifier_url: Url::parse(&format!("http://{}/", listener.local_addr()?))?,
+        verifier_ca_file: None,
+        verifier_token: SecretString::new("synthetic-verifier-token".into()),
+        production: false,
+    };
+    let worker = StoreBillingService::new(
+        StoreRepository::new(outbox, SecretString::new("01".repeat(32))),
+        Arc::new(StoreVerifier::new(billing.clone())?),
+        billing,
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let result: Result<(), Box<dyn std::error::Error>> = async {
+        stores
+            .apply(purchase(&old), old, Some(user), stores.observed_at().await?)
+            .await?;
+        let mut connection = db.acquire().await?;
+        let old_id: Uuid = sqlx::query_scalar(
+            "UPDATE billing_store_subscription SET next_check_at=clock_timestamp()
+             WHERE user_id=$1 RETURNING id",
+        )
+        .bind(user)
+        .fetch_one(&mut *connection)
+        .await?;
+        StoreRepository::schedule(&maintenance, false, true).await?;
+        stores
+            .apply(successor, new, Some(user), stores.observed_at().await?)
+            .await?;
+        let job: String = sqlx::query_scalar(
+            "SELECT e.event_type FROM outbox_event e
+             JOIN billing_store_subscription s ON s.id=e.aggregate_id
+             WHERE s.id=$1 AND s.superseded
+               AND e.event_type='billing.store.reconcile' AND e.status='pending'",
+        )
+        .bind(old_id)
+        .fetch_one(&mut *connection)
+        .await?;
+        worker.process(&job, old_id).await?;
+        assert_eq!(calls.load(Ordering::Relaxed), 0);
+
+        worker.process("billing.store.acknowledge", old_id).await?;
+        let acknowledged: bool =
+            sqlx::query_scalar("SELECT acknowledged FROM billing_store_subscription WHERE id=$1")
+                .bind(old_id)
+                .fetch_one(&mut *connection)
+                .await?;
+        assert!(acknowledged);
+
+        let current: Uuid = sqlx::query_scalar(
+            "SELECT id FROM billing_store_subscription WHERE user_id=$1 AND NOT superseded",
+        )
+        .bind(user)
+        .fetch_one(&mut *connection)
+        .await?;
+        worker.process(&job, current).await?;
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        Ok(())
+    }
+    .await;
+    server.abort();
+    sqlx::query(
+        "DELETE FROM outbox_event e USING billing_store_subscription s
+         WHERE e.aggregate_id=s.id AND s.user_id=$1",
+    )
+    .bind(user)
+    .execute(db.acquire().await?.as_mut())
+    .await?;
+    cleanup(&db, &[user]).await?;
+    result
 }
