@@ -41,7 +41,7 @@ use histae_api_rust::identity::mobile::sweego::{
 use histae_api_rust::identity::mobile::tokens::{NewRefreshToken, TokenService};
 use histae_api_rust::infra::postgres::DatabaseError;
 use histae_api_rust::outbox::{
-    types::{OutboxEvent, OutboxEventType, OutboxStatus},
+    types::{OutboxEvent, OutboxEventType},
     worker::OutboxHandler,
 };
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -565,8 +565,6 @@ impl Fixture {
                 aggregate_id: id,
                 event_type: OutboxEventType::MobileOtpSend,
                 payload: Default::default(),
-                status: OutboxStatus::Processing,
-                attempts: 1,
             };
             self.handler
                 .handle(&event, Uuid::new_v4())

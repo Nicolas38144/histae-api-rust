@@ -1,16 +1,9 @@
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-use super::{StoreAccount, StoreFuture, StoreProvider, StoreSnapshot};
+use super::{StoreAccount, StoreFuture, StoreJob, StoreProvider, StoreSnapshot};
 
 pub type PurchaseReference = (StoreProvider, String, Option<Uuid>);
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StoreJob {
-    Notification,
-    Reconciliation,
-    Acknowledgement,
-}
 
 /// Persistence required by native billing use cases. Provider calls never run
 /// while a database transaction or an ownership lock is held.

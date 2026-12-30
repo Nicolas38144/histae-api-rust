@@ -215,16 +215,15 @@ pub fn render_snapshot(
     // unobserved streams out of the in-memory activity counters.
     let lifetimes = &snapshot.streams.lifetimes;
     let zero = Counters::default();
-    let baseline = [StreamOutcome::Error, StreamOutcome::Timeout]
-        .into_iter()
-        .map(|outcome| (StreamKind::Download, outcome))
-        .filter(|key| !lifetimes.contains_key(key))
-        .map(|key| (key, &zero));
-    for ((kind, outcome), values) in lifetimes
+    let baseline = [
+        (StreamKind::Download, StreamOutcome::Error),
+        (StreamKind::Download, StreamOutcome::Timeout),
+    ];
+    let missing = baseline
         .iter()
-        .map(|(&key, values)| (key, values))
-        .chain(baseline)
-    {
+        .filter(|key| !lifetimes.contains_key(*key))
+        .map(|key| (key, &zero));
+    for ((kind, outcome), values) in lifetimes.iter().chain(missing) {
         let outcome = match outcome {
             StreamOutcome::Completed => "completed",
             StreamOutcome::Error => "error",
@@ -238,7 +237,7 @@ pub fn render_snapshot(
             (&values.buckets, &LIFETIME_BUCKETS_MS),
             values.total_duration_ms / 1000.,
             values.calls,
-            &format!(r#"kind="{}",outcome="{}""#, label(&kind), outcome),
+            &format!(r#"kind="{}",outcome="{}""#, label(kind), outcome),
         );
     }
     for route in &snapshot.http {

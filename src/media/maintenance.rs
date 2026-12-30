@@ -1,5 +1,3 @@
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use time::{OffsetDateTime, SignedDuration};
@@ -7,6 +5,7 @@ use uuid::Uuid;
 
 use super::domain::PhotoObject;
 use super::storage::PhotoObjectStorage;
+use super::store::PhotoStoreFuture;
 use crate::infra::postgres::DatabaseError;
 use crate::operations::maintenance::{MaintenanceJobName, MaintenanceProgress, MaintenanceTracker};
 
@@ -15,15 +14,12 @@ pub const PHOTO_DELETION_RETRY_MINUTES: i64 = 5;
 pub const PHOTO_MAINTENANCE_BATCH_SIZE: u32 = 100;
 pub const PHOTO_MAINTENANCE_MAX_BATCHES: u32 = 100;
 
-pub type PhotoMaintenanceFuture<'a, T> =
-    Pin<Box<dyn Future<Output = Result<T, DatabaseError>> + Send + 'a>>;
-
 pub trait PhotoMaintenanceStore: Send + Sync {
     fn purge_expired_upload_requests(
         &self,
         before: OffsetDateTime,
         limit: u32,
-    ) -> PhotoMaintenanceFuture<'_, u64>;
+    ) -> PhotoStoreFuture<'_, u64>;
 
     fn claim_cleanup_batch(
         &self,
@@ -31,14 +27,14 @@ pub trait PhotoMaintenanceStore: Send + Sync {
         stale_before: OffsetDateTime,
         retry_before: OffsetDateTime,
         limit: u32,
-    ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>>;
+    ) -> PhotoStoreFuture<'_, Vec<PhotoObject>>;
 
     fn renew_cleanup(
         &self,
         photo_id: Uuid,
         claimed_at: OffsetDateTime,
-    ) -> PhotoMaintenanceFuture<'_, bool>;
-    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, bool>;
+    ) -> PhotoStoreFuture<'_, bool>;
+    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, bool>;
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -184,7 +180,7 @@ mod tests {
             &self,
             _before: OffsetDateTime,
             _limit: u32,
-        ) -> PhotoMaintenanceFuture<'_, u64> {
+        ) -> PhotoStoreFuture<'_, u64> {
             Box::pin(async { Ok(2) })
         }
 
@@ -194,7 +190,7 @@ mod tests {
             _stale_before: OffsetDateTime,
             _retry_before: OffsetDateTime,
             _limit: u32,
-        ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>> {
+        ) -> PhotoStoreFuture<'_, Vec<PhotoObject>> {
             Box::pin(async move {
                 self.batches
                     .lock()
@@ -208,11 +204,11 @@ mod tests {
             &self,
             _photo_id: Uuid,
             _claimed_at: OffsetDateTime,
-        ) -> PhotoMaintenanceFuture<'_, bool> {
+        ) -> PhotoStoreFuture<'_, bool> {
             Box::pin(async { Ok(true) })
         }
 
-        fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, bool> {
+        fn complete_cleanup(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, bool> {
             Box::pin(async move {
                 self.completed
                     .lock()

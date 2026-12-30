@@ -139,7 +139,8 @@ livraison réelle avant de s’appuyer sur les données ou fournisseurs de produ
 
 Pour une base existante, [vérifier la version de départ](../database/legal-catalog.md)
 avant le déploiement. À partir de 012, les éditions et leurs traductions se gèrent
-dans le dashboard. Déployer l’API avec la migration 013 avant l’écran des six fiches.
+dans le dashboard. L’écran des six fiches dépend des lectures ajoutées en 013.
+Terminer la [mise à niveau du schéma](../database/database.md#base-existante) avant de le déployer.
 Un redéploiement ne nécessite aucune republication.
 
 ## Renommer le service Compose en Valkey

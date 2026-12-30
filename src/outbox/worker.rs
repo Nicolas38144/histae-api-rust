@@ -110,9 +110,7 @@ impl OutboxDispatcher for OutboxEventDispatcher {
             OutboxEventType::PhotoDelete => self.photo_delete.handle(event, worker_id),
             OutboxEventType::NotificationPush => self.notification_push.handle(event, worker_id),
             OutboxEventType::AccountErase => self.account_erase.handle(event, worker_id),
-            OutboxEventType::StoreNotification
-            | OutboxEventType::StoreReconcile
-            | OutboxEventType::StoreAcknowledge => match &self.store_billing {
+            OutboxEventType::Store(_) => match &self.store_billing {
                 Some(handler) => handler.handle(event, worker_id),
                 None => {
                     Box::pin(async { Err(DispatchFailure::transient("store_handler_unavailable")) })
@@ -364,16 +362,15 @@ enum ProcessResult {
 async fn process_event(
     store: Arc<dyn OutboxStore>,
     dispatcher: Arc<dyn OutboxDispatcher>,
-    mut event: OutboxEvent,
+    event: OutboxEvent,
     worker_id: Uuid,
     max_attempts: u16,
     max_retry_delay: Duration,
     lease: Duration,
 ) -> Result<ProcessResult, DatabaseError> {
-    if !store.start_attempt(event.id, worker_id).await? {
+    let Some(attempts) = store.start_attempt(event.id, worker_id).await? else {
         return Ok(ProcessResult::NoChange);
-    }
-    event.attempts = event.attempts.saturating_add(1).min(100);
+    };
     let operation: Result<ProcessResult, DispatchFailure> = async {
         let dispatch = dispatcher.dispatch(&event, worker_id);
         tokio::pin!(dispatch);
@@ -416,7 +413,7 @@ async fn process_event(
         Ok(result) => return Ok(result),
         Err(failure) => failure,
     };
-    let delay = SignedDuration::try_from(retry_delay(event.attempts, max_retry_delay))
+    let delay = SignedDuration::try_from(retry_delay(attempts, max_retry_delay))
         .map_err(|_| DatabaseError::QueryFailed)?;
     let retry_at = OffsetDateTime::now_utc()
         .checked_add(delay)
@@ -482,7 +479,6 @@ mod tests {
     use super::*;
     use crate::operations::maintenance::{MaintenanceFuture, MaintenanceStatusStore};
     use crate::outbox::store::OutboxFuture;
-    use crate::outbox::types::OutboxStatus;
 
     #[derive(Default)]
     struct NullMaintenanceStore;
@@ -551,8 +547,12 @@ mod tests {
             })
         }
 
-        fn start_attempt(&self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'_, bool> {
-            self.renew_claim(event_id, worker_id)
+        fn start_attempt(
+            &self,
+            _event_id: Uuid,
+            _worker_id: Uuid,
+        ) -> OutboxFuture<'_, Option<u16>> {
+            Box::pin(async move { Ok(self.renew.load(Ordering::SeqCst).then_some(1)) })
         }
 
         fn renew_claim<'a>(&'a self, _event_id: Uuid, _worker_id: Uuid) -> OutboxFuture<'a, bool> {
@@ -689,8 +689,6 @@ mod tests {
             event_type: OutboxEventType::PhotoDelete,
             aggregate_id: Uuid::new_v4(),
             payload: serde_json::Map::new(),
-            status: OutboxStatus::Processing,
-            attempts: 0,
         }
     }
 
@@ -765,16 +763,23 @@ mod tests {
         let photo = Arc::new(CountingHandler::default());
         let push = Arc::new(CountingHandler::default());
         let erasure = Arc::new(CountingHandler::default());
-        let customer = Arc::new(CountingHandler::default());
+        let stores = Arc::new(CountingHandler::default());
         let dispatcher = OutboxEventDispatcher::new(photo.clone(), push.clone(), erasure.clone())
-            .with_store_billing(customer.clone());
+            .with_store_billing(stores.clone());
         let mut known = event();
-        known.event_type = OutboxEventType::StoreReconcile;
-        assert_eq!(
-            dispatcher.dispatch(&known, Uuid::new_v4()).await,
-            Ok(DispatchOutcome::Completed)
-        );
-        assert_eq!(customer.calls.load(Ordering::SeqCst), 1);
+        for name in [
+            "billing.store.notification",
+            "billing.store.reconcile",
+            "billing.store.acknowledge",
+        ] {
+            known.event_type = OutboxEventType::parse(name.to_owned());
+            assert_eq!(known.event_type.as_str(), name);
+            assert_eq!(
+                dispatcher.dispatch(&known, Uuid::new_v4()).await,
+                Ok(DispatchOutcome::Completed)
+            );
+        }
+        assert_eq!(stores.calls.load(Ordering::SeqCst), 3);
         assert_eq!(photo.calls.load(Ordering::SeqCst), 0);
         assert_eq!(push.calls.load(Ordering::SeqCst), 0);
         assert_eq!(erasure.calls.load(Ordering::SeqCst), 0);
@@ -784,7 +789,7 @@ mod tests {
             dispatcher.dispatch(&known, Uuid::new_v4()).await,
             Err(DispatchFailure::transient("handler_failed"))
         );
-        assert_eq!(customer.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stores.calls.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

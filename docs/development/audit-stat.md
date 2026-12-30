@@ -180,7 +180,11 @@ Aucune preuve de `release-contracts.yml` pour ce groupe de révisions. Aucun ré
 pour l’API modifiée. La version antérieure de la feuille de route référençait d’autres SHA
 pour l’API, le dashboard et le site. Les résultats d’alors restent historiques.
 
-### Exécution locale sur l’arbre modifié
+### Exécution locale du lot STAT-01 à STAT-10
+
+Ces résultats décrivent la révision du premier lot. Les contrôles de la
+[supervision actuelle](../../ROADMAP.md#supervision-simplifiée--30-décembre-2026)
+figurent dans la feuille de route.
 
 | Contrôle | Résultat observé |
 | --- | --- |
@@ -190,12 +194,12 @@ pour l’API, le dashboard et le site. Les résultats d’alors restent historiq
 | [Lanceur PostgreSQL](../../scripts/verify-continuation-postgres.py) avec le migrateur natif recompilé | 123 réussites, 27 suites, dont le routeur assemblé et 4 scénarios de droits et exports. Passage de mise à niveau géographique avec `--test outbox_postgres` également réussi. |
 | [Séparation des rôles](../../scripts/verify-postgres-roles.sh) | Installation, second passage et remise à zéro sur instance jetable réussis |
 | [Restauration](../../scripts/verify-migration-copy.sh) sur PostgreSQL 18.7 / PostGIS 3.7.0 | `--fixture` et `--fixture-v11` jusqu’à 013 avec le nouveau migrateur. 69 tables contrôlées dans chaque cas, registre, preuves et second passage stables. |
-| [Services jetables](../../scripts/verify-local-services.sh) | 4 tests Valkey et 1 RustFS réussis. Configurations Compose dev et production validées hors ligne avec secrets fictifs, sans démarrage de production. Quatre configurations Prometheus, 30 règles, tests promtool réussis sur cette révision. |
+| [Services jetables](../../scripts/verify-local-services.sh) | 4 tests Valkey et 1 RustFS réussis. Configurations Compose dev et production validées hors ligne avec secrets fictifs, sans démarrage de production. Quatre configurations Prometheus et tests promtool réussis sur cette révision. |
 | `bash scripts/audit-rust.sh` | cargo-audit 0.23.0, 1 709 avis chargés, 343 dépendances examinées, aucun échec. Graphe SQLx PostgreSQL seul. |
 | Contrats croisés | Les deux comparaisons jq du workflow ont réussi sur les trois SHA clients ci-dessus. Profils identiques, six slugs et quatre langues concordants. |
 | Copies temporaires des clients | 56 tests Flutter, 33 tests Vitest du dashboard (contrat et documents). Le test de contrat isolé fait partie des 33. |
 | Chromium local | 10 scénarios dashboard avec authentificateur virtuel et API simulée. Export statique du site, post-traitement et 6 scénarios Chromium réussis. Une première tentative dashboard avec une URL de test erronée a expiré. La reprise utilise `VITE_API_URL=/api`, comme la CI. |
-| Grafana | JSON lisible, 17 identifiants de panneaux distincts, 18 expressions acceptées par promtool. Aucun contrôle visuel sur l’instance déployée. |
+| Grafana | JSON lisible, identifiants de panneaux distincts et expressions acceptées par promtool. Aucun contrôle visuel sur l’instance déployée. |
 
 
 Les tests d’intégration ont utilisé seulement des données synthétiques. Les données réelles,

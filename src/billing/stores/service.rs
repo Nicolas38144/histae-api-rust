@@ -174,37 +174,33 @@ impl StoreBillingService {
             .receive(provider, event.event_id, event.reference)
             .await
     }
-    pub async fn process(&self, kind: &str, id: Uuid) -> Result<(), StoreError> {
-        let job = match kind {
-            "billing.store.notification" => StoreJob::Notification,
-            "billing.store.reconcile" => StoreJob::Reconciliation,
-            "billing.store.acknowledge" => StoreJob::Acknowledgement,
-            _ => return Err(StoreError::Invalid),
-        };
+    pub async fn process(&self, job: StoreJob, id: Uuid) -> Result<(), StoreError> {
         let Some((provider, reference, user)) = self.repository.reference(id, job).await? else {
             return Ok(());
         };
-        if job == StoreJob::Acknowledgement {
-            self.enabled(provider)?;
-            self.gateway.acknowledge(reference).await?;
-            self.repository.acknowledged(id).await?;
-        } else {
-            let notification = job == StoreJob::Notification;
-            // Account removal must never reattach a purchase or reopen access.
-            if !notification && user.is_none() {
-                return Ok(());
+        match job {
+            StoreJob::Acknowledgement => {
+                self.enabled(provider)?;
+                self.gateway.acknowledge(reference).await?;
+                self.repository.acknowledged(id).await
             }
-            let source = if notification {
-                VerificationSource::Notification
-            } else {
-                VerificationSource::Reconciliation
-            };
-            self.refresh(user, provider, reference, source).await?;
-            if notification {
-                self.repository.complete_notification(id).await?;
+            StoreJob::Notification => {
+                self.refresh(user, provider, reference, VerificationSource::Notification)
+                    .await?;
+                self.repository.complete_notification(id).await
+            }
+            StoreJob::Reconciliation => {
+                // A detached purchase must never reopen access after account removal.
+                let Some(owner) = user else { return Ok(()) };
+                self.refresh(
+                    Some(owner),
+                    provider,
+                    reference,
+                    VerificationSource::Reconciliation,
+                )
+                .await
             }
         }
-        Ok(())
     }
 }
 

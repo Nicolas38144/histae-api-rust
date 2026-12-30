@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use crate::outbox::types::{
-    ClaimWindow, NewOutboxEvent, OutboxEvent, OutboxEventType, OutboxStatus, RetryResult,
+    ClaimWindow, NewOutboxEvent, OutboxEvent, OutboxEventType, RetryResult,
 };
 
 use super::store::{OutboxFuture, OutboxStore};
@@ -49,7 +49,7 @@ impl PgOutboxRepository {
         .bind(crate::shared::id::v7()?)
         .bind(event.event_type.as_str())
         .bind(event.aggregate_id)
-        .bind(Json(Value::Object(event.payload.clone())))
+        .bind(Json(&event.payload))
         .execute(connection)
         .await
         .map_err(map_sqlx_error)?;
@@ -73,7 +73,7 @@ impl PgOutboxRepository {
         .bind(crate::shared::id::v7()?)
         .bind(event.event_type.as_str())
         .bind(event.aggregate_id)
-        .bind(Json(Value::Object(event.payload.clone())))
+        .bind(Json(&event.payload))
         .execute(connection)
         .await
         .map_err(map_sqlx_error)?;
@@ -86,7 +86,6 @@ impl PgOutboxRepository {
         window: ClaimWindow,
         limit: u32,
     ) -> Result<Vec<OutboxEvent>, DatabaseError> {
-        type ClaimedRow = (Uuid, String, Uuid, Json<Value>, String, i16);
         let rows = sqlx::query_as::<_, ClaimedRow>(
             "WITH candidates AS (
                  SELECT id
@@ -111,8 +110,7 @@ impl PgOutboxRepository {
                  locked_at = $2, locked_by = $1
              FROM candidates
              WHERE event.id = candidates.id
-             RETURNING event.id, event.event_type, event.aggregate_id, event.payload,
-                       event.status, event.attempts",
+             RETURNING event.id, event.event_type, event.aggregate_id, event.payload",
         )
         .bind(worker_id)
         .bind(window.now)
@@ -137,18 +135,20 @@ impl OutboxStore for PgOutboxRepository {
         Box::pin(self.claim_batch_query(worker_id, window, limit))
     }
 
-    fn start_attempt(&self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'_, bool> {
+    fn start_attempt(&self, event_id: Uuid, worker_id: Uuid) -> OutboxFuture<'_, Option<u16>> {
         Box::pin(async move {
-            let result = sqlx::query(
+            sqlx::query_scalar::<_, i16>(
                 "UPDATE outbox_event SET locked_at = clock_timestamp(), attempts = LEAST(attempts + 1, 100)
-                 WHERE id = $1 AND status = 'processing' AND locked_by = $2",
+                 WHERE id = $1 AND status = 'processing' AND locked_by = $2
+                 RETURNING attempts",
             )
             .bind(event_id)
             .bind(worker_id)
-            .execute(self.database.acquire().await?.as_mut())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
-            .map_err(map_sqlx_error)?;
-            Ok(result.rows_affected() == 1)
+            .map_err(map_sqlx_error)?
+            .map(attempt_number)
+            .transpose()
         })
     }
 
@@ -263,23 +263,22 @@ impl OutboxStore for PgOutboxRepository {
     }
 }
 
-fn map_claimed_row(
-    row: (Uuid, String, Uuid, Json<Value>, String, i16),
-) -> Result<OutboxEvent, DatabaseError> {
-    let (id, event_type, aggregate_id, Json(payload), status, attempts) = row;
-    let payload = payload
-        .as_object()
-        .cloned()
-        .ok_or(DatabaseError::QueryFailed)?;
-    let status = OutboxStatus::parse(&status).ok_or(DatabaseError::QueryFailed)?;
-    let attempts = u16::try_from(attempts).map_err(|_| DatabaseError::QueryFailed)?;
+type ClaimedRow = (Uuid, String, Uuid, Json<Value>);
+
+fn attempt_number(value: i16) -> Result<u16, DatabaseError> {
+    u16::try_from(value).map_err(|_| DatabaseError::QueryFailed)
+}
+
+fn map_claimed_row(row: ClaimedRow) -> Result<OutboxEvent, DatabaseError> {
+    let (id, event_type, aggregate_id, Json(payload)) = row;
+    let Value::Object(payload) = payload else {
+        return Err(DatabaseError::QueryFailed);
+    };
     Ok(OutboxEvent {
         id,
         event_type: OutboxEventType::parse(event_type),
         aggregate_id,
         payload,
-        status,
-        attempts,
     })
 }
 
@@ -296,8 +295,6 @@ mod tests {
             "future.effect".to_owned(),
             aggregate_id,
             Json(serde_json::json!({})),
-            "processing".to_owned(),
-            1,
         ))
         .expect("a schema-valid row should map");
         assert_eq!(event.id, id);
@@ -315,8 +312,6 @@ mod tests {
             "photo.delete".to_owned(),
             Uuid::new_v4(),
             Json(serde_json::json!([])),
-            "processing".to_owned(),
-            1,
         );
         assert_eq!(map_claimed_row(row), Err(DatabaseError::QueryFailed));
     }

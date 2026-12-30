@@ -4,6 +4,23 @@ use serde_json::{Map, Value};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StoreJob {
+    Notification,
+    Reconciliation,
+    Acknowledgement,
+}
+
+impl StoreJob {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Notification => "billing.store.notification",
+            Self::Reconciliation => "billing.store.reconcile",
+            Self::Acknowledgement => "billing.store.acknowledge",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OutboxEventType {
     MobileOtpSend,
@@ -12,9 +29,7 @@ pub enum OutboxEventType {
     NotificationPush,
     RealtimeInvalidate,
     AccountErase,
-    StoreNotification,
-    StoreReconcile,
-    StoreAcknowledge,
+    Store(StoreJob),
     Unsupported(String),
 }
 
@@ -27,9 +42,9 @@ impl OutboxEventType {
             "realtime.invalidate" => Self::RealtimeInvalidate,
             "notification.push" => Self::NotificationPush,
             "account.erase" => Self::AccountErase,
-            "billing.store.notification" => Self::StoreNotification,
-            "billing.store.reconcile" => Self::StoreReconcile,
-            "billing.store.acknowledge" => Self::StoreAcknowledge,
+            "billing.store.notification" => Self::Store(StoreJob::Notification),
+            "billing.store.reconcile" => Self::Store(StoreJob::Reconciliation),
+            "billing.store.acknowledge" => Self::Store(StoreJob::Acknowledgement),
             _ => Self::Unsupported(value),
         }
     }
@@ -42,9 +57,7 @@ impl OutboxEventType {
             Self::RealtimeInvalidate => "realtime.invalidate",
             Self::NotificationPush => "notification.push",
             Self::AccountErase => "account.erase",
-            Self::StoreNotification => "billing.store.notification",
-            Self::StoreReconcile => "billing.store.reconcile",
-            Self::StoreAcknowledge => "billing.store.acknowledge",
+            Self::Store(job) => job.as_str(),
             Self::Unsupported(value) => value,
         }
     }
@@ -56,36 +69,13 @@ impl fmt::Display for OutboxEventType {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OutboxStatus {
-    Pending,
-    Processing,
-    Completed,
-    DeadLetter,
-    Discarded,
-}
-
-impl OutboxStatus {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "pending" => Some(Self::Pending),
-            "processing" => Some(Self::Processing),
-            "completed" => Some(Self::Completed),
-            "dead_letter" => Some(Self::DeadLetter),
-            "discarded" => Some(Self::Discarded),
-            _ => None,
-        }
-    }
-}
-
+/// Payload claimed for dispatch. Ownership and retry state stay in PostgreSQL.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OutboxEvent {
     pub id: Uuid,
     pub event_type: OutboxEventType,
     pub aggregate_id: Uuid,
     pub payload: Map<String, Value>,
-    pub status: OutboxStatus,
-    pub attempts: u16,
 }
 
 #[derive(Clone, Debug, PartialEq)]

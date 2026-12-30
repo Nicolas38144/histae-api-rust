@@ -7,7 +7,7 @@ use axum::http::{StatusCode, header};
 use fixture::{Fixture, ORIGIN, PHONE, TestResult};
 use histae_api_rust::infra::crypto::sha256_hex;
 use histae_api_rust::outbox::{
-    types::{DispatchOutcome, OutboxEvent, OutboxEventType, OutboxStatus},
+    types::{DispatchOutcome, OutboxEvent, OutboxEventType},
     worker::OutboxHandler,
 };
 use serde_json::json;
@@ -293,8 +293,6 @@ async fn account_otp_replays_share_limits_and_session_without_website_payments()
             event_type: OutboxEventType::WebOtpSend,
             aggregate_id: id.as_str().unwrap().parse().unwrap(),
             payload: Default::default(),
-            status: OutboxStatus::Processing,
-            attempts: 1,
         };
         let unknown = work(&unknown_body["challenge_id"]);
         let known = work(challenge.as_ref().unwrap());

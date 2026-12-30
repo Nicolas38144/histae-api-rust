@@ -29,7 +29,7 @@ dans une transaction encore ouverte pendant la purge. La décision conserve ses
 
 Un échec du PUT laissait une photo en traitement, ce qui bloquait la suivante.
 Le [service](../../src/media/service.rs) fait maintenant passer l’objet incertain
-en suppression et la demande en `retryable` dans une [transaction](../../src/media/pg.rs).
+en suppression et la demande en `retryable` dans une [requête atomique](../../src/media/pg.rs).
 L’empreinte reste liée à la clé. Un nouvel essai dispose de sa propre clé objet.
 La maintenance peut donc retirer l’ancien objet sans toucher à la nouvelle photo.
 
@@ -59,10 +59,12 @@ disponible avec son compteur intact.
 ### STAT-25 — Compter les tentatives au démarrage du traitement
 
 Le [worker](../../src/outbox/worker.rs) réserve jusqu’à 50 événements pour cinq
-traitements simultanés. Il confirme la propriété du bail et incrémente le compteur
-ensemble, à l’entrée dans le traitement. Le [test à deux workers](../../tests/outbox_postgres.rs)
+traitements simultanés. Au démarrage, [PostgreSQL](../../src/outbox/pg.rs) vérifie le propriétaire
+du bail, incrémente le compteur et renvoie la tentative qui détermine le délai de reprise.
+Le [test à deux workers](../../tests/outbox_postgres.rs)
 vérifie zéro tentative après reprise d’une réservation abandonnée, le refus de
 l’ancien propriétaire puis une tentative après démarrage et renouvellement du bail.
+Il vérifie aussi que le compteur renvoyé plafonne à 100.
 
 ### STAT-26 — Garder le reliquat de purge visible entre deux nettoyages
 

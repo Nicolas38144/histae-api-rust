@@ -2,8 +2,38 @@
 
 Point du 30 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
 Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
-Le second lot est intégré dans `dbacdff` et les corrections API de STAT-21 à STAT-30 dans `7390612`.
+Le second lot est intégré dans `dbacdff`, la simplification de la supervision dans `b4e5223`,
+les corrections STAT-21 à STAT-30 dans `7390612` et STAT-31 à STAT-33 dans `7bb2347`.
 Aucun déploiement ni test sur des services de production.
+
+## Refactoring après STAT-33 — 30 décembre 2026
+
+- [x] Le [worker](src/outbox/worker.rs) calcule son délai de reprise avec la tentative
+  que [PostgreSQL](src/outbox/pg.rs) vient d’enregistrer. L’événement transmis au gestionnaire
+  garde son identifiant, son type, sa cible et son contenu. Les statuts restent consultables
+  dans l’administration.
+- [x] Les [tâches de boutique](src/billing/stores/service.rs) utilisent un type Rust commun
+  de la mise en file au traitement. Les trois noms persistés sont conservés.
+- [x] La [réservation d’une photo](src/media/pg.rs) conserve l’ordre des verrous. Une seule
+  requête rend la demande réutilisable si la photo en traitement passe en suppression.
+- [x] L’[export Prometheus](src/operations/prometheus.rs) complète uniquement les séries de
+  téléchargement manquantes. Le [contrôle de restauration](scripts/verify-migration-copy.sh)
+  utilise une version cible commune pour vérifier la source et le registre final.
+
+### Vérifications locales du refactoring
+
+- [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans
+  fonctionnalités par défaut, Clippy général et strict. 442 tests réussis, aucun ignoré.
+- [x] **PostgreSQL jetable.** 127 tests réussis, aucun ignoré, dont les 170 routes
+  assemblées, le budget de trois API, les baux de l’outbox, les achats simulés et les
+  reprises d’envoi de photos. Les données fictives et la base ont été supprimées.
+- [x] **Services jetables.** Quatre tests Valkey et un test S3 sur RustFS réussis.
+  Le contrôle de disponibilité de RustFS a réussi après une nouvelle tentative au démarrage.
+- [x] **Restauration isolée.** 27 cas de contrôle de la version de départ. Sur PostgreSQL
+  18.7 avec PostGIS 3.7 sans réseau, la restauration fictive et le second passage jusqu’à
+  015 conservent les comptages des 69 tables contrôlées, les déclencheurs et le registre.
+- [x] **Supervision.** Quatre configurations Prometheus, 29 règles, 19 scénarios
+  d’alertes, 17 expressions Grafana et découverte de trois répliques fictives.
 
 ## Audit correctif STAT-31 à STAT-33 — 30 décembre 2026
 
@@ -12,11 +42,11 @@ d’alerte, les contrats HTTP et le schéma PostgreSQL restent inchangés.
 
 ### STAT-31 — Détecter les premières erreurs de téléchargement
 
-- [x] L’[export Prometheus](src/operations/prometheus.rs#L218) publie dès le démarrage
+- [x] L’[export Prometheus](src/operations/prometheus.rs) publie dès le démarrage
   les deux histogrammes `download` pour `error` et `timeout` à zéro. Dès qu’une issue est
   observée, ses mesures remplacent la série vide. Les compteurs internes de flux restent
   réservés aux événements réels.
-- [x] Le [test Rust](src/operations/prometheus.rs#L751) vérifie compteurs, sommes et bornes,
+- [x] Le [test Rust](src/operations/prometheus.rs) vérifie compteurs, sommes et bornes,
   sans doublon. Les [tests Prometheus](observability/prometheus/alerts.test.yml) contrôlent
   le déclenchement après deux erreurs et une expiration, puis la résolution. Deux erreurs
   et cinq annulations ne déclenchent rien. Comme pour tout calcul de hausse, une première
@@ -24,23 +54,23 @@ d’alerte, les contrats HTTP et le schéma PostgreSQL restent inchangés.
 
 ### STAT-32 — Garder le signal de travail restant pendant une passe
 
-- [x] Le [démarrage](src/operations/maintenance.rs#L184) conserve la dernière valeur de
+- [x] Le [démarrage](src/operations/maintenance.rs) conserve la dernière valeur de
   `work_remaining` pendant l’état `running`. Une première insertion garde la valeur initiale
-  à faux. La [fin de passe](src/operations/maintenance.rs#L221) publie la nouvelle valeur.
+  à faux. La [fin de passe](src/operations/maintenance.rs) publie la nouvelle valeur.
   Une collecte pendant le traitement ne remet donc plus à zéro le délai de 15 minutes
   de l’alerte. Ce correctif complète la mémorisation du reliquat par le worker en STAT-26.
-- [x] Le [test PostgreSQL](tests/maintenance_outbox_postgres.rs#L605) observe la ligne
+- [x] Le [test PostgreSQL](tests/maintenance_outbox_postgres.rs) observe la ligne
   depuis une autre connexion pendant les passes du rôle outbox. Il vérifie l’apparition,
   le maintien puis la disparition du signal une fois le reliquat traité.
 
 ### STAT-33 — Ignorer les réconciliations d’achats remplacés
 
-- [x] Le [service](src/billing/stores/service.rs#L178) distingue les trois opérations
-  de boutique. Seule la [lecture pour réconciliation](src/billing/stores/pg.rs#L87)
+- [x] Le [service](src/billing/stores/service.rs) distingue les trois opérations
+  de boutique. Seule la [lecture pour réconciliation](src/billing/stores/pg.rs)
   exclut un achat remplacé depuis la mise en file. Le worker termine alors la tâche sans
   appel externe. Les notifications et les acquittements conservent leurs traitements.
   En cas de remplacement après cette lecture, la protection existante en écriture reste active.
-- [x] Le [test Google Play](tests/store_billing_postgres.rs#L983) planifie la relecture
+- [x] Le [test Google Play](tests/store_billing_postgres.rs) planifie la relecture
   avant de remplacer l’achat. Le vérificateur local reçoit zéro demande de vérification
   pour l’ancien achat et une pour le nouveau. L’acquittement en attente de l’ancien achat
   aboutit et la base enregistre le résultat.
@@ -90,13 +120,13 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 - [x] **PostgreSQL 18.7 et PostGIS 3.7.** 125 tests sur base neuve, dont les 170 routes et le budget de trois API. Sur le socle historique peuplé, 24 tests ciblés de découverte, maintenance, boutiques, outbox et photos. [Guide des tests](tests/README.md#postgresql-isolé).
 - [x] **Migration 015.** Création, mise à niveau, second passage, recréation de schéma et séparation des rôles. Restauration d’une sauvegarde fictive avec `verify-migration-copy.sh --fixture`, 69 tables contrôlées et registre stable.
 - [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. [Test Caddy](../histae-reverse-proxy/tests/monitoring.sh) sans réseau externe avec dashboard, autorisation et outils simulés.
-- [ ] **Livraison ultérieure.** Appliquer la [migration 015](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
+- [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 015](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
 
 ## Audit correctif STAT-11 à STAT-20
 
 | Constat | Correction | Vérification locale |
 | --- | --- | --- |
-| STAT-11 | Retrait de la tâche `billing` héritée de Stripe. L’administration et Prometheus partagent [quatre tâches et leurs délais](src/operations/maintenance.rs). | Export des quatre tâches, sans alerte pour une cinquième. Les achats Apple et Google gardent leurs propres métriques. |
+| STAT-11 | L’administration et Prometheus partagent [quatre tâches et leurs délais](src/operations/maintenance.rs). | Export limité aux quatre tâches actives. Les achats Apple et Google gardent leurs propres métriques. |
 | STAT-12 | [La maintenance](src/app/maintenance.rs) attend tous les traitements indépendants et signale l’échec de la planification. | Droit SQL retiré sur une base jetable, succès des matchs, des photos et de la rétention, puis reprise après restitution du droit. |
 | STAT-13 | [La planification](db/014_maintenance.sql) filtre les boutiques activées et décale uniquement les échéances des événements réellement remis en file. | Abonnement Apple exclu quand seul Google est actif, événement en attente préservé, événement terminé réutilisé. |
 | STAT-14 | [Découverte DNS](docs/operations/observability.md) de chaque réplique conteneurisée et alerte si toutes les cibles disparaissent. | Trois adresses sur le réseau privé, dépendances distinguées par instance, files partagées comptées une seule fois dans Grafana. |
@@ -107,18 +137,12 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 | STAT-19 | `maintenance_job` identifie la tâche et `job` reste réservé à la cible Prometheus. [Grafana](observability/grafana/dashboards/histae-operations.json) affiche le maximum des trois indicateurs par tâche. | [Test PromQL](observability/prometheus/alerts.test.yml) avec travail restant malgré des indicateurs de retard et d’absence à zéro. |
 | STAT-20 | [La validation de l’API](src/config/loader.rs) exige les chemins absolus du répertoire d’export et du socket photo en production, y compris avec `--check-config`. | Configuration fictive incomplète, socket relatif refusé et configuration complète acceptée. |
 
-**Mise à niveau.** Suspendre la maintenance, laisser finir la passe en cours puis appliquer la
-[migration 014](docs/database/database.md#base-existante) avant de démarrer les nouveaux binaires.
-Sur un ancien volume dev, [activer le compte de maintenance](docs/database/postgres-roles.md#réappliquer-les-droits-sur-un-volume-existant).
-Relancer la maintenance avec la nouvelle image et synchroniser les règles Prometheus et Grafana.
-Les plafonds de connexions et la mémoire PostgreSQL restent inchangés.
-
 ### Vérifications locales du 30 décembre 2026
 
 - [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut, Clippy général et strict. Les 441 tests de `cargo test --locked --all-targets` passent, sans test ignoré.
 - [x] **PostgreSQL.** 125 tests sur base neuve, dont les 170 routes assemblées et les trois API. Sur base mise à niveau, 12 tests ciblés couvrent le budget, la maintenance concurrente, les achats et l’outbox. [Procédure locale](tests/README.md).
 - [x] **Migration et droits.** PostgreSQL 18.7 et PostGIS 3.7 jetables. Création, reprise du socle historique peuplé, second passage, recréation du schéma et réactivation du rôle de maintenance. Droits de planification refusés à l’API et à l’outbox.
-- [x] **Supervision.** Compose dev et production validés localement, y compris la configuration de production sans supervision. Quatre configurations Prometheus, 30 règles, 18 expressions Grafana sur cette révision.
+- [x] **Supervision.** Compose dev et production validés localement, y compris la configuration de production sans supervision. Configurations Prometheus, règles et expressions Grafana validées sur cette révision.
 - [x] **Services jetables.** Les quatre tests Valkey et le test S3 sur RustFS passent lors de la réexécution complète du [script final](scripts/verify-local-services.sh).
 - [x] **Achats.** Six tests Node du vérificateur de boutiques avec données fictives et serveurs locaux.
 - [ ] **Recette ultérieure.** Tester la disparition d’une réplique et l’arrêt en charge sur une pile complète. La découverte DNS utilise trois conteneurs factices et la saturation SQL trois routeurs en mémoire. Aucun achat réel ni appel aux boutiques.
@@ -155,7 +179,7 @@ les tests et les limites pour chaque constat. « Validé » correspond au périm
 
 - [x] **Local, Debian 13 et Rust 1.100.0.** Formatage, compilation avec et sans fonctionnalités par défaut, Clippy général et strict, 439 tests Rust et RustSec sur 343 dépendances. Les 3 tests d’inventaire passent après actualisation de Postman FR/EN.
 - [x] **Services jetables.** 123 tests PostgreSQL/PostGIS, dont l’assemblage des 170 routes. Vérification additionnelle de la mise à niveau géographique, séparation des rôles et deux restaurations fictives jusqu’à 013. Quatre tests Valkey et un RustFS réussis.
-- [x] **Supervision locale.** Compose, quatre configurations Prometheus, 30 règles, tests d’alertes, 18 requêtes Grafana validés sur cette révision. Aucune livraison externe.
+- [x] **Supervision locale.** Compose, Prometheus, alertes et requêtes Grafana validés sur cette révision.
 - [x] **Clients sur copies temporaires.** Profils, six slugs et quatre langues concordants. 56 tests Flutter, 33 Vitest, 10 Chromium dashboard avec authentificateur virtuel, génération du site et 6 Chromium site avec réponses simulées.
 - [x] **CI hébergée de départ uniquement.** GitHub confirme les cinq runs réussis de l’API `f8949e62`, de l’app `e43d064c`, du dashboard `525de69f` et du site `e8e1cfed`. Voir les [SHA complets et numéros de runs](docs/development/audit-stat.md#ci-hébergée).
 

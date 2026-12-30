@@ -13,7 +13,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::domain::{CreationResult, PhotoObject, ProcessingPhoto};
-use super::maintenance::{PhotoMaintenanceFuture, PhotoMaintenanceStore};
+use super::maintenance::PhotoMaintenanceStore;
 use crate::infra::postgres::{Database, DatabaseError, map_sqlx_error};
 use crate::media::codec::ProcessedPhoto;
 use crate::outbox::pg::PgOutboxRepository;
@@ -29,31 +29,28 @@ pub struct PgPhotoRepository {
 }
 
 impl PgPhotoRepository {
-    fn delete_pending(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, bool> {
-        Box::pin(async move {
-            self.database
-                .transaction(|connection| {
-                    Box::pin(async move {
-                        sqlx::query(
-                            "UPDATE photo_upload_request SET status = 'consumed', photo_id = NULL,
+    async fn delete_pending(&self, photo_id: Uuid) -> Result<bool, DatabaseError> {
+        self.database
+            .transaction(|connection| {
+                Box::pin(async move {
+                    sqlx::query(
+                        "UPDATE photo_upload_request SET status = 'consumed', photo_id = NULL,
                      updated_at = clock_timestamp() WHERE photo_id = $1",
-                        )
-                        .bind(photo_id)
-                        .execute(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        let result = sqlx::query(
-                            "DELETE FROM user_photo WHERE id = $1 AND status = 'deleting'",
-                        )
-                        .bind(photo_id)
-                        .execute(&mut *connection)
-                        .await
-                        .map_err(map_sqlx_error)?;
-                        Ok(result.rows_affected() == 1)
-                    })
+                    )
+                    .bind(photo_id)
+                    .execute(&mut *connection)
+                    .await
+                    .map_err(map_sqlx_error)?;
+                    let result =
+                        sqlx::query("DELETE FROM user_photo WHERE id = $1 AND status = 'deleting'")
+                            .bind(photo_id)
+                            .execute(&mut *connection)
+                            .await
+                            .map_err(map_sqlx_error)?;
+                    Ok(result.rows_affected() == 1)
                 })
-                .await
-        })
+            })
+            .await
     }
 
     pub fn new(database: Database, outbox: PgOutboxRepository) -> Self {
@@ -64,58 +61,9 @@ impl PgPhotoRepository {
 impl PhotoStore for PgPhotoRepository {
     fn create_processing(&self, photo: ProcessingPhoto) -> PhotoStoreFuture<'_, CreationResult> {
         Box::pin(async move {
-            self.database.transaction(|connection| Box::pin(async move {
-                if let Err(error)=crate::identity::pg_guards::lock_actor(connection,photo.actor).await {
-                    return match error { DatabaseError::AccountUnavailable=>Ok(CreationResult::ProfileNotFound),other=>Err(other) };
-                }
-                if !lock_active_profile(connection, photo.actor.user_id).await? {
-                    return Ok(CreationResult::ProfileNotFound);
-                }
-                sqlx::query(
-                    "DELETE FROM photo_upload_request
-                     WHERE user_id = $1 AND idempotency_key = $2 AND expires_at <= $3",
-                )
-                .bind(photo.actor.user_id).bind(photo.idempotency_key).bind(photo.created_at)
-                .execute(&mut *connection).await.map_err(map_sqlx_error)?;
-
-                let existing = sqlx::query_as::<_, ExistingUploadRequest>(
-                    "SELECT request.request_sha256, request.status, request.photo_id,
-                            candidate.user_id, candidate.object_key, candidate.status,
-                            moderation.status, moderation.reason_codes
-                     FROM photo_upload_request AS request
-                     LEFT JOIN user_photo AS candidate ON candidate.id = request.photo_id
-                     LEFT JOIN content_moderation_case AS moderation ON moderation.photo_id = candidate.id
-                     WHERE request.user_id = $1 AND request.idempotency_key = $2",
-                )
-                .bind(photo.actor.user_id).bind(photo.idempotency_key)
-                .fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
-                if let Some(result) = existing_result(existing, &photo)? { return Ok(result); }
-
-                let active: Option<i32> = sqlx::query_scalar(
-                    "SELECT 1 FROM user_photo
-                     WHERE user_id = $1 AND status IN ('pending', 'processing') LIMIT 1",
-                ).bind(photo.actor.user_id).fetch_optional(&mut *connection).await.map_err(map_sqlx_error)?;
-                if active.is_some() { return Ok(CreationResult::UpdateInProgress); }
-
-                sqlx::query("INSERT INTO user_photo (id, user_id, object_key, status) VALUES ($1, $2, $3, 'processing')")
-                    .bind(photo.id).bind(photo.actor.user_id).bind(&photo.object_key)
-                    .execute(&mut *connection).await.map_err(map_sqlx_error)?;
-                sqlx::query(
-                    "INSERT INTO photo_upload_request
-                     (user_id, idempotency_key, request_sha256, photo_id, status, created_at, updated_at, expires_at)
-                     VALUES ($1, $2, $3, $4, 'processing', $5, $5, $6)
-                     ON CONFLICT (user_id, idempotency_key) DO UPDATE
-                     SET status='processing', photo_id=EXCLUDED.photo_id, updated_at=EXCLUDED.updated_at,
-                         expires_at=EXCLUDED.expires_at
-                     WHERE photo_upload_request.status='retryable'
-                       AND photo_upload_request.request_sha256=EXCLUDED.request_sha256
-                     RETURNING photo_id",
-                )
-                .bind(photo.actor.user_id).bind(photo.idempotency_key).bind(photo.request_sha256.as_slice())
-                .bind(photo.id).bind(photo.created_at).bind(photo.expires_at)
-                .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
-                Ok(CreationResult::Created)
-            })).await
+            self.database
+                .transaction(|connection| Box::pin(reserve_upload(connection, photo)))
+                .await
         })
     }
 
@@ -295,19 +243,24 @@ impl PhotoStore for PgPhotoRepository {
         Box::pin(async move {
             // A timed-out PUT can still reach storage. Keep its unique object
             // key for delayed cleanup, detached from subsequent attempts.
-            self.database.transaction(|connection| Box::pin(async move {
-                let failed = sqlx::query(
-                    "UPDATE user_photo SET status='deleting', updated_at=clock_timestamp()
-                     WHERE id=$1 AND user_id=$2 AND status='processing'",
-                ).bind(photo_id).bind(user_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
-                if failed.rows_affected() == 1 {
-                    sqlx::query(
-                        "UPDATE photo_upload_request SET status='retryable', photo_id=NULL,
-                         updated_at=clock_timestamp() WHERE photo_id=$1 AND user_id=$2 AND status='processing'",
-                    ).bind(photo_id).bind(user_id).execute(&mut *connection).await.map_err(map_sqlx_error)?;
-                }
-                Ok(())
-            })).await
+            sqlx::query(
+                "WITH failed AS (
+                     UPDATE user_photo SET status='deleting', updated_at=clock_timestamp()
+                     WHERE id=$1 AND user_id=$2 AND status='processing'
+                     RETURNING id, user_id
+                 )
+                 UPDATE photo_upload_request AS request
+                 SET status='retryable', photo_id=NULL, updated_at=clock_timestamp()
+                 FROM failed
+                 WHERE request.photo_id=failed.id AND request.user_id=failed.user_id
+                   AND request.status='processing'",
+            )
+            .bind(photo_id)
+            .bind(user_id)
+            .execute(self.database.acquire().await?.as_mut())
+            .await
+            .map_err(map_sqlx_error)?;
+            Ok(())
         })
     }
 
@@ -331,7 +284,7 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
         &self,
         before: time::OffsetDateTime,
         limit: u32,
-    ) -> PhotoMaintenanceFuture<'_, u64> {
+    ) -> PhotoStoreFuture<'_, u64> {
         Box::pin(async move {
             let result = sqlx::query(
                 "DELETE FROM photo_upload_request
@@ -356,7 +309,7 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
         stale_before: time::OffsetDateTime,
         retry_before: time::OffsetDateTime,
         limit: u32,
-    ) -> PhotoMaintenanceFuture<'_, Vec<PhotoObject>> {
+    ) -> PhotoStoreFuture<'_, Vec<PhotoObject>> {
         Box::pin(async move {
             let rows = sqlx::query_as::<_, (Uuid, Uuid, String)>(
                 "WITH candidates AS (
@@ -395,7 +348,7 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
         &self,
         photo_id: Uuid,
         claimed_at: time::OffsetDateTime,
-    ) -> PhotoMaintenanceFuture<'_, bool> {
+    ) -> PhotoStoreFuture<'_, bool> {
         Box::pin(async move {
             let result = sqlx::query(
                 "UPDATE user_photo SET updated_at=clock_timestamp()
@@ -410,9 +363,84 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
         })
     }
 
-    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoMaintenanceFuture<'_, bool> {
-        self.delete_pending(photo_id)
+    fn complete_cleanup(&self, photo_id: Uuid) -> PhotoStoreFuture<'_, bool> {
+        Box::pin(self.delete_pending(photo_id))
     }
+}
+
+async fn reserve_upload(
+    connection: &mut PgConnection,
+    photo: ProcessingPhoto,
+) -> Result<CreationResult, DatabaseError> {
+    let user_id = photo.actor.user_id;
+    if let Err(error) = crate::identity::pg_guards::lock_actor(connection, photo.actor).await {
+        return match error {
+            DatabaseError::AccountUnavailable => Ok(CreationResult::ProfileNotFound),
+            other => Err(other),
+        };
+    }
+    if !lock_active_profile(connection, user_id).await? {
+        return Ok(CreationResult::ProfileNotFound);
+    }
+    sqlx::query(
+        "DELETE FROM photo_upload_request
+         WHERE user_id = $1 AND idempotency_key = $2 AND expires_at <= $3",
+    )
+    .bind(user_id)
+    .bind(photo.idempotency_key)
+    .bind(photo.created_at)
+    .execute(&mut *connection)
+    .await
+    .map_err(map_sqlx_error)?;
+
+    let existing = sqlx::query_as::<_, ExistingUploadRequest>(
+        "SELECT request.request_sha256, request.status, request.photo_id,
+                candidate.user_id, candidate.object_key, candidate.status,
+                moderation.status, moderation.reason_codes
+         FROM photo_upload_request AS request
+         LEFT JOIN user_photo AS candidate ON candidate.id = request.photo_id
+         LEFT JOIN content_moderation_case AS moderation ON moderation.photo_id = candidate.id
+         WHERE request.user_id = $1 AND request.idempotency_key = $2",
+    )
+    .bind(user_id)
+    .bind(photo.idempotency_key)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    if let Some(result) = existing_result(existing, &photo)? {
+        return Ok(result);
+    }
+
+    let active: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM user_photo
+         WHERE user_id = $1 AND status IN ('pending', 'processing') LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(map_sqlx_error)?;
+    if active.is_some() {
+        return Ok(CreationResult::UpdateInProgress);
+    }
+
+    sqlx::query("INSERT INTO user_photo (id, user_id, object_key, status) VALUES ($1, $2, $3, 'processing')")
+        .bind(photo.id).bind(user_id).bind(&photo.object_key)
+        .execute(&mut *connection).await.map_err(map_sqlx_error)?;
+    sqlx::query(
+        "INSERT INTO photo_upload_request
+         (user_id, idempotency_key, request_sha256, photo_id, status, created_at, updated_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'processing', $5, $5, $6)
+         ON CONFLICT (user_id, idempotency_key) DO UPDATE
+         SET status='processing', photo_id=EXCLUDED.photo_id, updated_at=EXCLUDED.updated_at,
+             expires_at=EXCLUDED.expires_at
+         WHERE photo_upload_request.status='retryable'
+           AND photo_upload_request.request_sha256=EXCLUDED.request_sha256
+         RETURNING photo_id",
+    )
+    .bind(user_id).bind(photo.idempotency_key).bind(photo.request_sha256.as_slice())
+    .bind(photo.id).bind(photo.created_at).bind(photo.expires_at)
+    .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
+    Ok(CreationResult::Created)
 }
 
 async fn lock_active_profile(

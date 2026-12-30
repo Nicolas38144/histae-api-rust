@@ -386,15 +386,30 @@ async fn assert_claim_protocol(database: &Database) -> Result<(), Box<dyn std::e
         .await?;
     assert_eq!(reclaimed.len(), 1);
     assert_eq!(reclaimed[0].id, third.id);
-    assert_eq!(reclaimed[0].attempts, 0);
-    assert!(!repository.start_attempt(third.id, first_worker).await?);
-    assert!(repository.start_attempt(third.id, second_worker).await?);
+    assert_eq!(
+        repository.start_attempt(third.id, first_worker).await?,
+        None
+    );
+    assert_eq!(
+        repository.start_attempt(third.id, second_worker).await?,
+        Some(1)
+    );
     assert!(repository.renew_claim(third.id, second_worker).await?);
     let attempts: i16 = sqlx::query_scalar("SELECT attempts FROM outbox_event WHERE id=$1")
         .bind(third.id)
         .fetch_one(&mut *connection)
         .await?;
     assert_eq!(attempts, 1);
+    sqlx::query("UPDATE outbox_event SET attempts=99 WHERE id=$1")
+        .bind(third.id)
+        .execute(&mut *connection)
+        .await?;
+    for _ in 0..2 {
+        assert_eq!(
+            repository.start_attempt(third.id, second_worker).await?,
+            Some(100)
+        );
+    }
 
     // Requeue one old event while the other can be purged immediately.
     sqlx::query("UPDATE outbox_event SET status='completed',processed_at='1960-01-01',locked_at=NULL,locked_by=NULL WHERE id IN ($1,$2)")
@@ -535,7 +550,11 @@ async fn assert_durable_revocation(database: &Database) -> Result<(), Box<dyn st
         .find(|row| row.id == original.id)
         .expect("reclaimed invalidation");
     assert_eq!(event.payload, original.payload);
-    assert_eq!(event.attempts, original.attempts);
+    let attempts: i16 = sqlx::query_scalar("SELECT attempts FROM outbox_event WHERE id=$1")
+        .bind(event.id)
+        .fetch_one(database.acquire().await?.as_mut())
+        .await?;
+    assert_eq!(attempts, 0);
     assert!(!repository.complete(event.id, first_worker, now).await?);
     assert!(!repository.renew_claim(event.id, first_worker).await?);
     assert_eq!(

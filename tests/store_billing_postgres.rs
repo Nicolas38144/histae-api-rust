@@ -20,6 +20,7 @@ use histae_api_rust::{
     },
     config::{PostgresConfig, SecretString, StoreBillingConfig},
     infra::postgres::{Database, DatabaseError, map_sqlx_error},
+    outbox::types::OutboxEventType,
 };
 use std::{env, fmt, path::PathBuf, time::Duration};
 use time::{OffsetDateTime, SignedDuration};
@@ -129,7 +130,7 @@ async fn check_suspended_store(
     stores: &StoreRepository,
     provider: StoreProvider,
     id: Uuid,
-    kind: &str,
+    kind: StoreJob,
 ) -> Result<(), Box<dyn std::error::Error>> {
     use histae_api_rust::outbox::{pg::PgOutboxRepository, store::OutboxStore, types::ClaimWindow};
     let apple = provider == StoreProvider::AppStore;
@@ -143,7 +144,7 @@ async fn check_suspended_store(
         "SELECT id,available_at,attempts FROM outbox_event WHERE aggregate_id=$1 AND event_type=$2",
     )
     .bind(id)
-    .bind(kind)
+    .bind(kind.as_str())
     .fetch_one(&mut *connection)
     .await?;
     sqlx::query("UPDATE outbox_event SET available_at='1960-01-01' WHERE id=$1")
@@ -180,9 +181,15 @@ async fn check_suspended_store(
     let claimed = resumed.claim_batch(worker_id, window, 1).await?;
     assert_eq!(claimed.len(), 1);
     assert_eq!(claimed[0].id, original.0);
-    assert_eq!(i32::from(claimed[0].attempts), i32::from(original.2));
-    sqlx::query("UPDATE outbox_event SET status='pending',locked_at=NULL,locked_by=NULL,available_at=$2 WHERE id=$1")
-        .bind(original.0).bind(original.1).execute(&mut *connection).await?;
+    let attempts: i16 = sqlx::query_scalar(
+        "UPDATE outbox_event SET status='pending', locked_at=NULL, locked_by=NULL, available_at=$2
+         WHERE id=$1 RETURNING attempts",
+    )
+    .bind(original.0)
+    .bind(original.1)
+    .fetch_one(&mut *connection)
+    .await?;
+    assert_eq!(attempts, original.2);
     Ok(())
 }
 
@@ -267,8 +274,8 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
              ON o.event_type='billing.store.notification' AND o.aggregate_id=n.id
              WHERE n.provider=$1 AND n.provider_event_id=$2",
         ).bind(provider.as_str()).bind(event.to_string()).fetch_one(&mut *connection).await?;
-        check_suspended_store(&mut connection, &worker_database, &stores, provider, id, "billing.store.notification").await?;
-        let delivery_kind = "billing.store.notification";
+        check_suspended_store(&mut connection, &worker_database, &stores, provider, id, StoreJob::Notification).await?;
+        let delivery_kind = StoreJob::Notification;
         assert_eq!(worker.process(delivery_kind, id).await, Err(StoreError::Unavailable));
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
         assert!(stores.reference(id, StoreJob::Notification).await?.is_some());
@@ -298,7 +305,7 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
         .fetch_one(&mut *connection)
         .await?;
         assert!(scheduled);
-        check_suspended_store(&mut connection, &worker_database, &stores, provider, subscription_id, "billing.store.reconcile").await?;
+        check_suspended_store(&mut connection, &worker_database, &stores, provider, subscription_id, StoreJob::Reconciliation).await?;
         sqlx::query("UPDATE billing_store_subscription SET next_check_at=clock_timestamp() WHERE id=$1")
             .bind(subscription_id).execute(&mut *connection).await?;
         StoreRepository::schedule(&maintenance, true, true).await?;
@@ -477,7 +484,7 @@ async fn providers_ownership_ordering_ack_and_erasure_are_independent()
         &stores,
         StoreProvider::GooglePlay,
         id,
-        "billing.store.acknowledge",
+        StoreJob::Acknowledgement,
     )
     .await?;
     sqlx::query("UPDATE outbox_event SET status='completed',processed_at=clock_timestamp() WHERE event_type='billing.store.acknowledge' AND aggregate_id=$1").bind(id).execute(&mut *c).await?;
@@ -817,7 +824,7 @@ async fn website_service_keeps_identity_otp_and_session_authorization_together()
         infra::crypto::{encrypt_phone, sha256_hex},
         localization::Language,
         outbox::{
-            types::{DispatchOutcome, OutboxEvent, OutboxEventType, OutboxStatus},
+            types::{DispatchOutcome, OutboxEvent},
             worker::OutboxHandler,
         },
     };
@@ -887,8 +894,6 @@ async fn website_service_keeps_identity_otp_and_session_authorization_together()
         event_type: OutboxEventType::WebOtpSend,
         aggregate_id: challenge.challenge_id,
         payload: Default::default(),
-        status: OutboxStatus::Processing,
-        attempts: 1,
     };
     assert_eq!(
         worker.handle(&event, Uuid::new_v4()).await,
@@ -1073,10 +1078,14 @@ async fn scheduled_reconciliation_skips_replaced_play_token_but_keeps_acknowledg
         .bind(old_id)
         .fetch_one(&mut *connection)
         .await?;
-        worker.process(&job, old_id).await?;
+        let OutboxEventType::Store(job) = OutboxEventType::parse(job) else {
+            return Err(FixtureError("unexpected_store_job").into());
+        };
+        assert_eq!(job, StoreJob::Reconciliation);
+        worker.process(job, old_id).await?;
         assert_eq!(calls.load(Ordering::Relaxed), 0);
 
-        worker.process("billing.store.acknowledge", old_id).await?;
+        worker.process(StoreJob::Acknowledgement, old_id).await?;
         let acknowledged: bool =
             sqlx::query_scalar("SELECT acknowledged FROM billing_store_subscription WHERE id=$1")
                 .bind(old_id)
@@ -1090,7 +1099,7 @@ async fn scheduled_reconciliation_skips_replaced_play_token_but_keeps_acknowledg
         .bind(user)
         .fetch_one(&mut *connection)
         .await?;
-        worker.process(&job, current).await?;
+        worker.process(job, current).await?;
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         Ok(())
     }

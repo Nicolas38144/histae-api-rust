@@ -275,7 +275,7 @@ impl StoreRepository {
                     }
                     if snapshot.acknowledgement_required {
                         let id: Uuid = row.try_get("id").map_err(map_sqlx_error)?;
-                        enqueue(connection, "billing.store.acknowledge", id).await?;
+                        enqueue(connection, StoreJob::Acknowledgement, id).await?;
                     }
                     Ok(Some(owner))
                 })
@@ -304,7 +304,7 @@ impl StoreRepository {
                         .await
                         .map_err(map_sqlx_error)?;
                     if let Some(id) = id.filter(|_| reference.is_some()) {
-                        enqueue(connection, "billing.store.notification", id).await?;
+                        enqueue(connection, StoreJob::Notification, id).await?;
                     }
                     Ok(())
                 })
@@ -375,11 +375,11 @@ impl StoreRepository {
 
 async fn enqueue(
     connection: &mut sqlx::PgConnection,
-    event_type: &str,
+    job: StoreJob,
     id: Uuid,
 ) -> Result<(), StoreError> {
     sqlx::query(ENQUEUE_SQL)
-        .bind(event_type)
+        .bind(job.as_str())
         .bind(id)
         .bind(crate::shared::id::v7().map_err(|_| StoreError::Unavailable)?)
         .execute(connection)
