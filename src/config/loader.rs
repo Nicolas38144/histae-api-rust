@@ -9,11 +9,34 @@ impl AppConfig {
     }
 
     pub fn from_api_env() -> Result<Self, ConfigError> {
+        Self::from_bootstrap_env()?.validate_api()
+    }
+
+    pub fn from_bootstrap_env() -> Result<Self, ConfigError> {
         Self::load(&EnvironmentSource::runtime(), false)
     }
 
     pub fn from_source(source: &EnvironmentSource) -> Result<Self, ConfigError> {
-        Self::load(source, true)
+        Self::load(source, true)?.validate_api()
+    }
+
+    fn validate_api(self) -> Result<Self, ConfigError> {
+        if self.environment == Environment::Production {
+            if self.workloads.data_export_spool_dir.is_none() {
+                return Err(ConfigError::missing("DATA_EXPORT_SPOOL_DIR"));
+            }
+            if self.photo_codec_socket.is_none() {
+                return Err(ConfigError::missing("PHOTO_CODEC_SOCKET"));
+            }
+        }
+        if self
+            .photo_codec_socket
+            .as_ref()
+            .is_some_and(|path| !cfg!(unix) || !path.is_absolute())
+        {
+            return Err(ConfigError::invalid("PHOTO_CODEC_SOCKET"));
+        }
+        Ok(self)
     }
 
     fn load(source: &EnvironmentSource, delivery: bool) -> Result<Self, ConfigError> {

@@ -67,7 +67,7 @@ impl WebAccountRepository {
         language: &str,
     ) -> Result<Option<WebChallenge>, DatabaseError> {
         let id = crate::shared::id::v4()?;
-        let mut tx = self.database.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.database.begin().await?;
         let row = sqlx::query_as::<_, (Uuid, OffsetDateTime)>(CREATE_CHALLENGE_SQL)
             .bind(id)
             .bind(key)
@@ -106,7 +106,7 @@ impl WebAccountRepository {
     ) -> Result<Option<(Vec<u8>, String, String)>, DatabaseError> {
         sqlx::query_as("SELECT * FROM fct_pending_web_otp($1)")
             .bind(id)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)
     }
@@ -120,7 +120,7 @@ impl WebAccountRepository {
         sqlx::query_scalar::<_, Option<Uuid>>(BEGIN_VERIFY_SQL)
             .bind(id)
             .bind(phone_hash)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map(|value| value.flatten())
             .map_err(map_sqlx_error)
@@ -160,7 +160,7 @@ impl WebAccountRepository {
     pub async fn identity(&self, token: &str) -> Result<Option<WebIdentity>, DatabaseError> {
         let row = sqlx::query(IDENTITY_SQL)
             .bind(sha256_hex(token.as_bytes()))
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         row.map(|row| {
@@ -174,7 +174,7 @@ impl WebAccountRepository {
     pub async fn logout(&self, token: &str) -> Result<(), DatabaseError> {
         sqlx::query(LOGOUT_SQL)
             .bind(sha256_hex(token.as_bytes()))
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         Ok(())

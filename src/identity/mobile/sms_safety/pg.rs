@@ -76,7 +76,7 @@ impl SmsSafetyStore for PgSmsSafetyStore {
                  ) SELECT control.suspended, control.version, control.updated_at, counts.*,
                    EXISTS(SELECT 1 FROM phone_blocklist_source WHERE last_success_at>clock_timestamp()-INTERVAL '7 days') AS blocklist_ready,
                    (SELECT count(*) FROM phone_blocklist_source WHERE last_error IS NOT NULL) AS source_errors FROM sms_send_control control CROSS JOIN counts WHERE singleton"
-            ).fetch_one(self.database.pool()).await.map_err(map_sqlx_error)?;
+            ).fetch_one(self.database.acquire().await?.as_mut()).await.map_err(map_sqlx_error)?;
             Ok(SmsUsage {
                 manual_suspended: row.try_get("suspended").map_err(map_sqlx_error)?,
                 phone_blocklist_ready: row.try_get("blocklist_ready").map_err(map_sqlx_error)?,

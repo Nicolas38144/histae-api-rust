@@ -79,7 +79,7 @@ impl MobileAccountRepository {
              WHERE phone_number_hash = $1 AND deleted_at IS NULL",
         )
         .bind(phone_hash)
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map(|row| row.map(|(user_id, is_banned)| MobileAccount { user_id, is_banned }))
         .map_err(|error| AccountStoreError::Database(map_sqlx_error(error)))

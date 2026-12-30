@@ -73,7 +73,7 @@ impl AdministrationStore for PgAdministrationStore {
                  WHERE account.user_id = ANY($1) AND account.deleted_at IS NULL",
             )
             .bind(ids)
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)
         })
@@ -147,7 +147,7 @@ impl AdministrationStore for PgAdministrationStore {
                   ORDER BY account.created_at DESC, account.user_id DESC");
             let rows = query
                 .build()
-                .fetch_all(self.database.pool())
+                .fetch_all(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             rows.into_iter().map(map_admin_user).collect()

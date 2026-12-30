@@ -23,6 +23,7 @@ modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
 | 11 | Registre des traductions archivées pour les quatre documents de consentement. |
 | 12 | [Migration des textes juridiques](legal-content-012.md), éditions immuables et brouillons. |
 | 13 | [Fiches et historiques par document](legal-catalog.md), fonctions de lecture administratives. |
+| 14 | [Maintenance](../../db/014_maintenance.sql), échecs partiels et planification par boutique. |
 
 Ne plus éditer ces migrations une fois déployées. Ajouter les futures versions
 au manifeste, avec leur contrôle final et un test de reprise. Les scripts 000
@@ -72,7 +73,7 @@ Avant 007, placer à côté de l’archive le [fichier compagnon](legal-catalog.
 du catalogue de l’ancienne API. Pour `avant-migration.dump`, utiliser
 `avant-migration.dump.legal.json`. Le catalogue doit correspondre à la sauvegarde.
 Choisir une archive de confiance `pg_dump -Fc` complète, avec propriétaires et
-droits, sans registre ou avec une version comprise entre 004 et 013. Conserver cette archive hors du dépôt et du
+droits, sans registre ou avec une version comprise entre 004 et 014. Conserver cette archive hors du dépôt et du
 contexte de build. Ne pas copier le fichier `.env` de production.
 Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
 `PHONE_HASH_KEY` d’origine via le coffre de sauvegarde sur une machine

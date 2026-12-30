@@ -4,7 +4,6 @@ use tracing::Level;
 
 const ALLOWED_FIELDS: &[&str] = &[
     "batches",
-    "billing_processed",
     "config_variable",
     "duration_ms",
     "environment",
@@ -24,6 +23,7 @@ const ALLOWED_FIELDS: &[&str] = &[
     "request_id",
     "route",
     "status",
+    "store_checks_scheduled",
 ];
 
 #[derive(Clone, Copy, Debug)]

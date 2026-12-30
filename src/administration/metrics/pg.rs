@@ -23,7 +23,7 @@ impl PgAdminMetricsRepository {
             LazyLock::new(|| format!("{REVENUE_CTES_SQL} SELECT * FROM revenue"));
         let row = sqlx::query(REVENUE.as_str())
             .bind(period.as_str())
-            .fetch_one(self.database.pool())
+            .fetch_one(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         revenue_from_row(&row, period)
@@ -44,7 +44,7 @@ impl PgAdminMetricsRepository {
                     .checked_sub(SignedDuration::minutes(30))
                     .ok_or(DatabaseError::QueryFailed)?,
             )
-            .fetch_one(self.database.pool())
+            .fetch_one(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         let match_counts: Json<Vec<(String, i64)>> =

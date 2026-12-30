@@ -40,6 +40,10 @@ DEV=(sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml)
 bash scripts/smoke-api.sh
 ```
 
+Pour une base existante antérieure à 014, préparer `POSTGRES_MAINTENANCE_PASSWORD`
+avec le script ci-dessus et [activer le rôle de maintenance](../database/postgres-roles.md#réappliquer-les-droits-sur-un-volume-existant)
+avec `DEV` après recréation du conteneur PostgreSQL. Conserver le volume. Ce mot de passe est
+nécessaire pour lancer la tâche `maintenance` du profil `jobs`.
 Le projet Compose s’appelle `histae-rust-dev`. Les services sont compilés dans les images.
 Relancer `up -d --build --wait` après une modification de code. Le smoke test couvre les routes
 de santé, la validation HTTP et les contrôles d’accès sur loopback.
@@ -79,7 +83,8 @@ MAINTENANCE_MODE=disabled cargo run --locked --bin api
 
 Arrêter les conteneurs `api` et `outbox-worker` s’ils tournent déjà. Démarrer
 `MAINTENANCE_MODE=worker cargo run --locked --bin outbox` dans un autre terminal pour exécuter
-les effets asynchrones. Le binaire `maintenance` utilise le même mode pour une passe.
+les effets asynchrones. Pour une passe de maintenance avec son rôle dédié,
+utiliser `"${DEV[@]}" --profile jobs run --rm --no-deps maintenance` après compilation de l’image.
 L’API native lit les coordonnées hôte de `.env`, par exemple `POSTGRES_PORT=5433` si la pile
 expose ce port. L’API conteneurisée utilise `postgres:5432`.
 Les [tests](../../tests/README.md) détaillent isolation et dépendances par suite.

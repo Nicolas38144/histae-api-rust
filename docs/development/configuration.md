@@ -140,5 +140,7 @@ MAINTENANCE_MODE=worker cargo run --locked --bin outbox -- --check-config
 MAINTENANCE_MODE=worker cargo run --locked --bin maintenance -- --check-config
 ```
 
-Ces commandes valident la configuration chargée. Tester la connectivité et les fournisseurs
+Ces commandes valident la configuration chargée. En production, la vérification de l’API exige
+des chemins absolus pour `DATA_EXPORT_SPOOL_DIR` et `PHOTO_CODEC_SOCKET`. L’accès au
+répertoire et la disponibilité du codec restent à vérifier au démarrage. Tester la connectivité et les fournisseurs
 sur [une pile démarrée](../../tests/README.md#vérifications-sur-une-pile-démarrée).

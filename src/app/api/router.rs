@@ -252,11 +252,6 @@ impl ApiResources {
         let reports = ReportService::new(Arc::new(PgReportStore::new(self.database.clone())));
         let rights_store = Arc::new(PgDataRightsStore::new(self.database.clone()));
         let rights = DataRightsService::new(rights_store.clone());
-        if config.environment == crate::config::Environment::Production
-            && config.workloads.data_export_spool_dir.is_none()
-        {
-            return Err("data_export_spool_dir_required");
-        }
         let export = DataExportService::new(
             Arc::new(PgDataExportStore::new(self.database.clone())),
             rights_store,

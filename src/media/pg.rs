@@ -224,7 +224,7 @@ impl PhotoStore for PgPhotoRepository {
             )
             .bind(user_id)
             .bind(i64::from(limit))
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(rows
@@ -311,7 +311,7 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
             )
             .bind(before)
             .bind(i64::from(limit))
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(result.rows_affected())
@@ -342,7 +342,7 @@ impl PhotoMaintenanceStore for PgPhotoRepository {
             .bind(stale_before)
             .bind(retry_before)
             .bind(i64::from(limit))
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter()

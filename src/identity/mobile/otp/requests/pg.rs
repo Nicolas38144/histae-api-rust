@@ -74,7 +74,7 @@ impl OtpRequestStore for PgOtpRequestStore {
                  AND (r.challenge_id IS NOT NULL OR NOT EXISTS (
                      SELECT 1 FROM mobile_otp_request newer WHERE newer.phone_hash=r.phone_hash
                      AND newer.challenge_id IS NULL AND (newer.created_at,newer.id) > (r.created_at,r.id)))"
-            ).bind(id).fetch_optional(self.database.pool()).await.map_err(map_sqlx_error)?;
+            ).bind(id).fetch_optional(self.database.acquire().await?.as_mut()).await.map_err(map_sqlx_error)?;
             row.map(
                 |(phone_hash, encrypted_phone, registration, language, challenge_id)| {
                     let language = Language::parse(&language).ok_or(DatabaseError::QueryFailed)?;
@@ -96,7 +96,7 @@ impl OtpRequestStore for PgOtpRequestStore {
         Box::pin(async move {
             sqlx::query("UPDATE mobile_otp_request SET encrypted_phone=NULL WHERE id=$1")
                 .bind(id)
-                .execute(self.database.pool())
+                .execute(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             Ok(())

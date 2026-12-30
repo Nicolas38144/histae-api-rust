@@ -16,7 +16,7 @@ impl PgLocalizationRepository {
 
     pub(super) async fn read_language(&self, user_id: Uuid) -> Result<Language, DatabaseError> {
         let language: Option<String> = sqlx::query_scalar("SELECT preferred_language FROM user_account WHERE user_id=$1 AND deleted_at IS NULL AND NOT is_banned")
-            .bind(user_id).fetch_optional(self.database.pool()).await.map_err(map_sqlx_error)?;
+            .bind(user_id).fetch_optional(self.database.acquire().await?.as_mut()).await.map_err(map_sqlx_error)?;
         language
             .as_deref()
             .and_then(Language::parse)
@@ -60,7 +60,7 @@ impl PgLocalizationRepository {
             jsonb_build_object('fr',COALESCE(feature.display_name,'')) || COALESCE((SELECT jsonb_object_agg(language,display_name) FROM subscription_plan_feature_translation WHERE plan_code=feature.plan_code AND feature_code=feature.feature_code),'{}'::jsonb),
             jsonb_build_object('fr',COALESCE(feature.description,'')) || COALESCE((SELECT jsonb_object_agg(language,description) FROM subscription_plan_feature_translation WHERE plan_code=feature.plan_code AND feature_code=feature.feature_code),'{}'::jsonb)
             FROM subscription_plan_feature AS feature
-        "#).fetch_all(self.database.pool()).await.map_err(map_sqlx_error)?;
+        "#).fetch_all(self.database.acquire().await?.as_mut()).await.map_err(map_sqlx_error)?;
         let mut snapshot = CatalogSnapshot::default();
         for row in rows {
             let key: String = row.try_get("key").map_err(map_sqlx_error)?;

@@ -134,8 +134,11 @@ pub async fn run(config: OutboxConfig) -> Result<(), &'static str> {
         worker = supervisor.wait_for_exit() => worker,
     };
     let shutdown = supervisor.shutdown().await;
-    activity.close().await;
-    database.close().await;
+    let closed = crate::app::lifecycle::close_resources(async {
+        tokio::join!(activity.close(), database.close());
+    })
+    .await;
     signal.map_err(BootstrapError::safe_code)?;
-    shutdown.map_err(BootstrapError::safe_code)
+    shutdown.map_err(BootstrapError::safe_code)?;
+    closed
 }

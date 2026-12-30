@@ -38,7 +38,7 @@ impl PgProfileRepository {
              FROM public.legal_translation GROUP BY consent_type,document_version
              HAVING count(*)=4 ORDER BY consent_type,document_version",
         )
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         rows.into_iter()
@@ -202,7 +202,7 @@ impl ProfileStore for PgProfileRepository {
                 "SELECT p.consent_type,p.document_version,p.document_date,coalesce((SELECT jsonb_agg(jsonb_build_object('language',t.document_language,'url',t.document_url,'sha256',t.document_sha256) ORDER BY t.document_language)
                     FROM public.legal_translation t WHERE t.consent_type=p.consent_type AND t.document_version=p.document_version),'[]'::jsonb) FROM public.legal_publication p",
             )
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter()
@@ -557,7 +557,7 @@ impl ProfileStore for PgProfileRepository {
                        ORDER BY consent_type, event_sequence DESC) c
                  FULL JOIN (SELECT consent_type,document_version,document_date
                             FROM public.legal_publication) p USING (consent_type)"
-            ).bind(user_id).fetch_all(self.database.pool()).await.map_err(map_sqlx_error)?;
+            ).bind(user_id).fetch_all(self.database.acquire().await?.as_mut()).await.map_err(map_sqlx_error)?;
             let mut snapshot = ConsentSnapshot::default();
             for row in rows {
                 let name: &str = row.try_get("consent_type").map_err(map_sqlx_error)?;

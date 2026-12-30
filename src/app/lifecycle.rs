@@ -21,6 +21,14 @@ impl BootstrapError {
     }
 }
 
+// Compose gives the process 60s: 30s drain, 5s metrics, 10s resources,
+// then a bounded runtime shutdown. Pool closure can wait for checked-out clients.
+pub(crate) async fn close_resources(close: impl Future<Output = ()>) -> Result<(), &'static str> {
+    time::timeout(Duration::from_secs(10), close)
+        .await
+        .map_err(|_| "resource_shutdown_timed_out")
+}
+
 pub struct TaskSupervisor {
     cancellation: CancellationToken,
     tasks: JoinSet<Result<(), BootstrapError>>,
@@ -70,7 +78,7 @@ impl TaskSupervisor {
             Ok(result) => result,
             Err(_) => {
                 self.tasks.abort_all();
-                while self.tasks.join_next().await.is_some() {}
+                // Do not wait indefinitely for a task that stopped yielding.
                 Err(BootstrapError::ShutdownTimedOut)
             }
         }

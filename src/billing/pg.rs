@@ -33,7 +33,7 @@ impl BillingStore for PgBillingRepository {
             )
             .bind(user_id)
             .bind(now)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             row.as_ref().map(effective_subscription_view).transpose()

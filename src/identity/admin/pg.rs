@@ -38,7 +38,7 @@ impl AdminAuthRepository {
         )
         .bind(id)
         .bind(secret_hash.as_slice())
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         Ok(row.map(|(id, user_id)| BootstrapRow { id, user_id }))
@@ -86,7 +86,7 @@ impl AdminAuthRepository {
         .bind(purpose.as_str())
         .bind(user_id)
         .bind(bootstrap_id)
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         Ok(state.map(
@@ -115,7 +115,7 @@ impl AdminAuthRepository {
              ORDER BY credential.created_at, credential.id",
         )
         .bind(user_id)
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         rows.into_iter().map(credential_row).collect()
@@ -137,7 +137,7 @@ impl AdminAuthRepository {
                AND account.deleted_at IS NULL AND account.is_banned = false",
         )
         .bind(credential_id)
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         row.map(credential_row).transpose()
@@ -358,7 +358,7 @@ impl AdminAuthRepository {
             query = query.bind(ttl);
         }
         query
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?
             .map(active_session_row)
@@ -441,7 +441,7 @@ impl AdminAuthRepository {
              ORDER BY session.last_seen_at DESC, session.id DESC",
         )
         .bind(user_id)
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         Ok(rows
@@ -551,7 +551,7 @@ impl AdminAuthRepository {
         .bind(i64::from(limit))
         .bind(at)
         .bind(id)
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         Ok(rows

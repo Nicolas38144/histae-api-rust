@@ -1,8 +1,39 @@
 # Feuille de route — API Rust
 
 Point du 30 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
-Le lot STAT est intégré dans `215b456`. La correction complémentaire du budget PostgreSQL
-part de cette révision. Aucun déploiement ni test sur des services de production.
+Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
+Le second lot part de `564de0a`. Aucun déploiement ni test sur des services de production.
+
+## Audit correctif STAT-11 à STAT-20
+
+| Constat | Correction | Vérification locale |
+| --- | --- | --- |
+| STAT-11 | Retrait de la tâche `billing` héritée de Stripe. L’administration et Prometheus partagent [quatre tâches et leurs délais](src/operations/maintenance.rs). | Export des quatre tâches, sans alerte pour une cinquième. Les achats Apple et Google gardent leurs propres métriques. |
+| STAT-12 | [La maintenance](src/app/maintenance.rs) attend tous les traitements indépendants et signale l’échec de la planification. | Droit SQL retiré sur une base jetable, succès des matchs, des photos et de la rétention, puis reprise après restitution du droit. |
+| STAT-13 | [La planification](db/014_maintenance.sql) filtre les boutiques activées et décale uniquement les échéances des événements réellement remis en file. | Abonnement Apple exclu quand seul Google est actif, événement en attente préservé, événement terminé réutilisé. |
+| STAT-14 | [Découverte DNS](docs/operations/observability.md) de chaque réplique conteneurisée et alerte si toutes les cibles disparaissent. | Trois adresses sur le réseau privé, dépendances distinguées par instance, files partagées comptées une seule fois dans Grafana. |
+| STAT-15 | [Nettoyage photo](src/media/maintenance.rs) partiel en échec avec travail restant, dernier succès conservé et compteurs séparés. | Suppression simulée en échec et contrôle du statut SQL, du code `maintenance_partial_failure` et des compteurs. |
+| STAT-16 | Les écritures concurrentes du [suivi des passes](src/operations/maintenance.rs) protègent le résultat du traitement effectif contre un abandon concurrent. | [Chevauchement des passes](tests/maintenance_outbox_postgres.rs) et inversion de l’ordre des écritures de démarrage. |
+| STAT-17 | [Délai Compose](compose.yaml) de 60 s pour couvrir les arrêts bornés des tâches, des métriques, des pools et de Tokio. | Configurations dev et production résolues localement, arrêt coopératif et expiration avec une tâche ou une ressource bloquée. |
+| STAT-18 | [Acquisitions SQL instrumentées](src/infra/postgres.rs), jauges locales disponibles même sans collecte SQL, saturation calculée sur les connexions actives par instance. | [Trois API](src/app/api/contract/budget.rs), 85 sessions, 12 connexions actives sur le premier pool, une attente puis annulation et reprise de la collecte. |
+| STAT-19 | `maintenance_job` identifie la tâche et `job` reste réservé à la cible Prometheus. [Grafana](observability/grafana/dashboards/histae-operations.json) affiche le maximum des trois indicateurs par tâche. | [Test PromQL](observability/prometheus/alerts.test.yml) avec travail restant malgré des indicateurs de retard et d’absence à zéro. |
+| STAT-20 | [La validation de l’API](src/config/loader.rs) exige les chemins absolus du répertoire d’export et du socket photo en production, y compris avec `--check-config`. | Configuration fictive incomplète, socket relatif refusé et configuration complète acceptée. |
+
+**Mise à niveau.** Suspendre la maintenance, laisser finir la passe en cours puis appliquer la
+[migration 014](docs/database/database.md#base-existante) avant de démarrer les nouveaux binaires.
+Sur un ancien volume dev, [activer le compte de maintenance](docs/database/postgres-roles.md#réappliquer-les-droits-sur-un-volume-existant).
+Relancer la maintenance avec la nouvelle image et synchroniser les règles Prometheus et Grafana.
+Les plafonds de connexions et la mémoire PostgreSQL restent inchangés.
+
+### Vérifications locales du 30 décembre 2026
+
+- [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut, Clippy général et strict. Les 441 tests de `cargo test --locked --all-targets` passent, sans test ignoré.
+- [x] **PostgreSQL.** 125 tests sur base neuve, dont les 170 routes assemblées et les trois API. Sur base mise à niveau, 12 tests ciblés couvrent le budget, la maintenance concurrente, les achats et l’outbox. [Procédure locale](tests/README.md).
+- [x] **Migration et droits.** PostgreSQL 18.7 et PostGIS 3.7 jetables. Création, reprise du socle historique peuplé, second passage, recréation du schéma et réactivation du rôle de maintenance. Droits de planification refusés à l’API et à l’outbox.
+- [x] **Supervision.** Compose dev et production validés localement, y compris la configuration de production sans supervision. Quatre configurations Prometheus, 30 règles, 18 expressions Grafana et réception puis résolution sur un relais Alertmanager fictif.
+- [x] **Services jetables.** Les quatre tests Valkey et le test S3 sur RustFS passent lors de la réexécution complète du [script final](scripts/verify-local-services.sh).
+- [x] **Achats.** Six tests Node du vérificateur de boutiques avec données fictives et serveurs locaux.
+- [ ] **Recette ultérieure.** Tester la disparition d’une réplique et l’arrêt en charge sur une pile complète. La découverte DNS utilise trois conteneurs factices et la saturation SQL trois routeurs en mémoire. Aucun achat réel ni appel aux boutiques.
 
 ## Budget PostgreSQL pour trois API
 
@@ -14,7 +45,7 @@ part de cette révision. Aucun déploiement ni test sur des services de producti
 - [x] **PostgreSQL/PostGIS jetable le 30 décembre 2026.** Les 124 tests passent, dont les 170 routes assemblées et le budget des trois API. Un premier échec du rejeu d’un « J’aime » ne s’est reproduit ni sur les 12 tests de découverte isolés ni sur la suite complète. Cause indéterminée.
 - [ ] **Recette ultérieure.** Mesurer les temps d’attente des pools, la latence et les erreurs sous trafic représentatif avec trois instances. Le test local vérifie le nombre de connexions et la réutilisation des pools.
 
-## Audit correctif STAT
+## Audit correctif STAT-01 à STAT-10
 
 Le [rapport détaillé](docs/development/audit-stat.md) fournit le diagnostic, le code concerné,
 les tests et les limites pour chaque constat. « Validé » correspond au périmètre local indiqué.

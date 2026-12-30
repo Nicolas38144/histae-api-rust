@@ -75,9 +75,9 @@ pub(super) async fn snapshot(
     config: &StoreBillingConfig,
     period: RevenuePeriod,
 ) -> Result<StoreBillingStatus, StoreError> {
-    let db = repository.database.pool();
+    let db = &repository.database;
     let sources = sqlx::query(SOURCES_SQL)
-        .fetch_all(db)
+        .fetch_all(db.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
     let sources = sources
@@ -104,7 +104,7 @@ pub(super) async fn snapshot(
     });
     let finance = sqlx::query(FINANCE.as_str())
         .bind(period.as_str())
-        .fetch_all(db)
+        .fetch_all(db.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
     let finance = finance
@@ -124,7 +124,7 @@ pub(super) async fn snapshot(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let recent = sqlx::query(RECENT_SQL)
-        .fetch_all(db)
+        .fetch_all(db.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
     let recent = recent
@@ -149,11 +149,11 @@ pub(super) async fn snapshot(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let pending: i64 = sqlx::query_scalar(PENDING_SQL)
-        .fetch_one(db)
+        .fetch_one(db.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
     let dead: i64 = sqlx::query_scalar(DEAD_LETTERS_SQL)
-        .fetch_one(db)
+        .fetch_one(db.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
     Ok(StoreBillingStatus {

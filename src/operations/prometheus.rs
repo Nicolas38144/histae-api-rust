@@ -11,6 +11,8 @@ use super::metrics::{
 };
 use super::status::{PersistentSnapshot, PersistentStatus, QueueSnapshot};
 use crate::http::lifecycle::{StreamKind, StreamOutcome};
+use crate::infra::postgres::{Database, PoolStats};
+use crate::operations::maintenance::MaintenanceJobName;
 
 pub type RenderFuture<'a> = Pin<Box<dyn Future<Output = Result<String, &'static str>> + Send + 'a>>;
 
@@ -21,7 +23,7 @@ pub trait MetricsRenderer: Send + Sync {
 pub struct PrometheusExporter {
     metrics: Arc<OperationalMetrics>,
     persistent: Arc<dyn PersistentStatus>,
-    postgres_max: u32,
+    database: Database,
     otp_ttl: Duration,
 }
 
@@ -29,13 +31,13 @@ impl PrometheusExporter {
     pub fn with_persistent_status(
         metrics: Arc<OperationalMetrics>,
         persistent: Arc<dyn PersistentStatus>,
-        postgres_max: u32,
+        database: Database,
         otp_ttl: Duration,
     ) -> Self {
         Self {
             metrics,
             persistent,
-            postgres_max,
+            database,
             otp_ttl,
         }
     }
@@ -44,17 +46,23 @@ impl PrometheusExporter {
 impl MetricsRenderer for PrometheusExporter {
     fn render(&self) -> RenderFuture<'_> {
         Box::pin(async move {
-            let persistent = self.persistent.snapshot().await.ok();
+            // Leave time for local counters even if a saturated database
+            // cannot answer within the Prometheus scrape timeout.
+            let persistent =
+                tokio::time::timeout(Duration::from_secs(3), self.persistent.snapshot())
+                    .await
+                    .ok()
+                    .and_then(Result::ok);
             let mut output = render_snapshot(
                 &self.metrics.snapshot(),
                 resident_memory_bytes(),
                 persistent.is_some(),
             );
+            render_pool(&mut output, self.database.pool_stats());
             if let Some(snapshot) = persistent {
                 render_persistent(
                     &mut output,
                     &snapshot,
-                    self.postgres_max,
                     self.otp_ttl,
                     OffsetDateTime::now_utc(),
                 );
@@ -326,10 +334,33 @@ pub fn render_snapshot(
     output
 }
 
+fn render_pool(out: &mut String, pool: PoolStats) {
+    for (state, value) in [
+        ("total", pool.total),
+        ("idle", pool.idle),
+        ("active", pool.total.saturating_sub(pool.idle)),
+        ("waiting", pool.waiting),
+    ] {
+        gauge(
+            out,
+            "histae_postgres_pool_connections",
+            "PostgreSQL pool connections by state.",
+            f64::from(value),
+            &format!("state=\"{state}\""),
+        );
+    }
+    gauge(
+        out,
+        "histae_postgres_pool_max_connections",
+        "Configured PostgreSQL application pool limit.",
+        f64::from(pool.max),
+        "",
+    );
+}
+
 fn render_persistent(
     out: &mut String,
     snapshot: &PersistentSnapshot,
-    postgres_max: u32,
     otp_ttl: Duration,
     now: OffsetDateTime,
 ) {
@@ -346,26 +377,6 @@ fn render_persistent(
         "histae_store_billing_stale",
         "Unexpired store subscriptions not verified for twelve hours.",
         snapshot.store_billing.stale as f64,
-        "",
-    );
-    for (state, value) in [
-        ("total", snapshot.postgres_pool.total),
-        ("idle", snapshot.postgres_pool.idle),
-        ("waiting", snapshot.postgres_pool.waiting),
-    ] {
-        gauge(
-            out,
-            "histae_postgres_pool_connections",
-            "PostgreSQL pool connections by state.",
-            f64::from(value),
-            &format!("state=\"{state}\""),
-        );
-    }
-    gauge(
-        out,
-        "histae_postgres_pool_max_connections",
-        "Configured PostgreSQL application pool limit.",
-        f64::from(postgres_max),
         "",
     );
     for (status, value) in [
@@ -513,12 +524,12 @@ fn render_persistent(
             &format!("outcome=\"{}\"", escape(outcome)),
         );
     }
-    for job_name in ["matches", "photos", "privacy", "outbox", "billing"] {
+    for job_name in MaintenanceJobName::ALL {
         let job = snapshot
             .maintenance
             .iter()
-            .find(|entry| entry.job_name.as_str() == job_name);
-        let labels = format!("job=\"{job_name}\"");
+            .find(|entry| entry.job_name == job_name);
+        let labels = format!("maintenance_job=\"{}\"", job_name.as_str());
         gauge(
             out,
             "histae_maintenance_missing",
@@ -526,24 +537,14 @@ fn render_persistent(
             f64::from(job.is_none()),
             &labels,
         );
-        let overdue = job.is_none_or(|entry| {
-            // Only the four fixed schedules below are possible, doubling them fits i64.
-            let interval: i64 = if job_name == "privacy" {
-                86_400
-            } else if job_name == "outbox" {
-                60
-            } else if job_name == "billing" {
-                300
-            } else {
-                3_600
-            };
-            let reference = entry.finished_at.unwrap_or(entry.started_at);
-            (entry.status.as_str() == "running"
-                && crate::shared::datetime::signed_between(now, entry.started_at).whole_seconds()
-                    > interval)
-                || crate::shared::datetime::signed_between(now, reference).whole_seconds()
-                    > interval.saturating_mul(2)
-        });
+        let overdue = job.is_none_or(|entry| entry.overdue(now));
+        gauge(
+            out,
+            "histae_maintenance_last_failed_items",
+            "Items that failed in the latest maintenance pass.",
+            job.map_or(0.0, |entry| entry.failed_count as f64),
+            &labels,
+        );
         gauge(
             out,
             "histae_maintenance_overdue",
@@ -554,7 +555,7 @@ fn render_persistent(
         gauge(
             out,
             "histae_maintenance_work_remaining",
-            "Whether the last maintenance pass reached its work budget.",
+            "Whether the last maintenance pass left work to retry or resume.",
             f64::from(job.is_some_and(|entry| entry.work_remaining)),
             &labels,
         );

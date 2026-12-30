@@ -119,17 +119,16 @@ impl Database {
     }
 
     pub async fn ping(&self) -> Result<(), DatabaseError> {
+        let mut connection = self.acquire().await?;
         self.metrics
-            .observe("postgres", "postgres_query_failed", self.ping_inner())
+            .observe("postgres", "postgres_query_failed", async {
+                sqlx::query("SELECT 1")
+                    .execute(connection.as_mut())
+                    .await
+                    .map(|_| ())
+                    .map_err(map_sqlx_error)
+            })
             .await
-    }
-
-    async fn ping_inner(&self) -> Result<(), DatabaseError> {
-        sqlx::query("SELECT 1")
-            .execute(&self.pool)
-            .await
-            .map(|_| ())
-            .map_err(map_sqlx_error)
     }
 
     pub async fn acquire(&self) -> Result<sqlx::pool::PoolConnection<Postgres>, DatabaseError> {
@@ -232,6 +231,15 @@ impl Database {
         }
     }
 
+    pub(crate) async fn begin(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, Postgres>, DatabaseError> {
+        sqlx::Transaction::begin(self.acquire().await?, None)
+            .await
+            .map_err(map_sqlx_error)
+    }
+
+    #[cfg(all(test, feature = "postgres-integration"))]
     pub(crate) fn pool(&self) -> &PgPool {
         &self.pool
     }

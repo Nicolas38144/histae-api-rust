@@ -485,3 +485,118 @@ async fn preserves_operator_safety_leadership_and_bounded_cleanup()
     cleanup_result?;
     test_result
 }
+
+#[path = "support/postgres_job_role.rs"]
+mod job_role;
+
+#[tokio::test]
+async fn competing_skip_cannot_hide_a_leader_or_partial_cleanup()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::operations::maintenance::{
+        MaintenanceFinish, MaintenanceJobName, MaintenanceProgress, MaintenanceStatus,
+        MaintenanceStatusStore, MaintenanceTracker, PgMaintenanceStatusRepository,
+    };
+    let config = local_config()?;
+    let db = Database::connect(&config).await?;
+    let worker = job_role::connect(&config, "maintenance").await?;
+    let status = PgMaintenanceStatusRepository::new(db.clone());
+    let tracker =
+        MaintenanceTracker::new(Arc::new(PgMaintenanceStatusRepository::new(worker.clone())));
+    let job = MaintenanceJobName::Matches;
+    let read = || async {
+        status
+            .list()
+            .await?
+            .into_iter()
+            .find(|row| row.job_name == job)
+            .ok_or(DatabaseError::RowNotFound)
+    };
+    tracker
+        .track(
+            job,
+            async {
+                tracker
+                    .track(
+                        job,
+                        async { Ok::<Option<()>, DatabaseError>(None) },
+                        |_| MaintenanceProgress::default(),
+                        |_| "unused",
+                    )
+                    .await?;
+                assert_eq!(read().await?.status, MaintenanceStatus::Running);
+                Ok::<_, DatabaseError>(Some(()))
+            },
+            |_| MaintenanceProgress {
+                processed_count: 7,
+                ..Default::default()
+            },
+            |_| "unused",
+        )
+        .await?;
+    let leader = read().await?;
+    assert_eq!(leader.status, MaintenanceStatus::Succeeded);
+    assert_eq!(leader.processed_count, 7);
+
+    // A competing skip can also reach the database before the leader's
+    // delayed start. Its newer timestamp must not suppress the real result.
+    let writer = PgMaintenanceStatusRepository::new(worker.clone());
+    let start = time::OffsetDateTime::now_utc();
+    let run_id = Uuid::new_v4();
+    tracker
+        .track(
+            job,
+            async {
+                writer.start(job, run_id, start).await?;
+                Ok::<Option<()>, DatabaseError>(None)
+            },
+            |_| MaintenanceProgress::default(),
+            |_| "unused",
+        )
+        .await?;
+    assert_eq!(read().await?.status, MaintenanceStatus::Skipped);
+    writer
+        .finish(MaintenanceFinish {
+            job_name: job,
+            run_id,
+            started_at: start,
+            status: MaintenanceStatus::Succeeded,
+            finished_at: time::OffsetDateTime::now_utc(),
+            duration_ms: 1,
+            progress: MaintenanceProgress {
+                processed_count: 11,
+                ..Default::default()
+            },
+            error_code: None,
+        })
+        .await?;
+    assert_eq!(read().await?.processed_count, 11);
+
+    tracker
+        .track(
+            MaintenanceJobName::Photos,
+            async { Ok::<_, DatabaseError>(Some(())) },
+            |_| MaintenanceProgress {
+                processed_count: 1,
+                failed_count: 2,
+                ..Default::default()
+            },
+            |_| "unused",
+        )
+        .await?;
+    let partial = status
+        .list()
+        .await?
+        .into_iter()
+        .find(|row| row.job_name == MaintenanceJobName::Photos)
+        .ok_or(DatabaseError::RowNotFound)?;
+    assert_eq!(partial.status, MaintenanceStatus::Failed);
+    assert_eq!((partial.processed_count, partial.failed_count), (1, 2));
+    assert!(partial.work_remaining);
+    assert_eq!(
+        partial.last_error_code.as_deref(),
+        Some("maintenance_partial_failure")
+    );
+    worker.close().await;
+    db.close().await;
+    Ok(())
+}

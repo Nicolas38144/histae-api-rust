@@ -145,8 +145,8 @@ jobs:
 
       - name: PostgreSQL and PostGIS
         run: |
-          cargo build --locked --bin db-migrate
-          python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate
+          cargo build --locked --bin db-migrate --bin maintenance
+          python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --native-maintenance target/debug/maintenance
           python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate --verify-discovery-location-upgrade --test outbox_postgres
 
       - name: Compose, Prometheus, Valkey and RustFS

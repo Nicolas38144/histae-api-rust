@@ -11,7 +11,7 @@ Les rôles PostgreSQL sont indépendants des rôles métier `user`, `admin` et `
 | `histae_phone_sync` | `phone-blocklist-sync` | Lecture des quatre tables de politique ; insertion des empreintes et mise à jour des observations et statuts ; aucun accès aux comptes ou aux décisions manuelles |
 | `histae_app` | API | DML applicatif, séquences et fonctions métier |
 | `histae_outbox` | Outbox de production | Traitement de la file et accès ciblés pour les photos, les SMS, les notifications push, les achats et les effacements déjà acceptés |
-| `histae_maintenance` | Maintenance de production | Échéances de conversations, rappels et nettoyage photo. La rétention et la planification des réconciliations passent par des fonctions SQL bornées |
+| `histae_maintenance` | Maintenance dev et production | Échéances de conversations, rappels et nettoyage photo. La rétention et la planification des réconciliations passent par des fonctions SQL bornées |
 
 Le migrateur crée les tables et fonctions ; leurs privilèges par défaut donnent les accès nécessaires à
 l'application, y compris pour les futurs objets. Les objets des extensions restent possédés par
@@ -77,8 +77,12 @@ l'API et de l'outbox. Aucun compte fictif n'est créé.
 
 Pour démarrer une installation neuve, suivre [Développement](../development/development.md)
 ou [Production](../deployment/container-deployment.md#production). Les six mots de passe
-sont préparés avec la même commande. Compose dev utilise `histae_app` pour outbox et
-maintenance. Les rôles dédiés à ces deux jobs peuvent rester `NOLOGIN` dans cette pile.
+sont préparés avec la même commande. En développement, l’outbox utilise `histae_app`.
+La maintenance utilise `histae_maintenance` avec `POSTGRES_MAINTENANCE_PASSWORD`.
+La migration 014 réserve la planification des achats à ce rôle parmi les clients applicatifs.
+Sur un volume dev plus ancien, préparer les mots de passe, recréer le conteneur PostgreSQL
+en conservant le volume puis [réappliquer les droits](#réappliquer-les-droits-sur-un-volume-existant)
+avec le tableau de commandes `DEV` du guide local à la place de `PROD`.
 L’entrypoint d’initialisation se limite aux volumes neufs.
 
 ## Exécution native et tests
@@ -108,14 +112,16 @@ sudo bash scripts/verify-postgres-roles.sh
 Le script crée un PostgreSQL sans réseau externe et sans volume persistant, utilise le vrai migrateur
 deux fois, puis vérifie les droits présents et futurs, les refus DDL et inter-rôles, PostGIS, les
 triggers et l’effacement. Il vérifie aussi un reset de schéma suivi du rétablissement des permissions et
-d'une nouvelle migration. Il supprime son conteneur et ses fichiers temporaires, même après échec.
+d'une nouvelle migration. Cette reprise réactive le rôle de maintenance après un passage en
+`NOLOGIN` sans mot de passe, comme sur une ancienne base dev. Il supprime son conteneur et ses fichiers temporaires, même après échec.
 Il ne teste pas TLS ni l'ensemble des routes HTTP ou fournisseurs ; ces validations restent requises
 sur la livraison réelle. Il n'accède pas à la base dev en service.
 
 Le script `verify-continuation-postgres.py` exécute également les refus inter-rôles. Ses fixtures
 utilisent les rôles dédiés pour tester l’effacement, les rappels push, les achats et le contrôle
 des envois SMS. L’option `--native-maintenance target/debug/maintenance` lance le binaire compilé
-localement avec les seuls paramètres du job.
+localement avec les seuls paramètres du job. Il vérifie aussi la poursuite des autres tâches
+quand le droit de planifier les achats est temporairement retiré.
 
 ### Contrôle sur la pile déployée
 

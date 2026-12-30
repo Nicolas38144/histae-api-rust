@@ -273,3 +273,97 @@ tests:
             exp_annotations:
               summary: Check Alertmanager and the private receiver independently
               runbook_url: docs/operations/observability.md#webhook-privé
+
+  - name: a busy replica alerts independently of two mostly idle pools
+    interval: 1m
+    input_series:
+      - series: histae_postgres_pool_connections{instance="api1",state="active"}
+        values: 10x6 2x2
+      - series: histae_postgres_pool_connections{instance="api2",state="active"}
+        values: 2x9
+      - series: histae_postgres_pool_connections{instance="api3",state="active"}
+        values: 0x9
+      - series: histae_postgres_pool_connections{instance="api3",state="total"}
+        values: 12x9
+      - series: histae_postgres_pool_max_connections{instance="api1"}
+        values: 12x9
+      - series: histae_postgres_pool_max_connections{instance="api2"}
+        values: 8x9
+      - series: histae_postgres_pool_max_connections{instance="api3"}
+        values: 12x9
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: HistaePostgresPoolSaturated
+        exp_alerts:
+          - exp_labels: { instance: api1, severity: warning, component: postgres }
+            exp_annotations:
+              summary: PostgreSQL application pool exceeds 80 percent utilization
+              runbook_url: docs/operations/observability.md#postgres-pool
+      - eval_time: 8m
+        alertname: HistaePostgresPoolSaturated
+        exp_alerts: []
+
+  - name: maintenance labels and incomplete work survive healthy freshness gauges
+    interval: 1m
+    input_series:
+      - series: histae_maintenance_overdue{job="histae-api",maintenance_job="photos"}
+        values: 0x17
+      - series: histae_maintenance_missing{job="histae-api",maintenance_job="photos"}
+        values: 0x17
+      - series: histae_maintenance_work_remaining{job="histae-api",maintenance_job="photos"}
+        values: 1x17
+    promql_expr_test:
+      - expr: max by (maintenance_job) ({__name__=~"histae_maintenance_(overdue|missing|work_remaining)"})
+        eval_time: 16m
+        exp_samples:
+          - labels: '{maintenance_job="photos"}'
+            value: 1
+    alert_rule_test:
+      - eval_time: 16m
+        alertname: HistaeMaintenanceWorkRemaining
+        exp_alerts:
+          - exp_labels: { job: histae-api, maintenance_job: photos, severity: warning, component: maintenance }
+            exp_annotations:
+              summary: Maintenance job photos has unfinished work
+              runbook_url: docs/operations/observability.md#maintenance
+
+  - name: DNS returning no API targets still triggers an outage
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: HistaeMetricsUnavailable
+        exp_alerts:
+          - exp_labels: { job: histae-api, severity: critical, component: api }
+            exp_annotations:
+              summary: Histae metrics endpoint is unavailable
+              runbook_url: docs/operations/observability.md#metrics-unavailable
+
+  - name: dashboard matches dependencies per instance and counts shared queues once
+    interval: 1m
+    input_series:
+      - series: histae_dependency_enabled{instance="api1",dependency="postgres"}
+        values: 1x2
+      - series: histae_dependency_enabled{instance="api2",dependency="postgres"}
+        values: 1x2
+      - series: histae_dependency_up{instance="api1",dependency="postgres"}
+        values: 0x2
+      - series: histae_dependency_up{instance="api2",dependency="postgres"}
+        values: 1x2
+      - series: histae_outbox_queue_events{instance="api1",queue="store_billing",status="pending"}
+        values: 4x2
+      - series: histae_outbox_queue_events{instance="api2",queue="store_billing",status="pending"}
+        values: 4x2
+    promql_expr_test:
+      - expr: histae_dependency_up * histae_dependency_enabled
+        eval_time: 1m
+        exp_samples:
+          - labels: '{instance="api1",dependency="postgres"}'
+            value: 0
+          - labels: '{instance="api2",dependency="postgres"}'
+            value: 1
+      - expr: max by (queue, status) (histae_outbox_queue_events)
+        eval_time: 1m
+        exp_samples:
+          - labels: '{queue="store_billing",status="pending"}'
+            value: 4

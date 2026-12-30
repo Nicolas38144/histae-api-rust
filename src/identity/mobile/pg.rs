@@ -139,7 +139,7 @@ impl MobileSessionRepository {
         .bind(cursor.map(|cursor| cursor.at.as_str()))
         .bind(cursor.map(|cursor| cursor.id))
         .bind(self.review_cycle_hash())
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         Ok(rows
@@ -240,7 +240,7 @@ impl MobileSessionRepository {
         .bind(session_id)
         .bind(user_id)
         .bind(self.review_cycle_hash())
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map(|row| row.map(|(loss, premium)| StreamRevision { loss, premium }))
         .map_err(map_sqlx_error)
@@ -267,7 +267,7 @@ impl MobileSessionRepository {
         .bind(user_id)
         .bind(session_id)
         .bind(self.review_cycle_hash())
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         row.map(

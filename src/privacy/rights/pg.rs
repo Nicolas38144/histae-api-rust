@@ -63,7 +63,7 @@ impl DataRightsStore for PgDataRightsStore {
                  ORDER BY requested_at DESC, id DESC",
             )
             .bind(user_id)
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter().map(map_request_row).collect()
@@ -116,7 +116,7 @@ impl DataRightsStore for PgDataRightsStore {
                 );
             let rows = query
                 .build()
-                .fetch_all(self.database.pool())
+                .fetch_all(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             rows.into_iter().map(map_admin_request_row).collect()
@@ -309,7 +309,7 @@ impl DataRightsStore for PgDataRightsStore {
             .bind(i64::from(offset))
             .bind(cursor.as_ref().map(|value| value.at))
             .bind(cursor.map(|value| value.id))
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter().map(map_access_log_row).collect()
@@ -324,7 +324,7 @@ impl DataRightsStore for PgDataRightsStore {
                  VALUES ($1, $1, 'user', 'export_data', 'Self-service data export')",
             )
             .bind(user_id)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(())

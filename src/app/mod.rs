@@ -208,6 +208,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bounds_resource_shutdown_even_if_a_connection_is_never_returned() {
+        assert_eq!(
+            lifecycle::close_resources(std::future::pending()).await,
+            Err("resource_shutdown_timed_out")
+        );
+    }
+
+    #[tokio::test]
     async fn aborts_tasks_after_the_bounded_drain() {
         let mut supervisor = TaskSupervisor::new(Duration::from_millis(10));
         supervisor.spawn(async {

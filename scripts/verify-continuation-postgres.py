@@ -248,11 +248,26 @@ def main():
                     POSTGRES_PASSWORD=maintenance_password, MAINTENANCE_MODE="worker",
                     APP_STORE_ENABLED="true",
                 )
-                result = subprocess.run(
-                    [str(args.native_maintenance.resolve())], cwd=directory, env=maintenance,
-                )
+                command = [str(args.native_maintenance.resolve())]
+                # A scheduling failure must be reported without blocking
+                # matches, retention or photos. This database is disposable.
+                function = "public.fct_schedule_store_reconciliation(boolean, boolean)"
+                owner_sql(f"REVOKE EXECUTE ON FUNCTION {function} FROM histae_maintenance")
+                try:
+                    failed = subprocess.run(command, cwd=directory, env=maintenance,
+                                            capture_output=True, text=True)
+                    if not failed.returncode or "store_reconciliation_schedule_failed" not in failed.stdout + failed.stderr:
+                        raise VerificationError("Store scheduling failure was not reported")
+                    if owner_sql("""SELECT count(*) FROM maintenance_job_status
+                                 WHERE job_name IN ('matches','privacy','photos')
+                                   AND status='succeeded' AND last_succeeded_at IS NOT NULL""") != "3":
+                        raise VerificationError("Independent jobs did not finish during a scheduling failure")
+                finally:
+                    owner_sql(f"GRANT EXECUTE ON FUNCTION {function} TO histae_maintenance")
+                result = subprocess.run(command, cwd=directory, env=maintenance)
                 if result.returncode:
                     raise VerificationError("Restricted maintenance smoke failed")
+                print("Independent maintenance jobs and scheduling recovery verified.", flush=True)
 
             def query(statement):
                 return docker("exec", "-i", name, "sh", "-ec",

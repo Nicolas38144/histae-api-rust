@@ -24,7 +24,7 @@ impl PgProfileRepository {
         .bind(slug)
         .bind(language)
         .bind(version)
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)
     }

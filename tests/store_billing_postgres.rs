@@ -221,7 +221,11 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
         .bind(user_id)
         .fetch_one(&mut *connection)
         .await?;
-        assert!(StoreRepository::schedule(&maintenance).await? >= 1);
+        const DUE: &str = "SELECT next_check_at <= clock_timestamp() FROM billing_store_subscription WHERE id=$1";
+        StoreRepository::schedule(&maintenance, false, true).await?;
+        assert!(sqlx::query_scalar::<_, bool>(DUE).bind(subscription_id).fetch_one(&mut *connection).await?);
+        assert!(StoreRepository::schedule(&maintenance, true, false).await? >= 1);
+        assert!(!sqlx::query_scalar::<_, bool>(DUE).bind(subscription_id).fetch_one(&mut *connection).await?);
         let scheduled: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM outbox_event WHERE event_type = 'billing.store.reconcile'
              AND aggregate_id = $1 AND status = 'pending')",
@@ -230,6 +234,18 @@ async fn authenticated_notification_is_retained_and_retried_on_its_reserved_veri
         .fetch_one(&mut *connection)
         .await?;
         assert!(scheduled);
+        sqlx::query("UPDATE billing_store_subscription SET next_check_at=clock_timestamp() WHERE id=$1")
+            .bind(subscription_id).execute(&mut *connection).await?;
+        StoreRepository::schedule(&maintenance, true, true).await?;
+        assert!(sqlx::query_scalar::<_, bool>(DUE).bind(subscription_id).fetch_one(&mut *connection).await?);
+        sqlx::query("UPDATE outbox_event SET status='completed', processed_at=clock_timestamp()
+                     WHERE event_type='billing.store.reconcile' AND aggregate_id=$1")
+            .bind(subscription_id).execute(&mut *connection).await?;
+        StoreRepository::schedule(&maintenance, true, true).await?;
+        assert!(!sqlx::query_scalar::<_, bool>(DUE).bind(subscription_id).fetch_one(&mut *connection).await?);
+        assert!(sqlx::query_scalar::<_, bool>("SELECT status='pending' AND processed_at IS NULL
+                 FROM outbox_event WHERE event_type='billing.store.reconcile' AND aggregate_id=$1")
+            .bind(subscription_id).fetch_one(&mut *connection).await?);
         sqlx::query("DELETE FROM outbox_event WHERE event_type = 'billing.store.reconcile' AND aggregate_id = $1")
             .bind(subscription_id)
             .execute(&mut *connection)

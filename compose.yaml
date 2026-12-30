@@ -29,7 +29,7 @@ x-runtime-service: &runtime-service
     - /tmp:size=128m,noexec,nosuid,nodev,mode=1777
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  stop_grace_period: 30s
+  stop_grace_period: 60s
   networks: [backend]
   logging:
     driver: json-file

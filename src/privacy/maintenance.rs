@@ -218,7 +218,7 @@ impl PrivacyMaintenanceRepository {
                 .bind(i64::from(batch_size))
                 .bind(self.location.freshness.as_secs() as i32)
                 .bind(self.location.retention.as_secs() as i32)
-                .fetch_one(self.database.pool())
+                .fetch_one(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
         let Some(counts) = counts else {
@@ -324,6 +324,7 @@ impl PrivacyMaintenanceService {
                 MaintenanceJobName::Privacy,
                 self.perform(),
                 |run| MaintenanceProgress {
+                    failed_count: 0,
                     processed_count: run.result.processed(),
                     batch_count: run.batch_count,
                     work_remaining: run.work_remaining,

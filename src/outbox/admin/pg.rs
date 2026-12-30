@@ -137,7 +137,7 @@ impl OutboxAdminStore for PgOutboxAdminRepository {
             .bind(i64::from(limit))
             .bind(cursor.map(|value| value.at))
             .bind(cursor.map(|value| value.id))
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter()

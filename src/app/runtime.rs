@@ -42,7 +42,11 @@ pub fn run_binary(future: impl Future<Output = ExitCode>) -> ExitCode {
         return ExitCode::FAILURE;
     }
     match runtime() {
-        Ok(runtime) => runtime.block_on(future),
+        Ok(runtime) => {
+            let code = runtime.block_on(future);
+            runtime.shutdown_timeout(std::time::Duration::from_secs(5));
+            code
+        }
         Err(code) => {
             diagnostic(code);
             ExitCode::FAILURE

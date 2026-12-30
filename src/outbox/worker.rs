@@ -279,6 +279,7 @@ impl OutboxWorker {
                     MaintenanceJobName::Outbox,
                     async { self.run_once(now).await.map(Some) },
                     |result| MaintenanceProgress {
+                        failed_count: 0,
                         // Progress counters report the largest representable value on overflow.
                         processed_count: u64::from(result.claimed).saturating_add(result.purged),
                         batch_count: 1_u32.saturating_add(result.purge_batches),

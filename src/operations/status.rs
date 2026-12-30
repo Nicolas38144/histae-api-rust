@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::SystemTime;
 
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -12,7 +14,9 @@ use crate::identity::mobile::otp::{OtpDeliverySnapshot, OtpRepository, OtpStore}
 use crate::identity::mobile::sms_safety::{SmsSafetyService, SmsSafetySnapshot};
 use crate::identity::mobile::sweego::SweegoWebhookMetrics;
 use crate::infra::postgres::{Database, DatabaseError, PoolStats, map_sqlx_error};
-use crate::operations::maintenance::{MaintenanceSnapshot, PgMaintenanceStatusRepository};
+use crate::operations::maintenance::{
+    MaintenanceJobName, MaintenanceSnapshot, PgMaintenanceStatusRepository,
+};
 use crate::operations::metrics::{DURATION_BUCKETS_MS, MAX_FINITE_BUCKET_MS, OperationalMetrics};
 use crate::operations::prometheus::resident_memory_bytes;
 use crate::shared::datetime::wire_millis;
@@ -89,7 +93,7 @@ impl PersistentStatus for PgOperationalStatus {
                   CASE WHEN status = 'pending' THEN min(available_at) END
                  FROM outbox_event GROUP BY event_type, status",
             )
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             let mut all = QueueSnapshot::default();
@@ -105,7 +109,7 @@ impl PersistentStatus for PgOperationalStatus {
                 }
             }
             let (unacknowledged, stale): (i64, i64) = sqlx::query_as("SELECT count(*) FILTER(WHERE NOT acknowledged),count(*) FILTER(WHERE verified_at<clock_timestamp()-interval '12 hours' AND expires_at>clock_timestamp()) FROM billing_store_subscription WHERE user_id IS NOT NULL AND NOT superseded")
-                .fetch_one(self.database.pool()).await.map_err(map_sqlx_error)?;
+                .fetch_one(self.database.acquire().await?.as_mut()).await.map_err(map_sqlx_error)?;
             stores.unacknowledged = unacknowledged;
             stores.stale = stale;
             Ok(PersistentSnapshot {
@@ -233,9 +237,9 @@ impl OperationalStatusView {
             })
             .collect::<serde_json::Map<_, _>>();
 
-        let maintenance = ["matches", "photos", "privacy", "outbox"]
+        let maintenance = MaintenanceJobName::ALL
             .into_iter()
-            .map(|name| maintenance_view(name, &persistent.maintenance, now))
+            .map(|name| maintenance_view(name.as_str(), &persistent.maintenance, now))
             .collect::<Vec<_>>();
 
         Ok(json!({
@@ -349,11 +353,6 @@ fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: OffsetDa
     let snapshot = snapshots
         .iter()
         .find(|entry| entry.job_name.as_str() == name);
-    let expected = match name {
-        "privacy" => Duration::from_secs(86_400),
-        "outbox" => Duration::from_secs(60),
-        _ => Duration::from_secs(3_600),
-    };
     let Some(snapshot) = snapshot else {
         return json!({
             "job_name": name,
@@ -370,15 +369,6 @@ fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: OffsetDa
             "overdue": true,
         });
     };
-    let reference = snapshot.finished_at.unwrap_or(snapshot.started_at);
-    let elapsed = crate::shared::datetime::signed_between(now, reference)
-        .whole_milliseconds()
-        .max(0) as u128;
-    let running_elapsed = crate::shared::datetime::signed_between(now, snapshot.started_at)
-        .whole_milliseconds()
-        .max(0) as u128;
-    let overdue = (snapshot.status.as_str() == "running" && running_elapsed > expected.as_millis())
-        || elapsed > expected.as_millis().saturating_mul(2);
     json!({
         "job_name": name,
         "status": snapshot.status.as_str(),
@@ -391,7 +381,7 @@ fn maintenance_view(name: &str, snapshots: &[MaintenanceSnapshot], now: OffsetDa
         "work_remaining": snapshot.work_remaining,
         "last_error_code": snapshot.last_error_code,
         "missing": false,
-        "overdue": overdue,
+        "overdue": snapshot.overdue(now),
     })
 }
 

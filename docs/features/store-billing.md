@@ -97,8 +97,11 @@ mais conserver vérification cryptographique, limitation de débit et journalisa
 
 ## Exploitation
 
-La maintenance planifie au plus 100 relectures natives dues par passe, toutes les six heures par abonnement,
-jusqu’à 60 jours après expiration, avec suivi séparé des acquittements non terminés.
+La maintenance planifie au plus 100 relectures dues par passe pour les boutiques activées
+(`APP_STORE_ENABLED` et `GOOGLE_PLAY_ENABLED`), jusqu’à 60 jours après expiration,
+avec suivi séparé des acquittements non terminés. Seule une insertion ou la remise en file d’un
+événement terminé repousse l’échéance de six heures. Un événement encore ouvert ou écarté
+ne consomme aucune place dans le lot et conserve son échéance.
 Les notifications authentifiées sont dédupliquées puis traitées via l’outbox. Elles déclenchent une **relecture
 courante** chez le fournisseur, pas une confiance aveugle dans une notification ancienne.
 Une observation commencée avant une observation plus récente ne réécrit pas sa projection.

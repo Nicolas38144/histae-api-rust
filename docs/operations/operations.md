@@ -42,10 +42,18 @@ Une fois les dépendances démarrées, cette commande lance une passe réelle.
 ```
 
 Cette passe traite les échéances des matchs, les rappels, les photos et la rétention. Elle
-programme aussi les relectures d’achats dues dans l’outbox. `work_remaining=true`
-signale un budget consommé et du travail à reprendre. Régler la fréquence d’après la
+programme les relectures d’achats dues dans l’outbox. Une erreur de planification laisse les
+trois autres traitements terminer et entraîne un code de sortie en échec.
+Un nettoyage photo partiel conserve la date du dernier succès, compte les échecs séparément
+et signale `maintenance_partial_failure`. `work_remaining=true` indique un budget atteint
+ou du travail à réessayer. Une passe concurrente sans verrou ne remplace pas l’exécution
+en cours. Régler la fréquence d’après la
 progression et le retard observé. Lancer également [l’import des listes SMS](../features/phone-blocklist.md#exploitation)
 sur sa propre fréquence.
+
+Compose laisse 60 s aux processus Rust pour s’arrêter. Les plafonds successifs sont de 30 s
+pour les tâches, 5 s pour le serveur de métriques, 10 s pour la fermeture des ressources
+et 5 s pour Tokio. Prévoir la même marge dans le superviseur externe.
 
 Sur Debian avec systemd, exemple de service local
 

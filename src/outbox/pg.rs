@@ -95,7 +95,7 @@ impl PgOutboxRepository {
         .bind(window.now)
         .bind(window.stale_before)
         .bind(i64::from(limit))
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
 
@@ -121,7 +121,7 @@ impl OutboxStore for PgOutboxRepository {
             )
             .bind(event_id)
             .bind(worker_id)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(result.rows_affected() == 1)
@@ -145,7 +145,7 @@ impl OutboxStore for PgOutboxRepository {
             .bind(event_id)
             .bind(worker_id)
             .bind(processed_at)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(result.rows_affected() == 1)
@@ -177,7 +177,7 @@ impl OutboxStore for PgOutboxRepository {
             .bind(available_at)
             .bind(error_code)
             .bind(max_attempts)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             match status.as_deref() {
@@ -213,7 +213,7 @@ impl OutboxStore for PgOutboxRepository {
             )
             .bind(before)
             .bind(i64::from(limit))
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(result.rows_affected())

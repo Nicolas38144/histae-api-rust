@@ -116,6 +116,7 @@ impl MatchMaintenanceService {
                     self.workloads.match_maintenance_max_batches,
                 ),
                 |result| MaintenanceProgress {
+                    failed_count: 0,
                     processed_count: result.processed(),
                     batch_count: result.batches,
                     work_remaining: result.work_remaining,

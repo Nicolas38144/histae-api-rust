@@ -158,7 +158,7 @@ impl PgPhoneBlocklist {
             LazyLock::new(|| format!("{} WHERE e.phone_hash=$1", queries::ENTRY));
         let row = sqlx::query(LOOKUP.as_str())
             .bind(key.hash)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         match row {

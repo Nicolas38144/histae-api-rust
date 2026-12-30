@@ -49,7 +49,8 @@ des clients sont publiques. Conserver les clés des fournisseurs et les secrets 
 Conserver la base, ses sauvegardes et les références des images précédentes. Identifier d’abord la
 [version de départ](../database/legal-catalog.md#base-déjà-migrée). Pour une base 011, exécuter
 la [procédure dédiée](../database/legal-content-012.md) avant de reprendre le flux normal.
-Pour une base 012, le migrateur normal installe la 013. Aucune republication systématique.
+Depuis 012, le migrateur installe 013 et 014. Depuis 013, seule 014 reste à appliquer.
+[Suspendre la maintenance](../database/database.md) pendant ce changement de signature SQL. Aucune republication systématique.
 
 Sur une pile déjà raccordée, avec les dépôts à jour sous le même répertoire, exécuter chaque commande
 séparément depuis ce répertoire. S’arrêter à la première erreur. Pour livrer les six fiches,

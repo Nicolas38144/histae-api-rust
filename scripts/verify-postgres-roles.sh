@@ -140,7 +140,14 @@ DROP SEQUENCE public.role_sequence_probe;
 DROP FUNCTION public.role_function_probe();
 SQL
 as_role histae_admin < "$PROJECT_DIR/db/drop_postgres.sql" >/dev/null 2>&1
-{ printf '\\set bootstrap_mode access\n'; cat "$PROJECT_DIR/db/000_bootstrap_postgres.sql"; } | as_role histae_admin >/dev/null
+# Older dev volumes left the maintenance role without a login. Exercise
+# the documented access upgrade before verifying the new role over TCP.
+as_role histae_admin >/dev/null 2>&1 <<'SQL'
+ALTER ROLE histae_maintenance NOLOGIN PASSWORD NULL;
+\set bootstrap_mode access
+\getenv maintenance_password HISTAE_BOOTSTRAP_MAINTENANCE_PASSWORD
+\i /etc/histae/db/000_bootstrap_postgres.sql
+SQL
 migrate reset
 verify_job_roles
 as_role histae_migrate >/dev/null <<'SQL'

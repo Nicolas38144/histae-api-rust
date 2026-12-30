@@ -13,7 +13,7 @@
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
       "id": 1,
       "options": { "colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showPercentChange": false, "textMode": "auto", "wideLayout": true },
-      "targets": [{ "expr": "min(up{job=\"histae-api\"})", "refId": "A" }],
+      "targets": [{ "expr": "min(up{job=\"histae-api\"}) or vector(0)", "refId": "A" }],
       "title": "Metrics target up",
       "type": "stat"
     },
@@ -23,7 +23,7 @@
       "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
       "id": 2,
       "options": { "colorMode": "background", "graphMode": "none", "justifyMode": "auto", "orientation": "auto", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showPercentChange": false, "textMode": "auto", "wideLayout": true },
-      "targets": [{ "expr": "histae_outbox_events{status=\"dead_letter\"}", "refId": "A" }],
+      "targets": [{ "expr": "max(histae_outbox_events{status=\"dead_letter\"})", "refId": "A" }],
       "title": "Dead letters",
       "type": "stat"
     },
@@ -73,7 +73,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
       "id": 7,
       "options": { "legend": { "calcs": [], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "rate(histae_dependency_errors_total[5m])", "legendFormat": "{{dependency}}", "refId": "A" }],
+      "targets": [{ "expr": "rate(histae_dependency_errors_total[5m])", "legendFormat": "{{dependency}} / {{instance}}", "refId": "A" }],
       "title": "Dependency errors",
       "type": "timeseries"
     },
@@ -83,7 +83,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
       "id": 8,
       "options": { "displayMode": "gradient", "minVizHeight": 10, "minVizWidth": 0, "namePlacement": "auto", "orientation": "horizontal", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "showUnfilled": true, "sizing": "auto", "valueMode": "color" },
-      "targets": [{ "expr": "histae_dependency_up * on(dependency) histae_dependency_enabled", "legendFormat": "{{dependency}}", "refId": "A" }],
+      "targets": [{ "expr": "histae_dependency_up * histae_dependency_enabled", "legendFormat": "{{dependency}} / {{instance}}", "refId": "A" }],
       "title": "Last dependency outcome",
       "type": "bargauge"
     },
@@ -93,7 +93,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 20 },
       "id": 9,
       "options": { "legend": { "calcs": [], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "histae_outbox_queue_events", "legendFormat": "{{queue}} / {{status}}", "refId": "A" }],
+      "targets": [{ "expr": "max by (queue, status) (histae_outbox_queue_events)", "legendFormat": "{{queue}} / {{status}}", "refId": "A" }],
       "title": "Outbox operational queues",
       "type": "timeseries"
     },
@@ -103,7 +103,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 20 },
       "id": 10,
       "options": { "legend": { "calcs": [], "displayMode": "table", "placement": "bottom", "showLegend": true }, "tooltip": { "mode": "multi", "sort": "desc" } },
-      "targets": [{ "expr": "histae_maintenance_overdue or histae_maintenance_missing or histae_maintenance_work_remaining", "legendFormat": "{{job}}", "refId": "A" }],
+      "targets": [{ "expr": "max by (maintenance_job) ({__name__=~\"histae_maintenance_(overdue|missing|work_remaining)\"})", "legendFormat": "{{maintenance_job}}", "refId": "A" }],
       "title": "Maintenance warnings",
       "type": "timeseries"
     },

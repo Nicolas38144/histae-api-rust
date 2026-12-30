@@ -43,22 +43,31 @@ pub async fn run(config: MaintenanceConfig) -> Result<(), &'static str> {
         );
         let photos =
             PhotoMaintenanceService::new(photo_maintenance_store, storage, tracker.clone());
-        if config.schedule_store_reconciliation {
-            crate::billing::stores::pg::StoreRepository::schedule(&database)
-                .await
-                .map_err(|_| "store_reconciliation_schedule_failed")?;
-        }
-        let now = OffsetDateTime::now_utc();
-        let (match_result, privacy_result, photo_result) =
-            tokio::join!(matches.run_once(now), privacy.run_once(), photos.run_once(),);
+        // Await all independent jobs even when one of them fails.
+        let (match_result, privacy_result, photo_result, stores) = tokio::join!(
+            matches.run_once(OffsetDateTime::now_utc()),
+            privacy.run_once(),
+            photos.run_once(),
+            crate::billing::stores::pg::StoreRepository::schedule(
+                &database,
+                config.apple_enabled,
+                config.google_enabled,
+            ),
+        );
+        let scheduled = stores.map_err(|_| "store_reconciliation_schedule_failed")?;
         let match_result = match_result.map_err(|_| "match_maintenance_failed")?;
         let privacy_result = privacy_result.map_err(|_| "privacy_maintenance_failed")?;
         let photo_result = photo_result.map_err(|_| "photo_maintenance_failed")?;
         let matches_processed = match_result.map_or(0, |result| result.processed());
         let privacy_processed = privacy_result.map_or(0, |run| run.result.processed());
         logging::info(
-            "maintenance_completed",
+            if photo_result.result.failed == 0 {
+                "maintenance_completed"
+            } else {
+                "maintenance_partial"
+            },
             &[
+                ("store_checks_scheduled", SafeLogValue::Unsigned(scheduled)),
                 (
                     "matches_processed",
                     SafeLogValue::Unsigned(matches_processed),
@@ -82,9 +91,12 @@ pub async fn run(config: MaintenanceConfig) -> Result<(), &'static str> {
             ],
         )
         .map_err(|_| "maintenance_log_failed")?;
+        if photo_result.result.failed > 0 {
+            return Err("photo_cleanup_incomplete");
+        }
         Ok(())
     }
     .await;
-    database.close().await;
-    result
+    let closed = crate::app::lifecycle::close_resources(database.close()).await;
+    result.and(closed)
 }

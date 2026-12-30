@@ -20,7 +20,8 @@ preuves de consentement, utiliser une sauvegarde de la base.
 
 ## Base déjà migrée
 
-- À partir de 012, utiliser le migrateur normal. La [migration 013](../../db/013_legal_dashboard.sql)
+- À partir de 012, suivre les [précautions pour la maintenance en 014](database.md) et
+  utiliser le migrateur normal. La [migration 013](../../db/013_legal_dashboard.sql)
   ajoute deux fonctions de lecture réservées au superadmin. Elle conserve publications,
   brouillons et preuves. Déployer l’API avant le dashboard. Le champ `overview` contient
   les six fiches sans les textes privés. Un brouillon peut être absent (`none`), enregistré

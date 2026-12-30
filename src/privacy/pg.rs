@@ -129,7 +129,7 @@ impl PrivacyStore for PgPrivacyStore {
                     .checked_add(1)
                     .ok_or(DatabaseError::QueryFailed)?,
             )
-            .fetch_all(self.database.pool())
+            .fetch_all(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             rows.into_iter()

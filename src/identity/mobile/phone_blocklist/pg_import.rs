@@ -68,7 +68,7 @@ pub async fn import(
 pub async fn record_failure(database: &Database, source: Source) -> Result<(), PolicyError> {
     sqlx::query(queries::SOURCE_FAILED)
         .bind(source.name())
-        .execute(database.pool())
+        .execute(database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
     Ok(())

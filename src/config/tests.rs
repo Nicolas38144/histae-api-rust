@@ -336,7 +336,7 @@ fn validates_bounds_and_url_origins() {
 
 #[test]
 fn accepts_the_complete_production_provider_configuration() {
-    let source = base(&[
+    let mut settings = vec![
         ("ENV", "production"),
         ("PHONE_HASH_KEY", "0123456789abcdef0123456789abcdef"),
         ("PHONE_ENCRYPTION_KEY", "fedcba9876543210fedcba9876543210"),
@@ -369,8 +369,24 @@ fn accepts_the_complete_production_provider_configuration() {
         ("LOCATION_CONSENT_URL", "https://histae.test/location"),
         ("ADMIN_WEBAUTHN_ORIGIN", "https://admin.histae.test"),
         ("ADMIN_WEBAUTHN_RP_ID", "admin.histae.test"),
-    ]);
-    let config = AppConfig::from_source(&source)
+    ];
+    let check = |values: &[(&str, &str)]| AppConfig::from_source(&base(values));
+    assert_eq!(
+        check(&settings).unwrap_err(),
+        ConfigError::missing("DATA_EXPORT_SPOOL_DIR")
+    );
+    settings.push(("DATA_EXPORT_SPOOL_DIR", "/var/lib/histae-exports"));
+    assert_eq!(
+        check(&settings).unwrap_err(),
+        ConfigError::missing("PHOTO_CODEC_SOCKET")
+    );
+    settings.push(("PHOTO_CODEC_SOCKET", "relative.sock"));
+    assert_eq!(
+        check(&settings).unwrap_err(),
+        ConfigError::invalid("PHOTO_CODEC_SOCKET")
+    );
+    settings.push(("PHOTO_CODEC_SOCKET", "/run/histae/codec.sock"));
+    let config = check(&settings)
         .unwrap_or_else(|error| panic!("unexpected safe production failure: {error}"));
     assert_eq!(config.environment, Environment::Production);
     assert!(config.mobile_otp_require_challenge);

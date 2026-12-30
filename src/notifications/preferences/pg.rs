@@ -30,7 +30,7 @@ impl NotificationPreferenceRepository {
     pub async fn get(&self, user: Uuid) -> Result<Option<NotificationPreferences>, DatabaseError> {
         sqlx::query(queries::READ_PREFERENCES)
             .bind(user)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?
             .map(preferences)
@@ -75,7 +75,7 @@ impl NotificationPreferenceRepository {
         let row = sqlx::query(queries::READ_MUTE.as_str())
             .bind(user)
             .bind(match_id)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         row.map(conversation_mute).transpose()

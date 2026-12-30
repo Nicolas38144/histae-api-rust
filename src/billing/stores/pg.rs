@@ -118,7 +118,7 @@ impl StoreRepository {
     }
     pub async fn observed_at(&self) -> Result<OffsetDateTime, StoreError> {
         sqlx::query_scalar(OBSERVED_AT_SQL)
-            .fetch_one(self.database.pool())
+            .fetch_one(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)
             .map_err(Into::into)
@@ -316,7 +316,7 @@ impl StoreRepository {
         };
         let row = sqlx::query(query)
             .bind(id)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         row.map(|row| {
@@ -335,7 +335,7 @@ impl StoreRepository {
     pub async fn complete_notification(&self, id: Uuid) -> Result<(), StoreError> {
         sqlx::query(COMPLETE_NOTIFICATION_SQL)
             .bind(id)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         Ok(())
@@ -343,14 +343,23 @@ impl StoreRepository {
     pub async fn acknowledged(&self, id: Uuid) -> Result<(), StoreError> {
         sqlx::query(ACKNOWLEDGED_SQL)
             .bind(id)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         Ok(())
     }
-    pub async fn schedule(database: &Database) -> Result<u64, StoreError> {
-        let scheduled: i64 = sqlx::query_scalar("SELECT fct_schedule_store_reconciliation()")
-            .fetch_one(database.pool())
+    pub async fn schedule(
+        database: &Database,
+        apple_enabled: bool,
+        google_enabled: bool,
+    ) -> Result<u64, StoreError> {
+        if !apple_enabled && !google_enabled {
+            return Ok(0);
+        }
+        let scheduled: i64 = sqlx::query_scalar("SELECT fct_schedule_store_reconciliation($1, $2)")
+            .bind(apple_enabled)
+            .bind(google_enabled)
+            .fetch_one(database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
         Ok(scheduled as u64)

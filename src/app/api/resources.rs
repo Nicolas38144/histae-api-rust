@@ -101,7 +101,7 @@ impl ApiResources {
         Arc::new(PrometheusExporter::with_persistent_status(
             Arc::clone(&self.metrics),
             persistent,
-            self.database.pool_stats().max,
+            self.database.clone(),
             otp_ttl,
         ))
     }
@@ -129,7 +129,6 @@ impl ApiResources {
             realtime,
             sms_safety,
         ));
-        activity.close().await;
-        database.close().await;
+        tokio::join!(activity.close(), database.close());
     }
 }

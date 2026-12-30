@@ -79,6 +79,8 @@ services:
   maintenance:
     environment:
       <<: *development-environment
+      POSTGRES_USER: histae_maintenance
+      POSTGRES_PASSWORD: ${POSTGRES_MAINTENANCE_PASSWORD:-}
       MAINTENANCE_MODE: worker
       METRICS_ENABLED: "false"
     depends_on:
@@ -105,6 +107,7 @@ services:
       HISTAE_BOOTSTRAP_MIGRATE_PASSWORD: ${POSTGRES_MIGRATE_PASSWORD:?Define POSTGRES_MIGRATE_PASSWORD in .env}
       HISTAE_BOOTSTRAP_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?Define POSTGRES_APP_PASSWORD in .env}
       HISTAE_BOOTSTRAP_PHONE_SYNC_PASSWORD: ${POSTGRES_PHONE_SYNC_PASSWORD:?Define POSTGRES_PHONE_SYNC_PASSWORD in .env}
+      HISTAE_BOOTSTRAP_MAINTENANCE_PASSWORD: ${POSTGRES_MAINTENANCE_PASSWORD:-}
       POSTGRES_INITDB_ARGS: --data-checksums --auth-host=scram-sha-256
       PGDATA: /var/lib/postgresql/18/docker
     ports:

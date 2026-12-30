@@ -312,7 +312,7 @@ impl OtpRepository {
                FROM otp_verification WHERE expires_at > statement_timestamp()
              ) deliveries",
         )
-        .fetch_one(self.database.pool())
+        .fetch_one(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         Ok(OtpDeliverySnapshot {

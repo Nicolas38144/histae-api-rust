@@ -125,7 +125,7 @@ impl ErasureStore for PgErasureRepository {
             )
             .bind(event_id)
             .bind(worker_id)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             row.map(|row| {
@@ -156,7 +156,7 @@ impl ErasureStore for PgErasureRepository {
                     .bind(event_id)
                     .bind(worker_id)
                     .bind(current.request_id)
-                    .fetch_one(self.database.pool())
+                    .fetch_one(self.database.acquire().await?.as_mut())
                     .await
                     .map_err(map_sqlx_error);
             }
@@ -280,7 +280,7 @@ impl ErasureStore for PgErasureRepository {
             )
             .bind(event_id)
             .bind(worker_id)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map(|_| ())
             .map_err(map_sqlx_error)

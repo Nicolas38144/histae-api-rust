@@ -86,7 +86,7 @@ impl RewardRepository {
         )
         .bind(id)
         .bind(user_id)
-        .fetch_optional(self.database.pool())
+        .fetch_optional(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?
         .ok_or(RewardError::NotFound)?;

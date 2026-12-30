@@ -49,7 +49,7 @@ async fn run() -> Result<(), &'static str> {
     if !(1..=8).contains(&user_id.get_version_num()) || user_id.get_variant() != Variant::RFC4122 {
         return Err("invalid_admin_bootstrap_argument");
     }
-    let mut config = AppConfig::from_api_env().map_err(|_| "configuration_invalid")?;
+    let mut config = AppConfig::from_bootstrap_env().map_err(|_| "configuration_invalid")?;
     // One bootstrap command owns one serial transaction.
     config.postgres.max_connections = 1;
     let database = Database::connect(&config.postgres)

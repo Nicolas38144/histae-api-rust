@@ -65,8 +65,11 @@ pub async fn run(config: AppConfig) -> Result<(), &'static str> {
         None => Ok(()),
     };
     let _ = logging::info("api_metrics_stopped", &[]);
-    resources.close().await;
-    let _ = logging::info("api_resources_closed", &[]);
+    let closed = crate::app::lifecycle::close_resources(resources.close()).await;
+    if closed.is_ok() {
+        let _ = logging::info("api_resources_closed", &[]);
+    }
     result?;
-    metrics_result
+    metrics_result?;
+    closed
 }

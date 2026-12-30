@@ -63,7 +63,7 @@ impl ModerationStore for PgModerationRepository {
                 .push(LIST_COLUMNS_QUERY);
             let rows = query
                 .build()
-                .fetch_all(self.database.pool())
+                .fetch_all(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             rows.iter().map(map_row).collect()

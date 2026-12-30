@@ -26,7 +26,7 @@ impl ReportStore for PgReportStore {
                  WHERE user_id = $1 AND deleted_at IS NULL)",
             )
             .bind(user_id)
-            .fetch_one(self.database.pool())
+            .fetch_one(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)
         })
@@ -36,7 +36,7 @@ impl ReportStore for PgReportStore {
         Box::pin(async move {
             let row = sqlx::query("SELECT user1_id, user2_id FROM match_init WHERE id = $1")
                 .bind(match_id)
-                .fetch_optional(self.database.pool())
+                .fetch_optional(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             row.map(|row| {
@@ -66,7 +66,7 @@ impl ReportStore for PgReportStore {
             .bind(report.status.as_str())
             .bind(report.created_at)
             .bind(report.resolved_at)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(())
@@ -106,7 +106,7 @@ impl ReportStore for PgReportStore {
                 .push_bind(i64::from(offset));
             let rows = query
                 .build()
-                .fetch_all(self.database.pool())
+                .fetch_all(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             rows.into_iter().map(map_report_row).collect()

@@ -53,7 +53,11 @@ utiliser la topologie autonome ci-dessous.
 
 Ajouter [compose.production-observability.yaml](../../compose.production-observability.yaml)
 aux manifests API et fournir le réseau privé `${HISTAE_MONITORING_NETWORK:-histae-monitoring}`.
-Le flux Prometheus vise `api:9091`. Les services sont joignables depuis le réseau monitoring
+Prometheus résout les enregistrements DNS A de `api` toutes les 15 secondes et collecte
+le port 9091 de chaque adresse. Vérifier une cible `up{job="histae-api"}` par réplique
+dans Prometheus. Une cible en échec ou la disparition de toutes les cibles déclenche
+l’alerte après sa temporisation. Une baisse du nombre de répliques encore joignables
+nécessite de comparer ce nombre à l’effectif prévu. Les services sont joignables depuis le réseau monitoring
 par les alias `histae-production-prometheus`, `histae-production-alertmanager` et
 `histae-production-grafana`. L’override dev `compose.proxy.yaml` fournit les alias
 `histae-dev-*` pour le même type d’intégration.
@@ -141,7 +145,7 @@ sudo docker compose --env-file .env -f docker-compose.observability.yml up -d --
 
 Prometheus cible alors `host.docker.internal:9091`. Pour une API conteneurisée de production, ajouter
 `-f compose.observability-container.yaml` et utiliser le même `HISTAE_BACKEND_NETWORK` que la pile API.
-La configuration `prometheus.container.yml` cible `api:9091`. Activer les métriques de cette API et la recréer.
+La configuration `prometheus.container.yml` utilise la même découverte DNS par réplique. Activer les métriques de cette API et la recréer.
 Conserver la même sélection de fichiers Compose pour les commandes suivantes.
 
 Cette pile autonome n’est pas raccordée aux routes `/monitoring/*` du dashboard. Prévoir un accès
@@ -272,7 +276,11 @@ Une panne Valkey entraîne un `503` sur les routes qui appliquent un quota.
 
 ## Pool PostgreSQL sous pression
 
-Contrôler connexions actives/attente, transactions longues, verrous, durée des requêtes et processus concurrents.
+Comparer les séries par `instance`. Pour `histae_postgres_pool_connections`, `active` vaut
+`total` moins `idle` et `waiting` compte les acquisitions en cours. Les connexions libres
+ne contribuent pas au seuil de saturation de 80 %. Après trois secondes sans réponse de la
+collecte SQL, l’exporteur publie encore ces jauges locales et indique l’échec de la collecte.
+Contrôler les transactions longues, les verrous, la durée des requêtes et les processus concurrents.
 La métrique `histae_postgres_pool_max_connections` indique le plafond principal effectif de l’API
 (12 au maximum). Chaque API et chaque worker outbox ajoutent quatre sessions de verrous.
 Corriger les transactions longues et vérifier le [budget global](../database/database.md#dimensionner-postgresql-avant-réplication)
@@ -307,9 +315,16 @@ hors du dispatcher idempotent. Voir [Exploitation](operations.md#outbox-et-repri
 
 ## Maintenance absente, bloquée ou bornée
 
-Vérifier `MAINTENANCE_MODE`, le planificateur et l’état persistant du job. `work_remaining=1` signifie que la passe
-a atteint son budget : relancer de façon contrôlée et mesurer avant d’augmenter les lots. Un job `running` ancien
-peut être repris par les règles existantes ; ne pas supprimer son état à la main. Les relectures natives sont planifiées par la passe de maintenance. Voir [ordonnancement et statut](operations.md#maintenance-reguliere).
+Les séries de maintenance utilisent `maintenance_job` pour `matches`, `photos`, `privacy` et
+`outbox`. Prometheus conserve `job="histae-api"` pour la cible. Mettre à jour ensemble
+les règles, les tableaux de bord et les requêtes personnalisées. Les répliques lisent
+les mêmes statuts persistants. Utiliser un maximum par tâche pour les regrouper.
+
+Vérifier `MAINTENANCE_MODE`, le planificateur et le dernier état enregistré.
+Si `work_remaining=1`, consulter `histae_maintenance_last_failed_items` avant d’augmenter
+les lots. Corriger la cause d’un nettoyage incomplet puis relancer la passe. Ne pas supprimer
+manuellement un état `running` ancien. Les [relectures Apple et Google](../features/store-billing.md#exploitation)
+sont planifiées pendant la [maintenance](operations.md#maintenance-reguliere).
 
 <a id="test-controle-des-alertes"></a>
 
@@ -391,7 +406,7 @@ minutes. Séparer la saturation globale des clients trop lents avant toute
 modification de capacité. Une reconnexion déclenche une relecture HTTP.
 
 Les plafonds de 512 flux par processus et trois par compte sont locaux.
-Le service Compose API est unique par pile. Avec N réplicas, un compte
+Compose démarre par défaut une seule API. Avec N réplicas, un compte
 peut ouvrir jusqu’à 3 × N flux. Une limite globale demanderait un bail
 distribué, son renouvellement et une politique de partition. Ne pas présenter
 ce plafond local comme une garantie globale contre les abus.

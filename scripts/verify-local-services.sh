@@ -20,10 +20,14 @@ alertmanager_image=$(awk '/image: prom\/alertmanager:/ {print $2; exit}' docker-
 work=$(mktemp -d)
 valkey=
 storage=
+network=
+replicas=()
 cleanup() {
+  if (( ${#replicas[@]} )); then docker stop -t 1 "${replicas[@]}" >/dev/null || true; fi
+  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
   if [[ -n "$valkey" ]]; then docker stop "$valkey" >/dev/null || true; fi
   if [[ -n "$storage" ]]; then docker stop "$storage" >/dev/null || true; fi
-  rm -f "$work/compose.env" "$work/metrics" "$work/webhook"
+  rm -f "$work/dashboard.yml" "$work/compose.env" "$work/metrics" "$work/webhook"
   rmdir "$work"
 }
 trap cleanup EXIT
@@ -40,12 +44,21 @@ if python3 scripts/check-postgres-budget.py --api 4 >/dev/null; then
   echo 'Expected the four-API rollout to exceed the PostgreSQL budget.' >&2
   exit 1
 fi
+# The production configuration must also resolve without the optional monitoring stack.
+METRICS_ENABLED=false docker compose --env-file "$HISTAE_ENV_FILE" -f compose.yaml -f compose.production.yaml config --format json |
+  jq -e '.services | .api.environment.METRICS_ENABLED == "false" and
+    .prometheus == null and .alertmanager == null and .grafana == null' >/dev/null
 for mode in dev production; do
   files=(-f compose.yaml -f "compose.$mode.yaml")
   if [[ $mode == production ]]; then files+=(-f compose.production-observability.yaml); fi
   docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" --profile jobs config --format json |
-    jq -e '.services | [.api, ."outbox-worker", .maintenance] |
-      all(. != null and (.environment.POSTGRES_POOL_MAX // "12") == "12")' >/dev/null
+    jq -e '.services |
+      select(.maintenance.environment.POSTGRES_USER == "histae_maintenance" and
+             (.maintenance.environment.POSTGRES_PASSWORD | length) > 0 and
+             .maintenance.environment.POSTGRES_PASSWORD == .postgres.environment.HISTAE_BOOTSTRAP_MAINTENANCE_PASSWORD and
+             .maintenance.environment.POSTGRES_PASSWORD != .api.environment.POSTGRES_PASSWORD) |
+      [.api, ."outbox-worker", .maintenance] |
+      all(. != null and (.stop_grace_period == "1m0s" or .stop_grace_period == "60s") and (.environment.POSTGRES_POOL_MAX // "12") == "12")' >/dev/null
   docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" -f compose.alert-webhook.yaml config --quiet
 done
 printf 'test-only' > "$work/metrics"
@@ -54,8 +67,30 @@ docker run --rm -v "$work/metrics:/run/secrets/histae_metrics_token:ro" \
   --entrypoint promtool "$prometheus_image" check config \
   /etc/prometheus/prometheus.yml /etc/prometheus/prometheus.container.yml \
   /etc/prometheus/prometheus.dev.yml /etc/prometheus/prometheus.production.yml
+# Three private DNS records, no published ports or real API credentials.
+network=$(docker network create --internal "histae-dns-$(openssl rand -hex 8)")
+for _ in 1 2 3; do
+  replica=$(docker run --rm -d --network "$network" --network-alias api --entrypoint sleep "$valkey_image" 90)
+  replicas+=("$replica")
+done
+docker run --rm --network "$network" -v "$work/metrics:/run/secrets/histae_metrics_token:ro" \
+  -v "$PWD/observability/prometheus:/etc/prometheus:ro" \
+  --entrypoint promtool "$prometheus_image" check service-discovery --timeout=5s \
+  /etc/prometheus/prometheus.production.yml histae-api |
+  jq -e '[.[].labels.__address__ | select(endswith(":9091"))] | unique | length == 3' >/dev/null
+docker stop -t 1 "${replicas[@]}" >/dev/null
+replicas=()
+echo 'Three independent API metrics targets discovered.'
 docker run --rm -v "$PWD/observability/prometheus:/rules:ro" -w /rules \
   --entrypoint promtool "$prometheus_image" test rules alerts.test.yml
+# Parse the actual dashboard expressions as temporary recording rules.
+jq -e '{groups: [{name: "dashboard", rules: [
+  .panels[] as $panel | $panel.targets[] |
+  {record: "panel_\($panel.id)_\(.refId)", expr: .expr}
+]}]} | select(.groups[0].rules | length > 0)' \
+  observability/grafana/dashboards/histae-operations.json > "$work/dashboard.yml"
+docker run --rm -v "$work/dashboard.yml:/dashboard.yml:ro" \
+  --entrypoint promtool "$prometheus_image" check rules /dashboard.yml
 docker run --rm -v "$PWD/observability/alertmanager:/etc/alertmanager:ro" \
   --entrypoint amtool "$alertmanager_image" check-config /etc/alertmanager/alertmanager.yml
 bash scripts/verify-alert-webhook.sh

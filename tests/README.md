@@ -110,15 +110,19 @@ une base neuve. Il exécute les suites applicatives avec
 `histae_app`, puis les fixtures qui créent leur propre base avec l’administrateur temporaire.
 La base, les conteneurs et les identifiants temporaires sont supprimés à la fin.
 
-Préparer localement l’image PostgreSQL définie dans le dépôt, puis compiler le migrateur :
+Préparer localement l’image PostgreSQL définie dans le dépôt, puis compiler le migrateur et la maintenance.
 
 ```bash
 sudo docker build --pull -t histae-postgres:18.7-postgis3.7.0 docker/postgres
-cargo build --locked --bin db-migrate
+cargo build --locked --bin db-migrate --bin maintenance
 sudo -v
 python3 scripts/verify-continuation-postgres.py --sudo-docker \
-  --native-migrator target/debug/db-migrate
+  --native-migrator target/debug/db-migrate --native-maintenance target/debug/maintenance
 ```
+
+Avec `--native-maintenance`, le lanceur retire temporairement au rôle de maintenance
+le droit de planifier les relectures sur la base jetable. Il contrôle l’échec du binaire,
+les trois autres traitements terminés et la reprise après rétablissement du droit.
 
 Avec un accès Docker déjà administré, omettre `sudo -v` et `--sudo-docker`.
 Cargo reste exécuté par l’utilisateur courant. Le lanceur vérifie la présence des images avant
@@ -147,7 +151,9 @@ Le premier calcule les plafonds. Le second fait partie de la suite PostgreSQL co
 Il assemble trois routeurs indépendants, occupe les pools principaux et maintient 16 verrous
 d’activité sur des identifiants fictifs. Il ouvre les connexions des rôles outbox, maintenance,
 synchronisation et migration, et simule l’enrôlement administrateur et cinq clients supplémentaires.
-Il vérifie 85 sessions dans `pg_stat_activity` pour 97 places ordinaires, puis libère une connexion
+Il vérifie 85 sessions dans `pg_stat_activity` pour 97 places ordinaires. Pendant la saturation,
+il contrôle les jauges locales de Prometheus, l’expiration de la collecte SQL et l’annulation
+d’une acquisition en attente. Il vérifie la reprise de la collecte après libération d’une connexion
 par API et attend trois réponses 200 simultanées sur `/health/ready`.
 Les traitements des jobs et la charge HTTP réelle ne sont pas reproduits.
 
@@ -185,7 +191,9 @@ cargo test --locked --test photo_codec
 bash scripts/verify-local-services.sh
 ```
 
-Le lanceur valide Compose avec et sans webhook, exécute promtool et vérifie
+Le lanceur valide Compose avec et sans webhook, contrôle les délais d’arrêt et exécute promtool.
+Trois conteneurs temporaires partagent le même alias DNS sur un réseau interne pour vérifier
+la découverte de trois cibles distinctes. Le lanceur vérifie ensuite
 [le déclenchement et la résolution](../docs/operations/observability.md#test-controle-des-alertes)
 avec les images Alertmanager et Node du dépôt. Il crée ensuite
 Valkey et RustFS sur des ports éphémères de bouclage, teste le quota, les

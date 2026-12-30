@@ -2,7 +2,7 @@ groups:
   - name: histae-api-availability
     rules:
       - alert: HistaeMetricsUnavailable
-        expr: up{job="histae-api"} == 0
+        expr: up{job="histae-api"} == 0 or absent(up{job="histae-api"})
         for: 2m
         labels: { severity: critical, component: api }
         annotations:
@@ -82,7 +82,7 @@ groups:
           summary: Requests are waiting for a PostgreSQL connection
           runbook_url: docs/operations/observability.md#postgres-pool
       - alert: HistaePostgresPoolSaturated
-        expr: histae_postgres_pool_connections{state="total"} / scalar(histae_postgres_pool_max_connections) > 0.8
+        expr: histae_postgres_pool_connections{state="active"} / ignoring(state) histae_postgres_pool_max_connections > 0.8
         for: 5m
         labels: { severity: warning, component: postgres }
         annotations:
@@ -131,28 +131,28 @@ groups:
         for: 10m
         labels: { severity: critical, component: maintenance }
         annotations:
-          summary: Maintenance job {{ $labels.job }} has never reported a run
+          summary: Maintenance job {{ $labels.maintenance_job }} has never reported a run
           runbook_url: docs/operations/observability.md#maintenance
       - alert: HistaeMaintenanceOverdue
         expr: histae_maintenance_overdue == 1
         for: 5m
         labels: { severity: critical, component: maintenance }
         annotations:
-          summary: Maintenance job {{ $labels.job }} is overdue or stuck
+          summary: Maintenance job {{ $labels.maintenance_job }} is overdue or stuck
           runbook_url: docs/operations/observability.md#maintenance
       - alert: HistaeMaintenanceFailed
         expr: histae_maintenance_last_run_status{status="failed"} == 1
         for: 2m
         labels: { severity: critical, component: maintenance }
         annotations:
-          summary: Maintenance job {{ $labels.job }} failed
+          summary: Maintenance job {{ $labels.maintenance_job }} failed
           runbook_url: docs/operations/observability.md#maintenance
       - alert: HistaeMaintenanceWorkRemaining
         expr: histae_maintenance_work_remaining == 1
         for: 15m
         labels: { severity: warning, component: maintenance }
         annotations:
-          summary: Maintenance job {{ $labels.job }} repeatedly reaches its work budget
+          summary: Maintenance job {{ $labels.maintenance_job }} has unfinished work
           runbook_url: docs/operations/observability.md#maintenance
 
   - name: histae-sms-safety

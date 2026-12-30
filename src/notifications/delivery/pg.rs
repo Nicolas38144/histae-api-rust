@@ -115,7 +115,7 @@ impl PgNotificationDeliveryStore {
     async fn pending(&self, id: Uuid) -> Result<Option<PendingPush>, DatabaseError> {
         let Some(row) = sqlx::query(PENDING_PUSH_SQL.as_str())
             .bind(id)
-            .fetch_optional(self.database.pool())
+            .fetch_optional(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?
         else {
@@ -157,7 +157,7 @@ impl NotificationDeliveryStore for PgNotificationDeliveryStore {
             sqlx::query("DELETE FROM device_token WHERE id = $1 AND token = $2")
                 .bind(device_id)
                 .bind(token)
-                .execute(self.database.pool())
+                .execute(self.database.acquire().await?.as_mut())
                 .await
                 .map_err(map_sqlx_error)?;
             Ok(())

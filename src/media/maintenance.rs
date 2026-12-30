@@ -79,8 +79,8 @@ impl PhotoMaintenanceService {
                     processed_count: run
                         .result
                         .cleaned
-                        .saturating_add(run.result.failed)
                         .saturating_add(run.result.expired_idempotency_records),
+                    failed_count: run.result.failed,
                     batch_count: run.batch_count,
                     work_remaining: run.work_remaining,
                 },
@@ -131,7 +131,7 @@ impl PhotoMaintenanceService {
                 return Ok(PhotoMaintenanceRun {
                     result: totals,
                     batch_count,
-                    work_remaining: false,
+                    work_remaining: totals.failed > 0,
                 });
             }
         }
@@ -284,6 +284,7 @@ mod tests {
         let run = service.run_once().await.unwrap_or_else(|_| unreachable!());
         assert_eq!(run.result.cleaned, 1);
         assert_eq!(run.result.failed, 1);
+        assert!(run.work_remaining);
         assert_eq!(run.result.expired_idempotency_records, 2);
         assert_eq!(
             store

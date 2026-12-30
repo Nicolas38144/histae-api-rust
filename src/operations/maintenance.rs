@@ -17,6 +17,7 @@ type MaintenanceSnapshotRow = (
     Option<OffsetDateTime>,
     Option<i32>,
     i64,
+    i64,
     i32,
     bool,
     Option<String>,
@@ -31,6 +32,16 @@ pub enum MaintenanceJobName {
 }
 
 impl MaintenanceJobName {
+    pub const ALL: [Self; 4] = [Self::Matches, Self::Photos, Self::Privacy, Self::Outbox];
+
+    pub const fn interval_seconds(self) -> i64 {
+        match self {
+            Self::Privacy => 86_400,
+            Self::Outbox => 60,
+            Self::Matches | Self::Photos => 3_600,
+        }
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Matches => "matches",
@@ -41,13 +52,7 @@ impl MaintenanceJobName {
     }
 
     fn parse(value: &str) -> Option<Self> {
-        match value {
-            "matches" => Some(Self::Matches),
-            "photos" => Some(Self::Photos),
-            "privacy" => Some(Self::Privacy),
-            "outbox" => Some(Self::Outbox),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|job| job.as_str() == value)
     }
 }
 
@@ -83,6 +88,7 @@ impl MaintenanceStatus {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MaintenanceProgress {
     pub processed_count: u64,
+    pub failed_count: u64,
     pub batch_count: u32,
     pub work_remaining: bool,
 }
@@ -96,15 +102,30 @@ pub struct MaintenanceSnapshot {
     pub last_succeeded_at: Option<OffsetDateTime>,
     pub duration_ms: Option<u32>,
     pub processed_count: u64,
+    pub failed_count: u64,
     pub batch_count: u32,
     pub work_remaining: bool,
     pub last_error_code: Option<String>,
+}
+
+impl MaintenanceSnapshot {
+    pub fn overdue(&self, now: OffsetDateTime) -> bool {
+        let expected = i128::from(self.job_name.interval_seconds()).saturating_mul(1_000);
+        let reference = self.finished_at.unwrap_or(self.started_at);
+        let elapsed = crate::shared::datetime::signed_between(now, reference).whole_milliseconds();
+        if self.status == MaintenanceStatus::Running {
+            elapsed > expected
+        } else {
+            elapsed > expected.saturating_mul(2)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MaintenanceFinish {
     pub job_name: MaintenanceJobName,
     pub run_id: Uuid,
+    pub started_at: OffsetDateTime,
     pub status: MaintenanceStatus,
     pub finished_at: OffsetDateTime,
     pub duration_ms: u32,
@@ -139,11 +160,11 @@ impl PgMaintenanceStatusRepository {
     pub async fn list(&self) -> Result<Vec<MaintenanceSnapshot>, DatabaseError> {
         let rows = sqlx::query_as::<_, MaintenanceSnapshotRow>(
             "SELECT job_name, status, started_at, finished_at, last_succeeded_at,
-                    duration_ms, processed_count, batch_count, work_remaining, last_error_code
+                    duration_ms, processed_count, failed_count, batch_count, work_remaining, last_error_code
              FROM maintenance_job_status
              ORDER BY job_name",
         )
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?;
         rows.into_iter().map(map_snapshot).collect()
@@ -163,15 +184,17 @@ impl MaintenanceStatusStore for PgMaintenanceStatusRepository {
                  VALUES ($1, $2, 'running', $3)
                  ON CONFLICT (job_name) DO UPDATE
                  SET run_id = EXCLUDED.run_id, status = 'running', started_at = EXCLUDED.started_at,
-                     finished_at = NULL, duration_ms = NULL, processed_count = 0,
+                     finished_at = NULL, duration_ms = NULL, processed_count = 0, failed_count = 0,
                      batch_count = 0, work_remaining = false,
                      last_error_code = NULL, updated_at = clock_timestamp()
-                 WHERE maintenance_job_status.started_at <= EXCLUDED.started_at",
+                 WHERE maintenance_job_status.started_at <= EXCLUDED.started_at
+                   AND maintenance_job_status.status <> 'running'
+                   AND maintenance_job_status.finished_at <= EXCLUDED.started_at",
             )
             .bind(job_name.as_str())
             .bind(run_id)
             .bind(started_at)
-            .execute(self.database.pool())
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(())
@@ -182,17 +205,24 @@ impl MaintenanceStatusStore for PgMaintenanceStatusRepository {
         Box::pin(async move {
             let processed_count = i64::try_from(finish.progress.processed_count)
                 .map_err(|_| DatabaseError::QueryFailed)?;
+            let failed_count = i64::try_from(finish.progress.failed_count)
+                .map_err(|_| DatabaseError::QueryFailed)?;
             let duration_ms =
                 i32::try_from(finish.duration_ms).map_err(|_| DatabaseError::QueryFailed)?;
             let batch_count = i32::try_from(finish.progress.batch_count)
                 .map_err(|_| DatabaseError::QueryFailed)?;
+            // The first status writer need not win the work lock. Prefer the
+            // real result over an overlapping skip, even if the start writes
+            // arrived out of order. Never replace a newer completed pass.
             sqlx::query(
                 "UPDATE maintenance_job_status
-                 SET status = $3, finished_at = $4, duration_ms = $5, processed_count = $6,
+                 SET run_id = $2, started_at = $10, failed_count = $11, status = $3, finished_at = $4, duration_ms = $5, processed_count = $6,
                      batch_count = $7, work_remaining = $8, last_error_code = $9,
                      last_succeeded_at = CASE WHEN $3 = 'succeeded' THEN $4 ELSE last_succeeded_at END,
                      updated_at = clock_timestamp()
-                 WHERE job_name = $1 AND run_id = $2",
+                 WHERE job_name = $1 AND (run_id = $2 OR
+                    ($3 <> 'skipped' AND (started_at <= $10 OR
+                        (status IN ('running', 'skipped') AND started_at <= $4))))",
             )
             .bind(finish.job_name.as_str())
             .bind(finish.run_id)
@@ -203,7 +233,9 @@ impl MaintenanceStatusStore for PgMaintenanceStatusRepository {
             .bind(batch_count)
             .bind(finish.progress.work_remaining)
             .bind(finish.error_code)
-            .execute(self.database.pool())
+            .bind(finish.started_at)
+            .bind(failed_count)
+            .execute(self.database.acquire().await?.as_mut())
             .await
             .map_err(map_sqlx_error)?;
             Ok(())
@@ -244,33 +276,47 @@ impl MaintenanceTracker {
         self.record(self.store.start(job_name, run_id, started_at))
             .await;
 
-        match work.await {
-            Ok(result) => {
-                let (status, progress) = match result.as_ref() {
-                    Some(value) => (MaintenanceStatus::Succeeded, progress(value)),
-                    None => (MaintenanceStatus::Skipped, MaintenanceProgress::default()),
-                };
-                self.finish(job_name, run_id, status, timer, progress, None)
-                    .await;
-                Ok(result)
+        let result = work.await;
+        let (status, mut progress, error_code) = match &result {
+            Ok(Some(value)) => {
+                let progress = progress(value);
+                if progress.failed_count == 0 {
+                    (MaintenanceStatus::Succeeded, progress, None)
+                } else {
+                    (
+                        MaintenanceStatus::Failed,
+                        progress,
+                        Some("maintenance_partial_failure".to_owned()),
+                    )
+                }
             }
-            Err(error) => {
-                let code = logging::normalized_error_code(Some(failure_code(&error)));
-                self.finish(
-                    job_name,
-                    run_id,
-                    MaintenanceStatus::Failed,
-                    timer,
-                    MaintenanceProgress {
-                        work_remaining: true,
-                        ..MaintenanceProgress::default()
-                    },
-                    Some(code),
-                )
-                .await;
-                Err(error)
-            }
-        }
+            Ok(None) => (
+                MaintenanceStatus::Skipped,
+                MaintenanceProgress::default(),
+                None,
+            ),
+            Err(error) => (
+                MaintenanceStatus::Failed,
+                MaintenanceProgress::default(),
+                Some(logging::normalized_error_code(Some(failure_code(error)))),
+            ),
+        };
+        progress.work_remaining |= status == MaintenanceStatus::Failed;
+        let duration_ms = u32::try_from(timer.elapsed().as_millis())
+            .unwrap_or(u32::MAX)
+            .min(86_400_000);
+        self.record(self.store.finish(MaintenanceFinish {
+            job_name,
+            run_id,
+            started_at,
+            status,
+            finished_at: OffsetDateTime::now_utc(),
+            duration_ms,
+            progress,
+            error_code,
+        }))
+        .await;
+        result
     }
 
     pub async fn record_failure(&self, job_name: MaintenanceJobName, failure_code: &'static str) {
@@ -282,30 +328,6 @@ impl MaintenanceTracker {
                 |_| failure_code,
             )
             .await;
-    }
-
-    async fn finish(
-        &self,
-        job_name: MaintenanceJobName,
-        run_id: Uuid,
-        status: MaintenanceStatus,
-        timer: Instant,
-        progress: MaintenanceProgress,
-        error_code: Option<String>,
-    ) {
-        let duration_ms = u32::try_from(timer.elapsed().as_millis())
-            .unwrap_or(u32::MAX)
-            .min(86_400_000);
-        self.record(self.store.finish(MaintenanceFinish {
-            job_name,
-            run_id,
-            status,
-            finished_at: OffsetDateTime::now_utc(),
-            duration_ms,
-            progress,
-            error_code,
-        }))
-        .await;
     }
 
     async fn record(&self, operation: MaintenanceFuture<'_>) {
@@ -324,6 +346,7 @@ fn map_snapshot(row: MaintenanceSnapshotRow) -> Result<MaintenanceSnapshot, Data
         last_succeeded_at,
         duration_ms,
         processed_count,
+        failed_count,
         batch_count,
         work_remaining,
         last_error_code,
@@ -337,6 +360,7 @@ fn map_snapshot(row: MaintenanceSnapshotRow) -> Result<MaintenanceSnapshot, Data
         duration_ms: duration_ms
             .map(|value| u32::try_from(value).map_err(|_| DatabaseError::QueryFailed))
             .transpose()?,
+        failed_count: u64::try_from(failed_count).map_err(|_| DatabaseError::QueryFailed)?,
         processed_count: u64::try_from(processed_count).map_err(|_| DatabaseError::QueryFailed)?,
         batch_count: u32::try_from(batch_count).map_err(|_| DatabaseError::QueryFailed)?,
         work_remaining,
@@ -401,6 +425,7 @@ mod tests {
                 async { Ok::<_, ()>(Some(7_u64)) },
                 |processed| MaintenanceProgress {
                     processed_count: *processed,
+                    failed_count: 0,
                     batch_count: 2,
                     work_remaining: true,
                 },

@@ -77,6 +77,7 @@ BEGIN
         p.proconfig @> ARRAY['search_path=pg_catalog, public, pg_temp'], false))
       OR has_function_privilege(current_user, p.oid, 'EXECUTE')
          <> (p.oid NOT IN (
+           'public.fct_schedule_store_reconciliation(boolean,boolean)'::regprocedure,
            'public.fct_invalidate_conversations()'::regprocedure,
            'public.fct_mark_realtime_loss()'::regprocedure,
            'public.fct_invalidate_subscription()'::regprocedure)))) THEN

@@ -403,7 +403,8 @@ pub struct MaintenanceConfig {
     pub maintenance_mode: MaintenanceMode,
     pub postgres: PostgresConfig,
     pub object_storage: ObjectStorageConfig,
-    pub schedule_store_reconciliation: bool,
+    pub apple_enabled: bool,
+    pub google_enabled: bool,
     pub workloads: WorkloadConfig,
     pub location: super::LocationPolicy,
 }
@@ -422,7 +423,8 @@ impl MaintenanceConfig {
             maintenance_mode: maintenance_mode(&source, environment)?,
             postgres,
             object_storage: ObjectStorageConfig::from_source(&source, environment)?,
-            schedule_store_reconciliation: apple_enabled || google_enabled,
+            apple_enabled,
+            google_enabled,
             workloads: workloads(&source)?,
             location: super::location::load(&source)?,
         })

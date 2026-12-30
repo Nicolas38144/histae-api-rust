@@ -45,7 +45,7 @@ impl CaseworkRepository {
         )
         .bind(owner)
         .bind(before)
-        .fetch_all(self.0.pool())
+        .fetch_all(self.0.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)
     }
@@ -57,7 +57,7 @@ impl CaseworkRepository {
         response: &str,
         admin: &AuthenticatedAdmin,
     ) -> Result<bool, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         lock_admin(&mut tx, admin).await?;
         let reported = sqlx::query_scalar::<_, Uuid>(
         "UPDATE user_report SET status=$2, public_response=$3, resolved_at=COALESCE(resolved_at,clock_timestamp())
@@ -86,7 +86,7 @@ impl CaseworkRepository {
         access: ThreadAccess<'_>,
         before: Option<Uuid>,
     ) -> Result<Option<Thread>, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         let owner = match access {
             ThreadAccess::Owner(user) => Some(user),
             ThreadAccess::Admin(admin, _) => {
@@ -126,7 +126,7 @@ impl CaseworkRepository {
         owner: Uuid,
         message: &str,
     ) -> Result<MessageOutcome, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         if !lock_live_account(&mut tx, owner).await? {
             return Ok(MessageOutcome::Unavailable);
         }
@@ -160,7 +160,7 @@ impl CaseworkRepository {
         message: &str,
         admin: &AuthenticatedAdmin,
     ) -> Result<bool, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         lock_admin(&mut tx, admin).await?;
         // Match the account-then-request lock order used by status transitions.
         let user: Option<Uuid> = sqlx::query_scalar(
@@ -229,7 +229,7 @@ impl CaseworkRepository {
         sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM assisted_data_export e JOIN data_subject_request r ON r.id=e.request_id
          WHERE e.id=$1 AND r.user_id=$2 AND e.expires_at>clock_timestamp() AND r.status<>'rejected')")
-        .bind(id).bind(user).fetch_one(self.0.pool()).await.map_err(map_sqlx_error)
+        .bind(id).bind(user).fetch_one(self.0.acquire().await?.as_mut()).await.map_err(map_sqlx_error)
     }
 
     pub(super) async fn export_grant(
@@ -241,7 +241,7 @@ impl CaseworkRepository {
         "SELECT e.id,e.expires_at FROM assisted_data_export e JOIN data_subject_request r ON r.id=e.request_id
          WHERE e.request_id=$1 AND ($2::uuid IS NULL OR r.user_id=$2) AND e.expires_at>clock_timestamp()
            AND r.status<>'rejected'")
-        .bind(request_id).bind(owner).fetch_optional(self.0.pool()).await
+        .bind(request_id).bind(owner).fetch_optional(self.0.acquire().await?.as_mut()).await
         .map(|row| row.map(ExportGrant::from)).map_err(map_sqlx_error)
     }
 
@@ -250,7 +250,7 @@ impl CaseworkRepository {
         id: Uuid,
         admin: &AuthenticatedAdmin,
     ) -> Result<Option<ExportGrant>, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         lock_admin(&mut tx, admin).await?;
         let user: Option<Uuid> = sqlx::query_scalar::<_, Uuid>(
         "SELECT r.user_id FROM data_subject_request r JOIN user_account a ON a.user_id=r.user_id
@@ -304,7 +304,7 @@ impl CaseworkRepository {
         admin: &AuthenticatedAdmin,
         reason: &str,
     ) -> Result<Option<ExportGrant>, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         lock_admin(&mut tx, admin).await?;
         let row: Option<(Uuid, Uuid, OffsetDateTime)> = sqlx::query_as(
             "SELECT r.user_id,e.id,e.expires_at FROM assisted_data_export e
@@ -336,7 +336,7 @@ impl CaseworkRepository {
          ON CONFLICT (user_id) DO UPDATE SET token_hash=EXCLUDED.token_hash,expires_at=EXCLUDED.expires_at
          RETURNING expires_at")
         .bind(user).bind(hash)
-        .fetch_optional(self.0.pool()).await.map_err(map_sqlx_error)
+        .fetch_optional(self.0.acquire().await?.as_mut()).await.map_err(map_sqlx_error)
     }
 
     pub(super) async fn receipt_status(
@@ -351,7 +351,7 @@ impl CaseworkRepository {
          WHERE r.token_hash=$1 AND r.expires_at>clock_timestamp()",
         )
         .bind(hash)
-        .fetch_optional(self.0.pool())
+        .fetch_optional(self.0.acquire().await?.as_mut())
         .await
         .map(|row| {
             row.map(|(status, completed_at)| ReceiptStatus {
@@ -369,7 +369,7 @@ impl CaseworkRepository {
         category: &str,
         message: &str,
     ) -> Result<Option<Uuid>, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         if user.is_none() {
             // Serialize admission across replicas without queuing work in the pool.
             let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(58461732, 1)")
@@ -407,7 +407,7 @@ impl CaseworkRepository {
                   'response',response,'created_at',created_at,'updated_at',updated_at,'expires_at',expires_at)
          FROM support_case
          WHERE token_hash=$1 AND user_id IS NULL AND expires_at>clock_timestamp()")
-        .bind(hash).fetch_optional(self.0.pool()).await
+        .bind(hash).fetch_optional(self.0.acquire().await?.as_mut()).await
         .map_err(map_sqlx_error)
     }
 
@@ -425,7 +425,7 @@ impl CaseworkRepository {
          AND ($2::uuid IS NULL OR (s.created_at,s.id) <
            (SELECT b.created_at,b.id FROM support_case b WHERE b.id=$2 AND ($1::uuid IS NULL OR b.user_id=$1)))
          ORDER BY created_at DESC,id DESC LIMIT 51")
-        .bind(owner).bind(before).fetch_all(self.0.pool()).await.map_err(map_sqlx_error)
+        .bind(owner).bind(before).fetch_all(self.0.acquire().await?.as_mut()).await.map_err(map_sqlx_error)
     }
 
     pub(super) async fn my_support_case(
@@ -440,7 +440,7 @@ impl CaseworkRepository {
         )
         .bind(id)
         .bind(owner)
-        .fetch_optional(self.0.pool())
+        .fetch_optional(self.0.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)
     }
@@ -451,7 +451,7 @@ impl CaseworkRepository {
         admin: &AuthenticatedAdmin,
         reason: &str,
     ) -> Result<Option<Value>, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         lock_admin(&mut tx, admin).await?;
         let row: Option<(Option<Uuid>, Value)> = sqlx::query_as(
             "SELECT user_id,jsonb_build_object('id',id,'category',category,'body',body,'status',status,
@@ -483,7 +483,7 @@ impl CaseworkRepository {
         response: &str,
         admin: &AuthenticatedAdmin,
     ) -> Result<bool, DatabaseError> {
-        let mut tx = self.0.pool().begin().await.map_err(map_sqlx_error)?;
+        let mut tx = self.0.begin().await?;
         lock_admin(&mut tx, admin).await?;
         // Lock the recipient's account before the case, as in other account workflows.
         let owner: Option<Option<Uuid>> =

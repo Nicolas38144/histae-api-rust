@@ -162,7 +162,7 @@ impl PgNotificationRepository {
         )
         .bind(user_id)
         .bind(MAX_DEVICES_PER_ACCOUNT)
-        .fetch_all(self.database.pool())
+        .fetch_all(self.database.acquire().await?.as_mut())
         .await
         .map_err(map_sqlx_error)?
         .into_iter()
