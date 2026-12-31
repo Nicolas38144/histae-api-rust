@@ -349,7 +349,7 @@ impl MatchStore for PgMatchRepository {
     ) -> MatchStoreFuture<'_, ContinuationResult> {
         Box::pin(async move {
             self.database
-                .transaction(|connection| {
+                .transaction_retry_deadlock(|connection| {
                     Box::pin(super::continuation::record(
                         connection, match_id, actor, cost,
                     ))

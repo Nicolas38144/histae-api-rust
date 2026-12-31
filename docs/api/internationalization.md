@@ -11,6 +11,11 @@ Les langues prises en charge sont `fr`, `en`, `es`, `it`. Les valeurs enregistr�
 3. Le catalogue public et les OTP sans en-tête utilisent le français. Un en-tête invalide ou sans langue prise en charge revient aussi au français.
 4. Chaque libellé sans traduction se replie individuellement sur sa valeur française.
 
+Une entrée mal formée est ignorée sans écarter les autres langues. Chaque sous-balise contient
+de 1 à 8 caractères alphanumériques ASCII. Le poids facultatif `q` apparaît au plus une fois.
+Il commence par `0` ou `1`, suivi éventuellement d’un point et de zéro à trois chiffres.
+Après `1`, seuls des zéros sont permis. Une entrée de poids nul ne participe pas à la sélection.
+
 Les réponses concernées ont `Content-Language` (langue négociée, même en présence de replis) et `Vary: Accept-Language` ; `Cache-Control: no-store` reste appliqué. CORS accepte cet en-tête. Les clés JSON, UUID, codes métier, erreurs techniques, catégories, quotas, montants, ordre et curseurs restent stables. Les bios, réponses et messages des personnes ne sont jamais traduits.
 
 ```http

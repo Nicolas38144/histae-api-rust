@@ -143,6 +143,25 @@ impl Database {
         connection
     }
 
+    /// Only for operations whose effects are confined to this SQL transaction.
+    /// PostgreSQL aborts a deadlock victim (40P01). Never replay an uncertain commit.
+    pub(crate) async fn transaction_retry_deadlock<T, E, F>(&self, operation: F) -> Result<T, E>
+    where
+        T: Send,
+        E: From<DatabaseError> + PartialEq,
+        F: Clone
+            + for<'connection> FnOnce(
+                &'connection mut PgConnection,
+            ) -> TransactionFuture<'connection, T, E>,
+    {
+        match self.transaction(operation.clone()).await {
+            Err(error) if error == E::from(DatabaseError::Deadlock) => {
+                self.transaction(operation).await
+            }
+            result => result,
+        }
+    }
+
     pub async fn transaction<T, E, F>(&self, operation: F) -> Result<T, E>
     where
         T: Send,

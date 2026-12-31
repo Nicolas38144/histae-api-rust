@@ -178,11 +178,13 @@ impl From<DatabaseError> for FinanceImportError {
 pub async fn import_report(
     repository: &StoreRepository,
     actor: Uuid,
-    body: StoreFinanceImport,
+    mut body: StoreFinanceImport,
 ) -> Result<(), FinanceImportError> {
     if !body.valid() {
         return Err(FinanceImportError::Invalid);
     }
+    // Provider and report are fixed, so row_id defines one lock order for all replays.
+    body.rows.sort_unstable_by(|a, b| a.row_id.cmp(&b.row_id));
     repository
         .database
         .transaction(|connection| {

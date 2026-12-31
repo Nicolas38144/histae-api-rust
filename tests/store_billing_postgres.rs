@@ -742,7 +742,8 @@ async fn financial_import_checks_current_role_and_rolls_back_conflicting_reports
         .map_err(|_| FixtureError("finance_replay"))?;
     let mut conflict = value.clone();
     let mut new = conflict["rows"][0].clone();
-    new["row_id"] = serde_json::json!("two");
+    // This insertion must precede the conflict even after sorting by row_id.
+    new["row_id"] = serde_json::json!("extra");
     conflict["rows"][0]["gross_cents"] = serde_json::json!(600);
     conflict["rows"].as_array_mut().unwrap().insert(0, new);
     assert!(matches!(
@@ -752,6 +753,29 @@ async fn financial_import_checks_current_role_and_rolls_back_conflicting_reports
     let mut c = db.acquire().await?;
     let (rows,gross):(i64,i64)=sqlx::query_as("SELECT count(*),sum(gross_cents)::bigint FROM billing_store_finance WHERE provider='google_play' AND report_id=$1").bind(&report).fetch_one(&mut *c).await?;
     assert_eq!((rows, gross), (1, 500));
+    drop(c);
+    let mut reversed = value.clone();
+    let mut extra = reversed["rows"][0].clone();
+    extra["row_id"] = serde_json::json!("two");
+    reversed["rows"].as_array_mut().unwrap().insert(0, extra);
+    let mut ordered = reversed.clone();
+    ordered["rows"].as_array_mut().unwrap().reverse();
+    tokio::try_join!(
+        import_report(&repo, actor, parse(reversed)),
+        import_report(&repo, actor, parse(ordered)),
+    )
+    .map_err(|_| FixtureError("concurrent_finance_replay"))?;
+    let mut c = db.acquire().await?;
+    let counts: (i64, i64, i64) = sqlx::query_as(
+        "SELECT count(*),sum(gross_cents)::bigint,
+         (SELECT count(*) FROM data_access_log WHERE accessor_id=$2 AND action='admin_import_store_finance')
+         FROM billing_store_finance WHERE provider='google_play' AND report_id=$1",
+    )
+    .bind(&report)
+    .bind(actor)
+    .fetch_one(&mut *c)
+    .await?;
+    assert_eq!(counts, (2, 1000, 4));
     sqlx::query("UPDATE user_account SET role='admin' WHERE user_id=$1")
         .bind(actor)
         .execute(&mut *c)
@@ -1114,4 +1138,90 @@ async fn scheduled_reconciliation_skips_replaced_play_token_but_keeps_acknowledg
     .await?;
     cleanup(&db, &[user]).await?;
     result
+}
+
+#[tokio::test]
+async fn retention_skips_renewals_and_revisits_rolled_back_rows()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::privacy::maintenance::PrivacyMaintenanceRepository;
+    use sqlx::Acquire;
+
+    let config = postgres_config()?;
+    let db = Database::connect(&config).await?;
+    let maintenance =
+        PrivacyMaintenanceRepository::new(job_role::connect(&config, "maintenance").await?);
+    let owner = Uuid::new_v4();
+    insert_user(&db, owner).await?;
+    let stores = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
+    let account = stores.purchase_account(match_actor::actor(owner)).await?;
+    let mut c = db.acquire().await?;
+    for commit in [false, true] {
+        let marker = Uuid::new_v4().to_string();
+        let other = Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO account_tombstone(phone_number_hash,reason,expires_at)
+             VALUES ($1,'banned_account',now()-interval '2 days'), ($2,'banned_account',now()-interval '1 day')"
+        ).bind(&marker).bind(&other).execute(&mut *c).await?;
+        // The expired control has no owner, so its deletion takes no wallet lock.
+        sqlx::query(
+            "INSERT INTO billing_store_subscription
+             (user_id,account_id,provider,original_id,reference_encrypted,environment,product_id,
+              transaction_id,billing_period,status,starts_at,expires_at,auto_renew,verified_at,next_check_at)
+             SELECT owner,$1,'app_store',reference,'','sandbox','premium','test','annual','expired',
+                    now()-interval '800 days',now()-interval '405 days',false,now(),now()-interval '1 day'
+             FROM (VALUES ($2::uuid,$3::text),(NULL,$4)) AS fixture(owner,reference)"
+        ).bind(account.id).bind(owner).bind(&marker).bind(&other).execute(&mut *c).await?;
+
+        let mut tx = c.begin().await?;
+        sqlx::query("UPDATE account_tombstone SET expires_at=now()+interval '3 years' WHERE phone_number_hash=$1")
+            .bind(&marker).execute(&mut *tx).await?;
+        sqlx::query("UPDATE billing_store_subscription SET status='active',expires_at=now()+interval '1 year',
+                     next_check_at=now()+interval '6 hours' WHERE account_id=$1 AND original_id=$2")
+            .bind(account.id).bind(&marker).execute(&mut *tx).await?;
+        let pass = tokio::time::timeout(
+            Duration::from_secs(5),
+            maintenance.run_as_leader(OffsetDateTime::now_utc(), 500),
+        )
+        .await??
+        .ok_or(FixtureError("retention_leader"))?;
+        assert_eq!(
+            (
+                pass.expired_account_tombstones,
+                pass.expired_store_subscriptions
+            ),
+            (1, 1)
+        );
+        if commit {
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+        }
+        let pass = maintenance
+            .run_as_leader(OffsetDateTime::now_utc(), 500)
+            .await?
+            .ok_or(FixtureError("retention_leader"))?;
+        let expected = u64::from(!commit);
+        assert_eq!(
+            (
+                pass.expired_account_tombstones,
+                pass.expired_store_subscriptions
+            ),
+            (expected, expected)
+        );
+        let remaining: (bool,bool) = sqlx::query_as(
+            "SELECT EXISTS(SELECT FROM account_tombstone WHERE phone_number_hash=$1 AND expires_at>now()),
+                    EXISTS(SELECT FROM effective_subscription_at($2,clock_timestamp()) WHERE access_granted)"
+        ).bind(&marker).bind(owner).fetch_one(&mut *c).await?;
+        assert_eq!(remaining, (commit, commit));
+        sqlx::query("DELETE FROM account_tombstone WHERE phone_number_hash=$1")
+            .bind(&marker)
+            .execute(&mut *c)
+            .await?;
+    }
+    sqlx::query("DELETE FROM billing_store_subscription WHERE account_id=$1")
+        .bind(account.id)
+        .execute(&mut *c)
+        .await?;
+    cleanup(&db, &[owner]).await?;
+    Ok(())
 }

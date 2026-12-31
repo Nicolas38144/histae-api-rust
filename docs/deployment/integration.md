@@ -49,9 +49,9 @@ des clients sont publiques. Conserver les clés des fournisseurs et les secrets 
 Conserver la base, ses sauvegardes et les références des images précédentes. Identifier d’abord la
 [version de départ](../database/legal-catalog.md#base-déjà-migrée). Pour une base 011, exécuter
 la [procédure dédiée](../database/legal-content-012.md) avant de reprendre le flux normal.
-Depuis 012, le migrateur applique les versions manquantes jusqu’à 015.
+Depuis 012, le migrateur applique les versions manquantes jusqu’à 016.
 [Suspendre la maintenance](../database/database.md) avant de franchir 014, qui change la signature
-de la fonction de planification. Depuis 014, seule 015 reste à appliquer avant la nouvelle API
+de la fonction de planification. Depuis 015, appliquer la migration 016 avant de démarrer la nouvelle API
 et ses workers. Aucune republication systématique.
 
 Sur une pile déjà raccordée, avec les dépôts à jour sous le même répertoire, exécuter chaque commande

@@ -1,7 +1,7 @@
 # Migrer les textes juridiques de 011 vers 012
 
 > **Point de départ requis** — cette procédure concerne une base 011. Le migrateur actuel poursuit
-> jusqu’à 015. Sur une base 012 ou plus récente, suivre le [parcours normal](legal-catalog.md#base-déjà-migrée).
+> jusqu’à 016. Sur une base 012 ou plus récente, suivre le [parcours normal](legal-catalog.md#base-déjà-migrée).
 > Pour une installation vide, suivre le [premier démarrage](../deployment/integration.md#première-installation).
 
 La migration importe depuis `db/012_legal_seed.json` les six éditions initiales en français,
@@ -70,7 +70,7 @@ SQL
 ```
 
 Attendre 11, quatre publications, 16 traductions et le nombre actuel de preuves.
-Si 12 est déjà appliquée, suivre [la mise à niveau normale vers 015](legal-catalog.md#base-déjà-migrée). En cas d'autre écart,
+Si 12 est déjà appliquée, suivre [la mise à niveau normale vers 016](legal-catalog.md#base-déjà-migrée). En cas d'autre écart,
 identifier les éditions manquantes avant de migrer. Ne pas supprimer de ligne
 pour forcer le passage. Comparer les textes réellement servis aux archives,
 en particulier pour les anciennes URL génériques.
@@ -125,7 +125,7 @@ FROM public.legal_current c JOIN public.legal_edition e
 SQL
 ```
 
-Attendre une comparaison silencieuse, la version 15 avec le migrateur actuel, le même nombre de preuves
+Attendre une comparaison silencieuse, la version 16 avec le migrateur actuel, le même nombre de preuves
 et six lignes avec `intact=t`. En cas d'écart, garder les écritures suspendues.
 
 ## 4. Relancer et contrôler

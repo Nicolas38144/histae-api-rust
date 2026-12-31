@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-readonly latest_version=15
+readonly latest_version=16
 die() { printf 'Arrêt — %s\n' "$*" >&2; exit 1; }
 [[ $# == 3 && $1 != --fixture-v@(11|[45689]) || $# == 4 && $1 == --fixture-v@(11|[45689]) ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v4, --fixture-v5, --fixture-v6, --fixture-v8, --fixture-v9 ou --fixture-v11 ajouter ID_IMAGE_API_SOURCE'
 archive=$1

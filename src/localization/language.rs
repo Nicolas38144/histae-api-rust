@@ -42,34 +42,56 @@ impl Language {
         }
         let mut best = None;
         for item in value.split(',').take(32) {
-            let mut parts = item.trim().split(';');
-            let tag = parts.next().unwrap_or_default().trim().to_ascii_lowercase();
-            let Some(language) = Self::parse(tag.split('-').next().unwrap_or_default()) else {
+            let item = item.trim_matches([' ', '\t']);
+            let (tag, quality) = match item.split_once(';') {
+                Some((tag, parameter)) => {
+                    let Some(quality) = parse_quality(parameter.trim_start_matches([' ', '\t']))
+                    else {
+                        continue;
+                    };
+                    (tag.trim_end_matches([' ', '\t']), quality)
+                }
+                None => (item, 1000),
+            };
+            let mut subtags = tag.split('-');
+            let primary = subtags.next().unwrap_or_default().to_ascii_lowercase();
+            let Some(language) = Self::parse(&primary) else {
                 continue;
             };
-            if !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            if !subtags.all(|part| {
+                (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+            }) {
                 continue;
             }
-            let mut quality = 1.0_f64;
-            let mut valid = true;
-            for parameter in parts {
-                let Some(raw) = parameter.trim().strip_prefix("q=") else {
-                    valid = false;
-                    break;
-                };
-                match raw.parse::<f64>() {
-                    Ok(q) if q.is_finite() && (0.0..=1.0).contains(&q) => quality = q,
-                    _ => {
-                        valid = false;
-                        break;
-                    }
-                }
-            }
-            if valid && quality > 0.0 && best.is_none_or(|(_, q)| quality > q) {
+            if quality > 0 && best.is_none_or(|(_, q)| quality > q) {
                 best = Some((language, quality));
             }
         }
         best.map_or(Self::Fr, |(language, _)| language)
+    }
+}
+
+// HTTP qvalue (RFC 9110, section 12.4.2), expressed in thousandths.
+fn parse_quality(parameter: &str) -> Option<u16> {
+    let raw = parameter
+        .strip_prefix("q=")
+        .or_else(|| parameter.strip_prefix("Q="))?;
+    let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    if fraction.len() > 3 || !fraction.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match whole {
+        "0" if fraction.is_empty() => Some(0),
+        "0" => {
+            let scale = match fraction.len() {
+                1 => 100,
+                2 => 10,
+                _ => 1,
+            };
+            fraction.parse::<u16>().ok()?.checked_mul(scale)
+        }
+        "1" if fraction.bytes().all(|b| b == b'0') => Some(1000),
+        _ => None,
     }
 }
 
@@ -91,5 +113,50 @@ mod tests {
         }
         assert_eq!(Language::negotiate(&"x".repeat(1025)), Language::Fr);
         assert!(serde_json::from_str::<Language>("\"de\"").is_err());
+    }
+
+    #[test]
+    fn ignores_only_the_malformed_language_range() {
+        for invalid in [
+            "en-",
+            "en--US",
+            "en-US-",
+            "en-123456789",
+            "en-U_S",
+            "en-é",
+            "en;q=0.1;q=1",
+            "en;q=1; q=1",
+            "en;q=1;Q=1",
+            "en;q=1;",
+            "en;other=1",
+            "en;q=1e0",
+            "en;q=+1",
+            "en;q=.9",
+            "en;q=01",
+            "en;q=0.9999",
+            "en;q=1.0000",
+            "en;q=1.001",
+            "en;q=1..",
+            "en;q=",
+            "en;q= 1",
+        ] {
+            assert_eq!(Language::negotiate(invalid), Language::Fr, "{invalid}");
+            let header = format!("{invalid}, it;q=0.001");
+            assert_eq!(Language::negotiate(&header), Language::It, "{header}");
+        }
+    }
+
+    #[test]
+    fn accepts_http_weights_and_keeps_header_order_on_ties() {
+        for (header, expected) in [
+            ("es-419;q=0.001, en;q=0.", Language::Es),
+            ("en-Latn-US;q=1., it", Language::En),
+            ("IT-abcdefgh ;\tQ=1.000, en;q=1", Language::It),
+            ("es;q=0.8, it;q=0.800", Language::Es),
+            ("it;q=0.09, en;q=0.091", Language::En),
+            ("en;q=0.000, es;q=0", Language::Fr),
+        ] {
+            assert_eq!(Language::negotiate(header), expected, "{header}");
+        }
     }
 }

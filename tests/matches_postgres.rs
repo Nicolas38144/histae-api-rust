@@ -1925,3 +1925,106 @@ async fn subscription_changes_wait_with_confirmation_and_require_fresh_paid_agre
     cleaned?;
     Ok(())
 }
+
+#[tokio::test]
+async fn store_renewal_and_confirmation_recover_from_a_wallet_deadlock()
+-> Result<(), Box<dyn std::error::Error>> {
+    use histae_api_rust::billing::{
+        domain::BillingPeriod,
+        stores::{StoreProvider, StoreSnapshot, pg::StoreRepository},
+    };
+
+    let mut config = postgres_config()?;
+    config.application_name = "histae-store-confirmation-race";
+    let db = Database::connect(&config).await?;
+    let repo = PgMatchRepository::new(db.clone());
+    let stores = StoreRepository::new(db.clone(), SecretString::new("01".repeat(32)));
+    let mut users = [Uuid::new_v4(), Uuid::new_v4()];
+    users.sort();
+    let [free, paid] = users;
+    for user in users {
+        account(&db, user, "Store race").await?;
+    }
+    let store_account = stores.purchase_account(actor(paid)).await?;
+    let now = stores.observed_at().await?;
+    let mut purchase = StoreSnapshot {
+        provider: StoreProvider::GooglePlay,
+        account_binding: store_account.google_id,
+        original_id: Uuid::new_v4().to_string(),
+        transaction_id: "initial".into(),
+        product_id: "premium".into(),
+        base_plan_id: None,
+        environment: "sandbox".into(),
+        billing_period: BillingPeriod::Monthly,
+        status: "active".into(),
+        starts_at: now - SignedDuration::days(1),
+        expires_at: now + SignedDuration::days(1),
+        auto_renew: true,
+        acknowledgement_required: false,
+        linked_reference_hash: None,
+    };
+    stores
+        .apply(purchase.clone(), "initial".into(), Some(paid), now)
+        .await?;
+    let m = record(free, paid, now - SignedDuration::seconds(1));
+    repo.create(m.clone()).await?;
+    assert_eq!(
+        repo.record_continuation(m.id, actor(paid), 0).await?,
+        ContinuationResult::Pending
+    );
+
+    // Pause confirmation on the first wallet, after it has locked both subscriptions.
+    // The renewal takes the second wallet and waits for the subscription row.
+    let mut c = db.acquire().await?;
+    let mut gate = c.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 86302004))")
+        .bind(free.to_string())
+        .execute(&mut *gate)
+        .await?;
+    let wait_for = async |count: i64| {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_stat_activity WHERE application_name=$1
+                     AND cardinality(pg_blocking_pids(pid))>0",
+                )
+                .bind(config.application_name)
+                .fetch_one(db.acquire().await?.as_mut())
+                .await?;
+                if waiting == count {
+                    return Ok::<_, Box<dyn std::error::Error>>(());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?
+    };
+    let other = repo.clone();
+    let confirm =
+        tokio::spawn(async move { other.record_continuation(m.id, actor(free), 1).await });
+    wait_for(1).await?;
+    purchase.transaction_id = "renewed".into();
+    purchase.expires_at += SignedDuration::days(30);
+    purchase.acknowledgement_required = true;
+    let observed = stores.observed_at().await?;
+    let renew = tokio::spawn(async move {
+        stores
+            .apply(purchase, "renewal".into(), Some(paid), observed)
+            .await
+    });
+    wait_for(2).await?;
+    gate.commit().await?;
+    assert_eq!(confirm.await??, ContinuationResult::Confirmed);
+    assert_eq!(renew.await??, Some(paid));
+    assert_eq!(repo.quota_snapshot(free, now).await?.used, 1);
+    assert_eq!(repo.quota_snapshot(paid, now).await?.used, 0);
+    let counts: (i64,i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM notification WHERE user_id=ANY($1) AND type='conversation_continued'),
+                (SELECT count(*) FROM outbox_event e JOIN billing_store_subscription s ON s.id=e.aggregate_id
+                 WHERE s.user_id=$2 AND s.transaction_id='renewed' AND s.verified_at=$3
+                 AND e.event_type='billing.store.acknowledge')"
+    ).bind(users.as_slice()).bind(paid).bind(observed).fetch_one(&mut *c).await?;
+    assert_eq!(counts, (2, 1));
+    cleanup(&db, &users, &[]).await?;
+    Ok(())
+}

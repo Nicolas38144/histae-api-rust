@@ -51,8 +51,9 @@ pub(super) async fn record(
     // Match lock first, then wallets in UUID order. No wallet operation
     // acquires a match lock, avoiding cycles across concurrent matches.
     lock_eligible_accounts(connection, &participants, true).await?;
-    // Lock subscriptions before the wallet: their row triggers also take the
-    // wallet lock, so Premium changes and continuation debits have one order.
+    // UPDATE/DELETE lock subscriptions before the wallet. A store upsert can
+    // take the wallet first in its BEFORE INSERT trigger, hence the bounded
+    // deadlock retry around both transactions.
     sqlx::query(
         "SELECT user_id FROM user_subscription WHERE user_id=ANY($1) ORDER BY user_id FOR SHARE",
     )

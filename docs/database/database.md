@@ -13,7 +13,7 @@
 | [query_indexes.rs](../../src/infra/query_indexes.rs) | Réparation des index manquants ou invalides |
 | [drop_postgres.sql](../../db/drop_postgres.sql) | Suppression manuelle du schéma de test |
 
-Les évolutions 003 à 015 sont ordonnées par le migrateur. Pour les textes et les décisions,
+Les évolutions 003 à 016 sont ordonnées par le migrateur. Pour les textes et les décisions,
 les [tables juridiques](database-usage.md) et le [guide du catalogue](legal-catalog.md) détaillent le
 rôle des éditions, des preuves et des historiques. Sur une installation existante, contrôler le registre
 avant de choisir la [procédure de reprise](adoption.md).
@@ -39,13 +39,13 @@ les compteurs et les index qui séparent les parcours OTP.
 et le catalogue de la base.
 
 Suivre la [procédure d’adoption](adoption.md) avant déploiement. Le registre
-`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 015.
+`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 016.
 Suivre le [guide du catalogue juridique](legal-catalog.md) pour préserver les éditions et les consentements existants.
 Toute base historique inconnue nécessite un diagnostic sur copie avant migration.
 
 Suspendre la maintenance et attendre la fin de la passe en cours. Sur un ancien volume
 de développement, [réactiver le rôle de maintenance](postgres-roles.md#réappliquer-les-droits-sur-un-volume-existant)
-si nécessaire. Laisser `db-migrate` appliquer les migrations manquantes jusqu’à 015
+si nécessaire. Laisser `db-migrate` appliquer les migrations manquantes jusqu’à 016
 avant de démarrer la nouvelle API et ses workers. Reprendre la planification avec
 le nouveau binaire et synchroniser les règles Prometheus et les tableaux Grafana.
 
@@ -55,6 +55,10 @@ le nouveau binaire et synchroniser les règles Prometheus et les tableaux Grafan
 - La [migration 015](../../db/015_retention_and_uploads.sql) protège les décisions de découverte
   renouvelées pendant une purge et autorise l’état `retryable` après un échec du stockage.
   Les photos publiées et les durées de rétention restent inchangées.
+- La [migration 016](../../db/016_retention_locks.sql) protège les abonnements et les
+  marqueurs de bannissement renouvelés pendant une purge. La maintenance ignore les lignes
+  verrouillées et réévalue leur échéance lors d’une passe ultérieure. Les seuils de rétention,
+  les permissions et le format des compteurs restent identiques.
 
 Les tables de protection SMS conservent les décisions et la comptabilité d’envoi. Lors d’une restauration,
 conserver les tables de blocage téléphonique avec leur `PHONE_HASH_KEY`. Voir les [rôles](postgres-roles.md)

@@ -1,10 +1,85 @@
 # Feuille de route — API Rust
 
-Point du 30 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
+Point du 31 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
 Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
 Le second lot est intégré dans `dbacdff`, la simplification de la supervision dans `b4e5223`,
-les corrections STAT-21 à STAT-30 dans `7390612` et STAT-31 à STAT-33 dans `7bb2347`.
+les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2347`
+et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
+
+## Audit correctif STAT-38 à STAT-41 — 31 décembre 2026 (UTC)
+
+Les quatre défauts reproduits sur `26085f5` sont corrigés localement. Les 170 routes,
+les permissions, les durées de conservation et les formats JSON restent inchangés.
+
+### STAT-38 — Conserver un abonnement renouvelé pendant la purge
+
+- [x] La [migration 016](db/016_retention_locks.sql#L217) verrouille les abonnements
+  éligibles dans l’ordre du lot avec `FOR UPDATE SKIP LOCKED`. La suppression vérifie
+  à nouveau les deux conditions, expiration depuis au moins 400 jours et prochaine
+  vérification échue. La purge ne supprime plus un renouvellement validé entre la
+  sélection de l’identifiant et la suppression.
+
+### STAT-39 — Préserver un marqueur de bannissement prolongé
+
+- [x] La [même migration](db/016_retention_locks.sql#L104) écarte les marqueurs en cours
+  de modification et vérifie leur échéance au moment de la suppression. La prolongation
+  de trois ans inscrite par [l’anonymisation](db/001_schema_postgres.sql#L1306) est conservée.
+- [x] Les [tests de rétention](tests/store_billing_postgres.rs) couvrent les deux purges.
+  Les témoins expirés disparaissent dès la première passe. Après validation, le droit
+  Premium et le marqueur restent présents. Après annulation, la passe suivante supprime
+  les lignes redevenues éligibles. Les 34 compteurs gardent leur ordre.
+
+### STAT-40 — Verrouiller les lignes d’un rapport financier dans un ordre commun
+
+- [x] Après validation, [l’import](src/billing/stores/administration/pg.rs) trie les lignes
+  par `row_id` avant d’ouvrir la transaction. Deux envois simultanés dans des ordres inverses
+  prennent les verrous dans le même ordre. Le [test PostgreSQL](tests/store_billing_postgres.rs)
+  vérifie les deux succès, une trace d’audit par import et un seul décompte des montants.
+  Une valeur divergente annule aussi les lignes déjà écrites dans le lot et conserve
+  le conflit `409 finance_report_conflict`.
+
+### STAT-41 — Reprendre une prolongation ou un achat après un interblocage
+
+- [x] Le déclencheur d’insertion boutique peut prendre le verrou du portefeuille avant
+  celui de l’abonnement. Si PostgreSQL annule la [prolongation](src/matches/pg/matches.rs#L344)
+  ou [l’écriture boutique](src/billing/stores/pg.rs#L179) avec `40P01`, le dépôt
+  [rejoue une seule fois la transaction SQL](src/infra/postgres.rs#L146).
+  Les droits, les échéances et le coût sont relus. La vérification boutique et son horodatage
+  sont réutilisés sans appel externe. Si le second essai échoue ou si l’issue du commit
+  est incertaine, le dépôt renvoie l’erreur.
+- [x] Le [test de concurrence](tests/matches_postgres.rs) provoque l’interblocage entre
+  le renouvellement et la confirmation. Les deux opérations aboutissent avec un seul
+  crédit débité au compte gratuit, aucun au compte Premium, deux notifications et un seul
+  événement d’acquittement. Sur base jetable, des erreurs injectées après écriture dans
+  chacun des deux parcours confirment la limite d’une reprise et l’absence de reprise sur `40001`.
+
+### Validation de la négociation de langue
+
+- [x] [Language::negotiate](src/localization/language.rs) ignore uniquement l’entrée invalide
+  en cas de sous-balise vide, non alphanumérique ou trop longue, de poids répété ou de
+  coefficient hors syntaxe HTTP. Les tests couvrent notamment `en-`, `en--US`, `q=1e0`,
+  les millièmes, les égalités, les variantes régionales et le repli français. Aucune
+  dépendance supplémentaire.
+
+### Vérifications locales du 31 décembre 2026
+
+- [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans
+  fonctionnalités par défaut et Clippy strict toutes fonctionnalités. Les 446 tests
+  de `cargo test --locked --all-targets` passent, sans test ignoré.
+- [x] **PostgreSQL 18.7 et PostGIS 3.7.** Les 129 tests du [lanceur isolé](tests/README.md#postgresql-isolé)
+  passent sur base neuve, dont les 170 routes assemblées et le budget de trois instances.
+  Les contrôles des rôles et de reprise de la maintenance passent également.
+- [x] **Migration 016.** Création, mise à niveau depuis 015 et second passage du
+  [migrateur](src/infra/migrations.rs) sur données fictives. Les anciennes empreintes,
+  les dates d’application et les permissions de la fonction sont conservées.
+  La mise à niveau du socle historique préserve la présence et ses horodatages.
+  La [restauration hors réseau](scripts/verify-migration-copy.sh) d’une archive fictive
+  avec une image temporaire du migrateur confirme la stabilité des comptages de 69 tables,
+  des déclencheurs et du registre au second passage.
+- [ ] **Livraison ultérieure.** Appliquer la [migration 016](docs/database/database.md#base-existante)
+  avant de redémarrer l’API et ses workers. La migration protège les prochaines purges
+  sans reconstituer les lignes déjà supprimées. Aucun accès à la production ni aux boutiques réelles.
 
 ## Audit correctif STAT-34 à STAT-37 — 30 décembre 2026 (UTC)
 
@@ -173,7 +248,7 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 - [x] **PostgreSQL 18.7 et PostGIS 3.7.** 125 tests sur base neuve, dont les 170 routes et le budget de trois API. Sur le socle historique peuplé, 24 tests ciblés de découverte, maintenance, boutiques, outbox et photos. [Guide des tests](tests/README.md#postgresql-isolé).
 - [x] **Migration 015.** Création, mise à niveau, second passage, recréation de schéma et séparation des rôles. Restauration d’une sauvegarde fictive avec `verify-migration-copy.sh --fixture`, 69 tables contrôlées et registre stable.
 - [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. [Test Caddy](../histae-reverse-proxy/tests/monitoring.sh) sans réseau externe avec dashboard, autorisation et outils simulés.
-- [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 015](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
+- [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 016](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
 
 ## Audit correctif STAT-11 à STAT-20
 

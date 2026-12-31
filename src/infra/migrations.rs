@@ -91,6 +91,7 @@ async fn apply_locked(
         (13, include_str!("../../db/013_legal_dashboard.sql")),
         (14, include_str!("../../db/014_maintenance.sql")),
         (15, include_str!("../../db/015_retention_and_uploads.sql")),
+        (16, include_str!("../../db/016_retention_locks.sql")),
     ];
     let applied = if history {
         sqlx::query_as::<_, (i32, String)>(

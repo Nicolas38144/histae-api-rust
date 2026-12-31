@@ -186,7 +186,7 @@ impl StoreRepository {
         let encrypted = seal_secret(&reference, &self.encryption, PURPOSE)
             .map_err(|_| StoreError::Unavailable)?;
         self.database
-            .transaction(|connection| {
+            .transaction_retry_deadlock(|connection| {
                 Box::pin(async move {
                     let owner: Option<Uuid> = sqlx::query_scalar(OWNER_SQL)
                         .bind(snapshot.provider.as_str())
