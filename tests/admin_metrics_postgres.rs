@@ -308,8 +308,19 @@ async fn revenue_uses_imported_store_reports_without_mixing_currencies_or_catalo
    ) entries(name,currency,amount,paid_at)"#).bind(&report)
     .execute(database.acquire().await?.as_mut()).await?;
   let revenue=repository.revenue(RevenuePeriod::Last7Days).await?;
-  assert_eq!(revenue.gross_revenue_cents-before.gross_revenue_cents,6100);
-  assert_eq!(revenue.financial_rows-before.financial_rows,4);
+  // The previous calendar month can overlap the rolling seven-day period.
+  let previous_month_in_last_7_days: bool = sqlx::query_scalar(
+    "SELECT EXISTS (SELECT 1 FROM billing_store_finance
+      WHERE report_id=$1 AND row_id='PreviousMonth' AND paid_at>=$2 AND paid_at<$3)")
+    .bind(&report).bind(revenue.period_start).bind(revenue.period_end)
+    .fetch_one(database.acquire().await?.as_mut()).await?;
+  let (expected_revenue, expected_rows) = if previous_month_in_last_7_days {
+    (6800, 5)
+  } else {
+    (6100, 4)
+  };
+  assert_eq!(revenue.gross_revenue_cents-before.gross_revenue_cents,expected_revenue);
+  assert_eq!(revenue.financial_rows-before.financial_rows,expected_rows);
   assert_eq!(revenue.excluded_currency_rows-before.excluded_currency_rows,1);
   assert_eq!(revenue.basis,"store_financial_reports");
   let all=repository.metrics(RevenuePeriod::AllTime).await?.revenue;
