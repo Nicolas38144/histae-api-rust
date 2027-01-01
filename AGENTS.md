@@ -13,7 +13,7 @@ Commencer par le [guide local](docs/development/development.md) et l’[architec
 
 - Partir de [src/app/api/router.rs](src/app/api/router.rs) puis du domaine concerné. Dans chaque domaine, garder la validation HTTP et les erreurs dans `http.rs`, les règles dans `domain.rs` et `service.rs`, le port dans `store.rs`, les requêtes et transactions dans `pg.rs`.
 - PostgreSQL fait autorité. Préserver l’ordre des verrous du domaine et revalider les droits après attente. Inscrire les effets différés dans l’outbox de la même transaction. Effectuer les appels aux boutiques et au stockage hors des verrous SQL.
-- Pour une évolution du schéma, ajouter une migration dans [db/](db/) et l’enregistrer dans [le migrateur](src/infra/migrations.rs). Préserver les empreintes des migrations appliquées. Vérifier création, mise à niveau et second passage sur une base jetable.
+- Maintenir les huit fichiers de [db/](db/) par type d’objet. Vérifier l’installation, la reprise des bases existantes et le second passage sur une base jetable avec [db-migrate](src/infra/migrations.rs). Documenter les incompatibilités et les sauvegardes nécessaires.
 - Utiliser [les conversions partagées](src/shared/datetime.rs) avec `time::Date` pour les dates civiles et `OffsetDateTime` en UTC pour les instants. Préserver la précision des curseurs et les formats JSON existants.
 - Garder les quotas distribués dans Valkey. Les événements SSE invitent le client à relire l’état persistant. Conserver les photos en stockage privé. Exclure secrets, données personnelles et URL signées des journaux, exemples et rapports.
 
@@ -21,7 +21,7 @@ Commencer par le [guide local](docs/development/development.md) et l’[architec
 
 - Pour une route, synchroniser le [contrat HTTP](docs/api/http-contract.md), les [collections Postman FR et EN](postman/README.md) et [l’inventaire](tests/route_inventory.rs). Revoir le nombre attendu de routes. Pour l’administration, actualiser aussi la [matrice des droits](docs/api/admin-permissions.md).
 - Couvrir les statuts, erreurs, permissions et corps JSON avec le test de domaine. Préserver les clients mobiles déjà distribués. Pour un changement partagé, consulter le [guide d’intégration](docs/deployment/integration.md).
-- Aligner [les exemples de profils](tests/contract/shared-profiles.json) avec `tests-contract.json` de l’app et du dashboard. Le [workflow interprojets](.github/workflows/release-contracts.yml) compare aussi les langues et slugs du site au [catalogue juridique initial](db/005_legal_seed.json).
+- Couvrir les profils avec les [exemples locaux](tests/contract/shared-profiles.json) et vérifier les langues et slugs du [catalogue initial](db/005_legal_seed.json) dans la CI de l’API.
 
 ## Vérifier
 

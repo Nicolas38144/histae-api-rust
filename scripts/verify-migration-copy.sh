@@ -3,15 +3,13 @@
 set +x
 set -euo pipefail
 umask 077
-readonly latest_version=17
 die() { printf 'Arrêt — %s\n' "$*" >&2; exit 1; }
-[[ $# == 3 && $1 != --fixture-v* || $# == 4 && $1 == --fixture-v16 ]] ||
-  die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API. Pour --fixture-v16 ajouter ID_IMAGE_API_SOURCE'
+[[ $# == 3 ]] || die 'Arguments attendus : archive.dump ou --fixture, puis ID_IMAGE_POSTGRES et ID_IMAGE_API'
 archive=$1
 pg=$2
 api=$3
 fixture=false
-if [[ $archive == --fixture || $archive == --fixture-v16 ]]; then
+if [[ $archive == --fixture ]]; then
   fixture=true
 else
   [[ -f $archive && -r $archive ]] || die 'Fichier de sauvegarde absent ou illisible'
@@ -30,7 +28,7 @@ cleanup() {
   if [[ -n $cid ]] && ! local_docker rm -fv "$cid" >/dev/null; then
     echo "Vérifier le nettoyage du conteneur de test $cid" >&2
   fi
-  rm -f -- "$work"/{pg.env,migrate.env,avant,apres,registre1,registre2,fixture.dump}
+  rm -f -- "$work"/{pg.env,migrate.env,avant,apres,schema1,schema2,fixture.dump}
   rmdir -- "$work"
 }
 trap cleanup EXIT
@@ -85,7 +83,7 @@ if $fixture; then
   archive=$work/fixture.dump
   rehearsal_key=$(openssl rand -hex 32)
   local_docker exec "$cid" createdb -U histae_admin -T histae_copy histae_fixture
-  migrate "${4:-$api}" histae_fixture
+  migrate "$api" histae_fixture
   local_docker exec -i "$cid" psql -X -q -v ON_ERROR_STOP=1 -U histae_migrate -d histae_fixture <<'SQL'
 BEGIN;
 INSERT INTO legal_publication(consent_type, document_version, document_date, review_reference)
@@ -110,19 +108,11 @@ if ! local_docker exec -i "$cid" pg_restore --exit-on-error --single-transaction
   die 'Échec de restauration. Vérifier archive, espace, versions, propriétaires et rôles. Détails SQL masqués.'
 fi
 [[ $(sql -c "SELECT to_regclass('public.user_account') IS NOT NULL AND to_regclass('public.user_consent') IS NOT NULL") == t ]] || die 'Schéma Histae incomplet'
-[[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NOT NULL") == t ]] || die 'Registre absent'
-source_version=$(sql -c 'SELECT max(version) FROM public.histae_migration')
-[[ $source_version == 16 || $source_version == "$latest_version" ]] || die 'Archive 016 ou 017 requise'
-if [[ $1 == --fixture-v16 && $source_version != 16 ]]; then
-  die 'Image source 016 attendue'
-fi
 [[ $(sql -c "SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid='public.user_account'::regclass") == histae_migrate ]] || die 'Propriétaire de user_account inattendu'
-if [[ $source_version == 16 ]]; then
-  sql < scripts/check-postgres-integrity.sql | awk -F'|' '
+sql < scripts/check-postgres-integrity.sql | awk -F'|' '
     $2 != "0" { print $1, $2; failed=1 }
     END { exit (failed || NR != 8) }
-  ' || die 'Contrôle d’intégrité 017 en échec sur la copie'
-fi
+  ' || die 'Contrôle d’intégrité en échec sur la copie'
 snapshot() {
   sql <<'SQL'
 SELECT format('SELECT %L, count(*) FROM %I.%I;', tablename, schemaname, tablename)
@@ -163,9 +153,6 @@ content_snapshot() {
     FROM public.legal_document c JOIN public.legal_edition e USING(slug)
     LEFT JOIN public.legal_draft d USING(slug) ORDER BY c.slug,e.version) TO STDOUT" | sha256sum
 }
-ledger() {
-  sql -c "SELECT version, checksum, applied_at FROM public.histae_migration WHERE version <= ${1:-$latest_version} ORDER BY version"
-}
 before_content=$(content_snapshot)
 before_profiles=$(profile_values)
 before_locks=$(identity_locks)
@@ -175,7 +162,6 @@ before_corrections=$(corrections)
 before_proofs=$(proofs)
 before_history=$(history)
 before_catalog=$(sql -c 'SELECT to_jsonb(p) FROM public.legal_publication p ORDER BY consent_type')
-before_ledger=$(ledger "$source_version")
 loss_rows=$(sql -c 'SELECT count(*) FROM public.realtime_loss')
 snapshot >"$work/avant"
 echo "Nombre de tables contrôlées $(wc -l <"$work/avant")"
@@ -207,8 +193,7 @@ verify() {
   [[ $(corrections) == "$before_corrections" ]] || die 'Historique des corrections juridiques modifié'
   snapshot >"$work/apres"
   cmp -s "$work/avant" "$work/apres" || die 'Le nombre de lignes ou les tables historiques ont changé'
-  [[ $(sql -c 'SELECT max(version) FROM public.histae_migration') == "$latest_version" ]] || die 'Version cible absente'
-  [[ $(ledger "$source_version") == "$before_ledger" ]] || die 'Registre modifié'
+  [[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NULL") == t ]] || die 'Ancien registre encore présent'
   [[ $(sql -c "SELECT count(*) FROM pg_trigger WHERE tgfoid='public.fct_invalidate_conversations()'::regprocedure AND tgenabled='O'") == 5 ]] || die 'Triggers absents ou désactivés'
   [[ $(sql -c "SELECT count(*) FILTER (WHERE tgfoid='public.fct_invalidate_subscription()'::regprocedure)=3
           AND count(*) FILTER (WHERE tgfoid='public.fct_mark_realtime_loss()'::regprocedure)=1
@@ -223,12 +208,11 @@ verify() {
 echo '[3/5] Vérification de la copie par histae_migrate'
 migrate
 verify
-ledger >"$work/registre1"
+sql < db/baseline_catalog.sql >"$work/schema1"
 echo '[4/5] Deuxième passage et contrôle de stabilité'
 migrate
 unset rehearsal_key
 verify
-ledger >"$work/registre2"
-cmp -s "$work/registre1" "$work/registre2" || die 'Historique modifié au deuxième passage'
-sql -c 'SELECT version, length(checksum), applied_at FROM public.histae_migration ORDER BY version'
-echo "[5/5] SUCCÈS — version $latest_version, triggers, comptages et registre stables. Nettoyage de la copie."
+sql < db/baseline_catalog.sql >"$work/schema2"
+cmp -s "$work/schema1" "$work/schema2" || die 'Schéma modifié au deuxième passage'
+echo '[5/5] SUCCÈS — schéma, déclencheurs et comptages stables. Nettoyage de la copie.'

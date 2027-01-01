@@ -64,11 +64,6 @@ par les alias `histae-production-prometheus` et
 `histae-production-grafana`. L’override dev `compose.proxy.yaml` fournit les alias
 `histae-dev-*` pour le même type d’intégration.
 
-Le dashboard sert la page `/monitoring` avec ou sans barre finale. Caddy redirige les deux
-chemins d’outils sans barre finale en 308 avant l’authentification. Lorsque la supervision est
-désactivée, les outils et leurs redirections renvoient 404. Pour tester ces cas en local,
-exécuter `sh tests/monitoring.sh` depuis le dépôt du proxy avec son image Caddy disponible.
-
 Pour intégrer un proxy d’administration, exposer les préfixes
 `/monitoring/prometheus/` et `/monitoring/grafana/` sur
 l’origine admin. Pour chaque requête, appeler `GET /api/admin/auth/monitoring` avec le cookie
@@ -122,7 +117,7 @@ Prometheus cible alors `host.docker.internal:9091`. Pour une API conteneurisée 
 La configuration `prometheus.container.yml` utilise la même découverte DNS par réplique. Activer les métriques de cette API et la recréer.
 Conserver la même sélection de fichiers Compose pour les commandes suivantes.
 
-Cette pile autonome n’est pas raccordée aux routes `/monitoring/*` du dashboard. Prévoir un accès
+Cette pile autonome n’est pas raccordée aux routes `/monitoring/*` de l’interface d’administration. Prévoir un accès
 administratif authentifié et un canal de notification avant son usage en production. Éviter de lancer une
 seconde collecte autonome sur l’API dev si les deux services intégrés répondent déjà au besoin.
 
@@ -347,7 +342,7 @@ n’est enregistré dans les métriques des dépendances.
 
 `HistaeSweegoTrafficSpike` indique un pic absolu ou relatif des tentatives réservées ;
 `HistaeSweegoSendingSuspended` indique l’arrêt global. Consulter l’onglet **SMS Sweego** (`/sms-safety`)
-du dashboard, vérifier le trafic puis suspendre si nécessaire. Les plafonds par numéro (5/heure, 10/24 h
+de l’interface d’administration, vérifier le trafic puis suspendre si nécessaire. Les plafonds par numéro (5/heure, 10/24 h
 par défaut) restent appliqués même sans supervision. Une reprise ne réinitialise aucun compteur.
 Le seuil de pic est configurable via `SMS_ALERT_SPIKE_5M`. Le panneau Grafana complète la lecture
 avec les compteurs globaux ; agréger les copies inter-instances avec `max`, pas `sum`.

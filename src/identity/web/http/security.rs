@@ -95,7 +95,7 @@ mod tests {
             "null",
             "https://www.histae.com.evil.test",
             "http://www.histae.com",
-            "https://dashboard.histae.com",
+            "https://admin.example.test",
         ] {
             headers.insert(header::ORIGIN, value.parse().unwrap());
             assert!(validate_website_origin(&config, &headers).is_err());

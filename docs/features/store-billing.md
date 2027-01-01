@@ -13,9 +13,9 @@ Le champ `plan_code` relie une offre à ses fonctionnalités.
 | `premium_monthly` | `premium` | 5 € par mois |
 | `premium_annual` | `premium` | 48 € par an |
 
-Les deux offres payantes sont récurrentes, sans essai. Le site affiche ses tarifs depuis
-`config/site.json` et le dashboard lit le catalogue API. Dans l’application, le SDK du store fournit
-le prix et la devise proposés à l’achat. Vérifier les trois surfaces lors d’un changement de tarif.
+Les deux offres payantes sont récurrentes, sans essai. Le prix et la devise
+proposés à l’achat proviennent de la boutique. Contrôler les offres du catalogue
+et les produits configurés lors d’un changement de tarif.
 
 Les droits Premium sont rattachés au compte Histae. Le compteur administratif `premium_unspecified`
 regroupe les accès sans période enregistrée, notamment les cadeaux. Il est réservé aux statistiques.
@@ -166,15 +166,14 @@ utilisateurs ; définir leur durée de conservation comptable avec la validation
 ## Vérifications et limites
 
 Tests locaux : normalisation et refus fournisseur simulés ; bridge privé HTTP ; migrations PostgreSQL fraîches
-et répétées ; ownership, concurrence, acquittement durable ; parcours OTP et cookie ; rapports administratifs et parcours des données personnelles du site. Voir [tests](../../tests/README.md) pour les résultats à jour.
+et répétées ; ownership, concurrence, acquittement durable ; parcours OTP et cookie ; rapports administratifs et parcours des données personnelles via les routes web. Voir [tests](../../tests/README.md) pour les résultats à jour.
 Aucun SMS réel ni paiement réel n’est nécessaire à ces tests. Ils ne remplacent pas les essais Sandbox,
 Play test et TestFlight après configuration des consoles et des appareils ; aucune validation fournisseur
 ni publication sur les stores n’est revendiquée.
 
 Références : [Google, vérification sécurisée](https://developer.android.com/google/play/billing/security),
 [cycle de vie](https://developer.android.com/google/play/billing/lifecycle/subscriptions),
-[Apple, bibliothèque serveur officielle](https://github.com/apple/app-store-server-library-node),
-[Flutter in_app_purchase](https://pub.dev/packages/in_app_purchase).
+[Apple, bibliothèque serveur officielle](https://github.com/apple/app-store-server-library-node).
 
 ## Organisation du code
 
@@ -188,14 +187,3 @@ Références : [Google, vérification sécurisée](https://developer.android.com
 - Le vérificateur privé compose deux adaptateurs distincts, `providers/apple.mjs` et `google-play.mjs`.
   Chaque adaptateur possède son SDK, ses vérifications et la normalisation de ses données ; le serveur
   HTTP ne connaît ni la persistance ni les droits Premium.
-- Flutter : `BillingController` manipule les valeurs immuables de `BillingGateway`. Seul
-  `NativeBillingGateway` connaît les objets et paramètres des SDK. Les widgets affichent l’état et
-  émettent les intentions ; le dépôt HTTP valide et traduit les réponses serveur.
-- Site : la vue reçoit les textes traduits, le hook pilote les états/actions, et `lib/billing/`
-  sépare modèles, protocole HTTP, validation des réponses/URLs et stockage de la clé de reprise.
-- Dashboard : la page assemble la lecture et les panneaux ; le hook d’import possède le cycle du
-  fichier et de la confirmation. CSV, totaux par devise, DTO HTTP et composants ont des modules séparés.
-
-Dans l’app, l’UUID se trouve dans la section **Mon compte** du profil, avec sélection du texte et
-bouton de copie. Le même widget est utilisé dans l’abonnement ; il n’est pas ajouté à l’aperçu public.
-Les libellés et confirmations de copie existent dans les quatre langues.

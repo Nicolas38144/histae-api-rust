@@ -1056,7 +1056,7 @@ fn bounded_feed(rows: Vec<DiscoveryCandidateRow>, swipes: FakeSwipes) -> Discove
     )
 }
 
-// At Flutter's limit of 20, each page scans 21 + 42 + 4 × 84 candidates.
+// At the client limit of 20, each page scans 21 + 42 + 4 × 84 candidates.
 const MOBILE_PAGE_BUDGET: usize = 21 + 42 + 4 * 84;
 
 fn two_empty_pages() -> (FakeRepository, FakeSwipes, Uuid) {

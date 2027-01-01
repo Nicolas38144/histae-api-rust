@@ -89,7 +89,7 @@ La [vue des boutiques](../../src/billing/stores/administration/sources.sql) cons
 l’historique mais exclut les abonnements remplacés du compteur, comme le
 [statut opérationnel](../../src/operations/status.rs). Le [test Google Play](../../tests/store_billing_postgres.rs)
 remplace un achat puis change l’acquittement de l’ancien dans une transaction.
-Il vérifie que la requête du dashboard retourne le même compteur dans les deux cas.
+Il vérifie que la requête Grafana retourne le même compteur dans les deux cas.
 
 ### STAT-29 — Préserver un jeton push renouvelé après un refus tardif
 
@@ -100,7 +100,7 @@ est identique, le nouveau jeton reste disponible sans troisième authentificatio
 
 ### STAT-30 — Rendre la page Supervision accessible en navigation directe
 
-Dans le dépôt `histae-reverse-proxy`, Caddy laisse le dashboard servir
+Le proxy permet la lecture de
 `/monitoring` et `/monitoring/`. Il normalise les deux chemins d’outils par une
 redirection 308. Chaque accès aux outils passe par le [contrôle de l’API](../../src/identity/admin/http.rs).
 La désactivation ferme aussi les redirections.

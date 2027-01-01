@@ -922,7 +922,7 @@ async fn narrow_profile_writes_reject_missing_and_extra_fields() {
 }
 
 #[tokio::test]
-async fn biography_limits_match_flutter_unicode_and_utf8_budgets() {
+async fn biography_limits_match_client_unicode_and_utf8_budgets() {
     let (app, tokens) = app(FakeProfileStore::new(), true);
     for (bio, expected) in [
         ("é".repeat(1_000), StatusCode::OK),

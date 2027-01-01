@@ -174,16 +174,32 @@ async fn assert_repeated_initialization_preserves_schema(
         (0, 0)
     );
     let mut connection = database.acquire().await?;
-    let digest: String =
-        sqlx::query_scalar("SELECT checksum FROM histae_migration WHERE version=17")
-            .fetch_one(&mut *connection)
-            .await?;
-    sqlx::query("UPDATE histae_migration SET checksum='invalid' WHERE version=17")
+    let absent: bool = sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NULL")
+        .fetch_one(&mut *connection)
+        .await?;
+    assert!(absent);
+    sqlx::raw_sql(
+        "CREATE TABLE histae_migration (
+          version integer PRIMARY KEY, checksum text NOT NULL,
+          applied_at timestamptz NOT NULL DEFAULT clock_timestamp());
+          INSERT INTO histae_migration(version,checksum) VALUES (17,'invalid')",
+    )
+    .execute(&mut *connection)
+    .await?;
+    assert!(migrations::apply(config).await.is_err());
+    let corrected = sqlx::query(
+        "UPDATE histae_migration SET checksum=
+        '9b54ccf379030040722cf726eafd631c14e46ae1fb91f7fa3c8af0981d8c7e08'
+        WHERE version=17 AND checksum='invalid'",
+    )
+    .execute(&mut *connection)
+    .await?;
+    assert_eq!(corrected.rows_affected(), 1);
+    sqlx::query("ALTER TABLE chat_message DISABLE TRIGGER trg_live_message")
         .execute(&mut *connection)
         .await?;
     assert!(migrations::apply(config).await.is_err());
-    sqlx::query("UPDATE histae_migration SET checksum=$1 WHERE version=17")
-        .bind(digest)
+    sqlx::query("ALTER TABLE chat_message ENABLE TRIGGER trg_live_message")
         .execute(&mut *connection)
         .await?;
     drop(connection);

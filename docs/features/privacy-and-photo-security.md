@@ -56,9 +56,9 @@ Le feed et les swipes exigent les CGU et la notice de confidentialité en vigueu
 
 Une nouvelle édition ne supprime ni conversation ni donnée de profil. Le sexe présenté au partenaire est masqué tant que le consentement sensible est absent, retiré ou obsolète. Un retrait explicite efface le sexe et les préférences, ou la zone pour la localisation. Une réacceptation ne reconstitue pas les champs effacés.
 
-### Contrat Flutter
+### Contrat mobile
 
-La version actuelle de Flutter lit `presence_expires_at` pour armer son minuteur, vider les cartes
+Un client peut lire `presence_expires_at` pour armer son minuteur, vider les cartes
 au seuil et réévaluer les prérequis. Cette clé porte désormais l’échéance de découverte, ce qui
 permet de déployer l’API avant une mise à jour mobile. Le client accepte les champs JSON additionnels
 et le code d’action `fresh_presence` reste compris. Une ancienne échéance déjà chargée peut conduire
@@ -148,7 +148,7 @@ plus la réponse. Une échéance dépassée interrompt le téléchargement. Le c
 Pour les deux parcours (autonome et assisté), `DATA_EXPORT_PREPARE_TIMEOUT` couvre la création
 du fichier, la lecture paginée, la photo, la finalisation et l’écriture du journal. Valeur par
 défaut 45 s, bornes 1 à 50 s. Le proxy de référence attend les en-têtes pendant 60 s,
-le client Flutter pendant deux minutes. L’authentification et le contrôle de l’autorisation
+le client mobile pendant deux minutes. L’authentification et le contrôle de l’autorisation
 assistée précèdent ce budget. Une expiration renvoie `503 data_export_unavailable` avant tout
 envoi. SQLx annule la transaction abandonnée à la restitution de la connexion. Une opération
 SQL déjà envoyée reste soumise au délai SQL et une opération disque commencée peut finir

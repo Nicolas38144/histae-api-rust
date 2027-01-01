@@ -1,4 +1,4 @@
-# Intégrer Flutter à l’API
+# Intégrer un client mobile à l’API
 
 [Contrat HTTP](http-contract.md) · [Langues](internationalization.md) · [Déploiement coordonné](../deployment/integration.md)
 
@@ -6,13 +6,13 @@
 
 1. Avant l’inscription, lire `GET /api/legal/documents`. Une fois connecté, utiliser
    `GET /api/users/me/consents` pour connaître aussi les décisions antérieures. Les deux
-   politiques informatives du site n’ajoutent aucune case à cocher.
+   politiques informatives du parcours web n’ajoutent aucune case à cocher.
 2. Pour une édition avec `document_sha256`, reprendre le slug du lien, la version requise
    et la langue proposée. Appeler `GET /api/public/legal` avec `slug`, `version` et `language`.
    Vérifier ces trois valeurs et comparer le SHA-256 du Markdown UTF-8 à celui de la réponse
    et à celui du catalogue. En cas d’écart, proposer de recharger la même édition.
 3. Pour une ancienne version sans empreinte, ouvrir `document_url`. Conserver l’identifiant
-   fourni par le catalogue pour la décision, même si le site affiche un autre identifiant de contenu.
+   fourni par le catalogue pour la décision, même si la réponse affiche un autre identifiant de contenu.
 4. L’ouverture du texte ne soumet aucun choix. Figer les choix avec les valeurs affichées,
    puis relire l’état après écriture. Un retrait seul peut réussir avec un corps vide.
 

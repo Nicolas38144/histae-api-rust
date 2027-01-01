@@ -1,4 +1,4 @@
--- PostgreSQL 18, schéma 017. Installation par db-migrate sur une base vide.
+-- PostgreSQL 18. Installation par db-migrate sur une base vide.
 -- Les contraintes du catalogue utilisent les fonctions de validation de 003.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -1492,14 +1492,6 @@ CREATE VIEW public.legal_current AS
  FROM public.legal_document d LEFT JOIN public.legal_publication p USING(consent_type);
 REVOKE ALL ON public.legal_current FROM PUBLIC,histae_app,histae_outbox,histae_maintenance,histae_phone_sync;
 GRANT SELECT ON public.legal_current TO histae_app;
-
-CREATE TABLE public.histae_migration (
-    version integer PRIMARY KEY,
-    checksum text NOT NULL,
-    applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-REVOKE ALL ON public.histae_migration FROM PUBLIC, histae_app, histae_outbox,
-    histae_maintenance, histae_phone_sync;
 
 -- Workers have no default privileges. Keep these grants aligned with their
 -- repository queries and leave account, credential and financial writes to the API.

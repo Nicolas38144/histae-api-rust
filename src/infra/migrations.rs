@@ -7,80 +7,8 @@ use super::postgres::{
 };
 
 const MIGRATION_LOCK: i64 = 86_302_003;
-const CURRENT_VERSION: i32 = 17;
-const CONSOLIDATED_016: &str = "c8f1a6969423bd3f68445cc5d3f04d44382e5d93f71fd0bfe76ccdd85f28364d";
 
-// Original SHA-256 values from the complete pre-consolidation ledger. Version 1
-// included the seed, so there was never a separate row for version 2.
-const LEGACY_HISTORY: &[(i32, &str)] = &[
-    (
-        1,
-        "4a365e4664fb2a9c165a6c0910eb795051551274ece6d86c9a76740de6404220",
-    ),
-    (
-        3,
-        "ed6956958f07710a616abd146ed514863d6b9c033275434eda3761cc33605a20",
-    ),
-    (
-        4,
-        "daff16c0d54fa1848b7eb7ce1981c2be74d6f46975a6bd4f1aa72c69f3a4cc43",
-    ),
-    (
-        5,
-        "c5b1a5b2f364ce1c2dc183fd6052b92fdba334e45e987eed570ba9a77f024d09",
-    ),
-    (
-        6,
-        "78b054b6c9c7ecb06d39c2336a962b1669083da82cc8cfb2bc368d4045d311cd",
-    ),
-    (
-        7,
-        "a8070d8ca2d4d82f90faa6ed0081c5f4402d927db8e94fa8f57f49cbbdbf1cff",
-    ),
-    (
-        8,
-        "1c4632ab350091076784b82794611a427cb307af570b9e8322aa874a6c64bee9",
-    ),
-    (
-        9,
-        "1b77a337af32f9cd88c6b9f2e7e40ddecf7b154d0d6382d1d48d8d0559e86deb",
-    ),
-    (
-        10,
-        "dec7023165e4f457dffe1750e01b9c062bbef028a3ab91aa39815d1bd350b7dd",
-    ),
-    (
-        11,
-        "9d4992dfa2a92a67caa79485a86358d383c91835773de363f463ce490d50cc72",
-    ),
-    (
-        12,
-        "0ea1c479dd593c991a6a6fd92cdee384c9415909b68aabbeb6a53a7c7018de3f",
-    ),
-    (
-        13,
-        "86e17dc27dc9fcebb2bdedf74729dc5b41631838337879245f3be7e6427abe5a",
-    ),
-    (
-        14,
-        "ef330dd48f3680da74cd6b5697b22f6b1beff5fdb36df9996279ba92e9ee6ca2",
-    ),
-    (
-        15,
-        "3b1492717efa899a258e873300762b3c52078819972dc1755774ea579f3eb0ca",
-    ),
-    (
-        16,
-        "072879fb236ba80170f25272da3b41496e8b079225def86ea0fb7422b67e1f31",
-    ),
-];
-
-struct Migration {
-    install: String,
-    upgrade: String,
-}
-
-static MIGRATION: std::sync::LazyLock<Option<Migration>> = std::sync::LazyLock::new(|| {
+static INSTALL: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
     // CHECK constraints need the immutable validators. SQL functions need the
     // tables, and two views and all triggers need the application functions.
     let (validators, functions) =
@@ -92,45 +20,8 @@ static MIGRATION: std::sync::LazyLock<Option<Migration>> = std::sync::LazyLock::
         "__LEGAL_SEED__",
         include_str!("../../db/005_legal_seed.json"),
     );
-    // Share the changed trigger definitions with fresh installations.
-    let (guards, _) = functions.split_once("-- @end-017")?;
-    let (bindings, _) = triggers.split_once("-- @end-017")?;
-    Some(Migration {
-        install: [validators, tables, functions, views, triggers, &seed].join("\n"),
-        upgrade: [include_str!("../../db/017_integrity.sql"), guards, bindings].join("\n"),
-    })
+    Some([validators, tables, functions, views, triggers, &seed].join("\n"))
 });
-
-fn is_version_16(rows: &[(i32, String)]) -> bool {
-    matches!(rows, [(16, hash)] if hash == CONSOLIDATED_016)
-        || rows
-            .iter()
-            .map(|(v, hash)| (*v, hash.as_str()))
-            .eq(LEGACY_HISTORY.iter().copied())
-}
-
-impl Migration {
-    // An existing database must have either a complete 016 prefix or a fresh
-    // 017 installation. A truncated upgrade must never look like an install.
-    fn pending(&self, rows: &[(i32, String)]) -> Result<Option<&str>, DatabaseError> {
-        if is_version_16(rows) {
-            return Ok(Some(&self.upgrade));
-        }
-        let sql = match rows {
-            [(CURRENT_VERSION, _)] => &self.install,
-            [prefix @ .., (CURRENT_VERSION, _)] if is_version_16(prefix) => &self.upgrade,
-            _ => return Err(DatabaseError::SchemaObjectsMissing),
-        };
-        if rows
-            .last()
-            .is_some_and(|(_, hash)| *hash == super::crypto::sha256_hex(sql.as_bytes()))
-        {
-            Ok(None)
-        } else {
-            Err(DatabaseError::SchemaObjectsMissing)
-        }
-    }
-}
 
 pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
     apply_with_catalog(config, None).await
@@ -169,9 +60,6 @@ async fn apply_locked(
         .execute("SET search_path=public,pg_catalog")
         .await
         .map_err(map_sqlx_error)?;
-    let migration = MIGRATION
-        .as_ref()
-        .ok_or(DatabaseError::SchemaObjectsMissing)?;
     let populated: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = current_schema()
@@ -184,31 +72,12 @@ async fn apply_locked(
     .await
     .map_err(map_sqlx_error)?;
 
-    let pending = if populated {
+    if populated {
+        // Never repair indexes on an unknown or incomplete schema.
         verify_schema_compatibility_on(connection).await?;
-        let history: bool =
-            sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
-                .fetch_one(&mut *connection)
-                .await
-                .map_err(map_sqlx_error)?;
-        if !history {
-            return Err(DatabaseError::SchemaObjectsMissing);
-        }
-        let applied = sqlx::query_as::<_, (i32, String)>(
-            "SELECT version,checksum FROM public.histae_migration ORDER BY version",
-        )
-        .fetch_all(&mut *connection)
-        .await
-        .map_err(map_sqlx_error)?;
-        let pending = migration.pending(&applied).inspect_err(|_| {
-            tracing::error!(target: "histae", event_code = "migration_history_mismatch");
-        })?;
-        // Repair concurrent builds only after validating the complete ledger.
+        verify_current_schema(connection).await?;
         super::query_indexes::apply(connection).await?;
-        pending
-    } else {
-        Some(migration.install.as_str())
-    };
+    }
     let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
     if !populated {
         tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
@@ -221,25 +90,61 @@ async fn apply_locked(
                 .await
                 .map_err(map_sqlx_error)?;
         }
-    }
-    if let Some(sql) = pending {
+        let sql = INSTALL
+            .as_deref()
+            .ok_or(DatabaseError::SchemaObjectsMissing)?;
         tx.execute(sqlx::raw_sql(sql))
             .await
             .map_err(map_sqlx_error)?;
-        if !populated {
-            verify_baseline(&mut tx).await?;
-        }
-        sqlx::query("INSERT INTO public.histae_migration(version,checksum) VALUES($1,$2)")
-            .bind(CURRENT_VERSION)
-            .bind(super::crypto::sha256_hex(sql.as_bytes()))
-            .execute(&mut *tx)
-            .await
-            .map_err(map_sqlx_error)?;
+        verify_baseline(&mut tx).await?;
+    } else {
+        retire_legacy_history(&mut tx).await?;
     }
     verify_schema_compatibility_on(&mut tx).await?;
     verify_current_schema(&mut tx).await?;
     tx.commit().await.map_err(map_sqlx_error)?;
     Ok(u32::from(!populated))
+}
+
+// A database initialized by the previous release can have three distinct
+// histories. Only retire that exact metadata after verifying the live schema.
+async fn retire_legacy_history(connection: &mut sqlx::PgConnection) -> Result<(), DatabaseError> {
+    let present: bool =
+        sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
+            .fetch_one(&mut *connection)
+            .await
+            .map_err(map_sqlx_error)?;
+    if !present {
+        return Ok(());
+    }
+    connection
+        .execute("LOCK TABLE public.histae_migration IN ACCESS EXCLUSIVE MODE")
+        .await
+        .map_err(map_sqlx_error)?;
+    // SHA-256 of ordered version:checksum pairs, for a fresh 017, consolidated
+    // 016 + 017 and historical 001..016 + 017 respectively. Dates vary by install.
+    let known: bool = sqlx::query_scalar(
+        "SELECT (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
+                   WHERE attrelid='public.histae_migration'::regclass
+                     AND attnum>0 AND NOT attisdropped) = ARRAY['version','checksum','applied_at']
+           AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent='public.histae_migration'::regclass)
+           AND count(*)=count(checksum) AND count(*)=count(version)
+           AND bool_and(checksum ~ '^[0-9a-f]{64}$')
+           AND COALESCE(encode(sha256(convert_to(string_agg(version::text || ':' || checksum,
+                         ',' ORDER BY version),'UTF8')),'hex') IN (
+             '91ac18100f9edc918ea2c4ac65211a4eb2c9644eb0e4e7ebabbb5b70be656356',
+             '8d0a958cd8a34e6b9571e5d6b256caf224be744f92b962a17c4a16b74bd9d570',
+             '3e6b42d9f292a7ff28c8a72386e7932997e655684787c9a842fe4ea9663bbbb5'
+           ),false) FROM public.histae_migration",
+    ).fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
+    if !known {
+        return Err(DatabaseError::SchemaObjectsMissing);
+    }
+    connection
+        .execute("DROP TABLE public.histae_migration")
+        .await
+        .map_err(map_sqlx_error)?;
+    Ok(())
 }
 
 async fn verify_baseline(connection: &mut sqlx::PgConnection) -> Result<(), DatabaseError> {
@@ -307,7 +212,7 @@ pub(super) async fn verify_current_schema(
     connection: &mut sqlx::PgConnection,
 ) -> Result<(), DatabaseError> {
     let ready: bool = sqlx::query_scalar(
-        "SELECT to_regclass('public.legal_publication') IS NOT NULL AND to_regclass('public.histae_migration') IS NOT NULL
+        "SELECT to_regclass('public.legal_publication') IS NOT NULL
        AND NOT EXISTS (
          SELECT FROM (VALUES
            ('match_init','chk_match_initiator'),
@@ -388,7 +293,6 @@ pub(super) async fn verify_current_schema(
        AND (SELECT count(*)=5 FROM pg_trigger WHERE tgenabled='O'
           AND tgfoid=to_regprocedure('public.fct_invalidate_conversations()'))
        AND to_regprocedure('public.fct_run_privacy_retention(timestamptz,bigint,integer,integer)') IS NOT NULL
-       AND NOT has_table_privilege('histae_app','public.histae_migration','INSERT,UPDATE,DELETE,TRUNCATE')
        AND NOT has_table_privilege('histae_app','public.legal_publication','INSERT,UPDATE,DELETE,TRUNCATE')
        AND has_function_privilege('histae_app',to_regprocedure('public.fct_confirm_publication(text,text,boolean)'),'EXECUTE')")
         .fetch_one(connection).await.map_err(map_sqlx_error)?;
@@ -396,45 +300,4 @@ pub(super) async fn verify_current_schema(
         return Err(DatabaseError::SchemaObjectsMissing);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_complete_ledgers_are_accepted() {
-        let migration = MIGRATION.as_ref().expect("embedded SQL sections");
-        let install = super::super::crypto::sha256_hex(migration.install.as_bytes());
-        let upgrade = super::super::crypto::sha256_hex(migration.upgrade.as_bytes());
-        let legacy: Vec<_> = LEGACY_HISTORY
-            .iter()
-            .map(|&(v, h)| (v, h.to_owned()))
-            .collect();
-        assert!(migration.pending(&[]).is_err());
-        assert!(migration.pending(&legacy[..legacy.len() - 1]).is_err());
-        assert!(
-            migration
-                .pending(&[(17, install.clone())])
-                .unwrap()
-                .is_none()
-        );
-        assert!(migration.pending(&[(17, upgrade.clone())]).is_err());
-        for mut history in [legacy, vec![(16, CONSOLIDATED_016.to_owned())]] {
-            assert_eq!(
-                migration.pending(&history).unwrap(),
-                Some(migration.upgrade.as_str())
-            );
-            history.push((17, install.clone()));
-            assert!(migration.pending(&history).is_err());
-            history.pop();
-            history.push((17, upgrade.clone()));
-            assert!(migration.pending(&history).unwrap().is_none());
-            history.push((18, upgrade.clone()));
-            assert!(migration.pending(&history).is_err());
-            history.pop();
-            history[0].1.clear();
-            assert!(migration.pending(&history).is_err());
-        }
-    }
 }

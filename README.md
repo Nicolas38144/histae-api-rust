@@ -12,7 +12,7 @@ L’API écoute par défaut sur `http://127.0.0.1:8080`.
 
 | Besoin | Point d’entrée |
 | --- | --- |
-| Raccorder le mobile, le dashboard et le site | [Intégration et ordre de livraison](docs/deployment/integration.md) |
+| Vérifier les contrats et la livraison de l’API | [Intégration et ordre de livraison](docs/deployment/integration.md) |
 | Publier les textes avant les premières inscriptions | [Catalogue juridique](docs/database/legal-catalog.md) |
 | Configurer l’API et ses dépendances | [Configuration](docs/development/configuration.md) |
 | Intégrer un client HTTP | [Contrat HTTP](docs/api/http-contract.md) et [collections Postman](postman/README.md) |

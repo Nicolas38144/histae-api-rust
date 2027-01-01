@@ -32,7 +32,7 @@ Configurer l’onglet **Variables** de la collection importée :
 | `phoneNumber`, `otp` | Téléphone français E.164 `+33…` et code reçu |
 | `accessToken`, `refreshToken` | Remplis après vérification OTP ou refresh réussi |
 | `refreshRecoveryId` | UUIDv4 généré avant la rotation et conservé en cas de réponse perdue |
-| `deletionToken`, `webDeletionToken` | Jetons à usage unique du mobile et du site, alimentés séparément après un `201` |
+| `deletionToken`, `webDeletionToken` | Jetons à usage unique du mobile et du parcours web, alimentés séparément après un `201` |
 | `adminCookie` | Cookie admin complet `nom=valeur`, issu d’une session WebAuthn valide |
 | `adminOrigin` | Valeur exacte de `ADMIN_WEBAUTHN_ORIGIN`, par exemple `https://admin.example.test` |
 | `bootstrapToken`, `challengeId` | Jeton émis par le serveur et challenge à usage unique ; ne sont pas des credentials WebAuthn |
@@ -162,12 +162,12 @@ les champs `translations` des traits/questions admin, les URL documentaires et l
 l’exception `language` des appareils, puis les prix localisés du store. Les prix, UUID, catégories, réponses personnelles
 et curseurs ne changent pas. Pour changer la langue d’un envoi OTP, créer une nouvelle intention après le délai de renvoi.
 
-## Stores et accès aux données sur le site
+## Stores et accès aux données sur le Web
 
 La section correspondante couvre les intentions/vérifications natives, webhooks Apple/Google, rapports
 admin et session web OTP. Renseigner `storeProvider`, IDs/receipts réels de test et signatures valides.
 Les placeholders ne donnent jamais Premium. Ne pas exporter les purchaseTokens ni cookies.
-Pour le site, configurer `webAccountOrigin` exact, une clé UUIDv4 `webAccountOtpKey`, puis `webAccountCookie` (ou le gestionnaire de cookies Postman). Le challenge
+Pour le parcours web, configurer `webAccountOrigin` exact, une clé UUIDv4 `webAccountOtpKey`, puis `webAccountCookie` (ou le gestionnaire de cookies Postman). Le challenge
 est mémorisé après 202. Le cookie web est distinct du cookie admin et du Bearer mobile.
 Normaliser les rapports des stores selon le [format d’import](../docs/api/http-contract.md#administration-des-achats-natifs).
 Voir [le guide](../docs/features/store-billing.md).

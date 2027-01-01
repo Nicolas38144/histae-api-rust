@@ -7,8 +7,9 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/repo"
 cd "$work/repo"
 mkdir db scripts bin
-touch .env db/017_integrity.sql
-cp "$root/scripts/"{migrate-production-017.sh,check-postgres-integrity.sql} scripts/
+touch .env
+cp "$root/db/baseline_catalog.sql" db/
+cp "$root/scripts/"{deploy-production.sh,check-postgres-integrity.sql} scripts/
 export PATH="$PWD/bin:$PATH" SHELL=/bin/bash
 cat > scripts/verify-migration-copy.sh <<'COPY'
 echo rehearsal >> events
@@ -39,17 +40,15 @@ case "$*" in
   'exec -T postgres printenv POSTGRES_DB') echo demo ;;
   'exec -T postgres sh -ec exec psql '*)
     sql=$(cat)
-    if [[ $sql == *'FROM public.histae_migration'* ]]; then
-      if [[ $CASE == old ]]; then echo '15|old|date'; exit; fi
-      if [[ $CASE == legacy ]]; then
-        for v in 1 {3..15}; do echo "$v|old|date"; done
-      fi
-      echo '16|old|date'
-      if [[ -f migrated || $CASE == existing ]]; then printf '17|%064d|date\n' 17; fi
-      if [[ $CASE == changed && -f repeated ]]; then echo '18|new|date'; fi
+    if [[ $sql == *'WITH relations AS'* ]]; then
+      if [[ $CASE == changed && -f repeated ]]; then echo changed; else echo schema; fi
     elif [[ $sql == *'FROM pg_constraint'* ]]; then
       echo schema >>events
-      if [[ $CASE == missing_trigger ]]; then printf '13\n3\n'; else printf '13\n4\n'; fi
+      if [[ $CASE == old || ( $CASE == missing_trigger && -f migrated ) ]]; then
+        printf '13\n3\n'
+      else
+        printf '13\n4\n'
+      fi
     else
       [[ $sql == *'BEGIN READ ONLY'* ]]
       echo check >>events
@@ -76,7 +75,7 @@ case "$*" in
   'stop api outbox-worker') echo stop >>events; touch stopped ;;
   'start '*) echo resume_old >>events ;;
   'run --rm --no-deps --pull never -T migrate')
-    [[ $HISTAE_API_IMAGE == histae-api:integrity-017-* && -f stopped ]]
+    [[ $HISTAE_API_IMAGE == histae-api:release-* && -f stopped ]]
     echo migrate >>events
     [[ $CASE != migration_failure ]]
     if [[ -f migrated ]]; then touch repeated; fi
@@ -97,7 +96,7 @@ scenario() {
   local expect=$2 events=$3 flag=${4---apply} result=ok
   rm -f migrated repeated stopped
   : >events
-  script -qefc "bash scripts/migrate-production-017.sh $flag" /dev/null </dev/null >log || result=error
+  script -qefc "bash scripts/deploy-production.sh $flag" /dev/null </dev/null >log || result=error
   if [[ $expect != "$result" || $(paste -sd' ' events) != "$events" ]]; then
     cat log events >&2
     echo "Échec du scénario $CASE" >&2
@@ -105,12 +104,11 @@ scenario() {
   fi
   echo "OK $CASE"
 }
-scenario readonly ok check --check-only
-scenario default ok check ''
-scenario old error ''
-scenario existing ok 'check schema'
+scenario readonly ok 'check schema' --check-only
+scenario default ok 'check schema' ''
+scenario old error 'check schema'
 for failure in bad1 sql_failure missing duplicate; do scenario "$failure" error check; done
-before='check build dump rehearsal'
+before='check schema build dump rehearsal'
 pause="$before stop histae-maintenance.timer"
 resume='start histae-maintenance.timer'
 scenario rehearsal_failure error "$before"
@@ -126,5 +124,4 @@ scenario changed error "$second"
 deploy="preserve preserve tag deploy health"
 scenario http_failure error "$second $deploy"
 scenario success ok "$second $deploy $resume"
-scenario legacy ok "$second $deploy $resume"
 scenario no_timer ok "$before stop dump check migrate schema check migrate $deploy" '--apply --without-observability'

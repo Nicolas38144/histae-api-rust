@@ -12,7 +12,6 @@
 | [003_function_postgres.sql](../../db/003_function_postgres.sql) | Fonctions SQL et PL/pgSQL, y compris les fonctions de trigger et leurs droits |
 | [004_insert_postgres.sql](../../db/004_insert_postgres.sql) | Données initiales et données de démonstration facultatives |
 | [005_legal_seed.json](../../db/005_legal_seed.json) | Six éditions juridiques en quatre langues intégrées à 004 par le migrateur |
-| [017_integrity.sql](../../db/017_integrity.sql) | Mise à niveau des bases 016 uniquement, complétée par les sections de 003 et 002 délimitées par `-- @end-017` |
 | [baseline_catalog.sql](../../db/baseline_catalog.sql) | Requête de contrôle des empreintes du schéma neuf avant validation de la transaction |
 | [migrations.rs](../../src/infra/migrations.rs) | Initialisation ou contrôle du schéma PostgreSQL |
 | [query_indexes.rs](../../src/infra/query_indexes.rs) | Réparation des index manquants ou invalides |
@@ -26,7 +25,7 @@ les autres fonctions, les vues qui les utilisent, les triggers et les données. 
 
 Pour les textes et les décisions,
 les [tables juridiques](database-usage.md) et le [guide du catalogue](legal-catalog.md) détaillent le
-rôle des éditions, des preuves et des historiques. Sur une installation existante, contrôler le registre
+rôle des éditions, des preuves et des historiques. Sur une installation existante, contrôler le schéma
 avant de choisir la [procédure de reprise](adoption.md).
 
 ### Identifiants des événements
@@ -49,30 +48,16 @@ les compteurs et les index qui séparent les parcours OTP.
 `CONCURRENTLY`. Un verrou consultatif sérialise ses exécutions. Un redéploiement conserve les données
 et le catalogue de la base.
 
-La cible est la version **017**. Le migrateur conserve les 15 lignes historiques ou la
-ligne consolidée 016 et ajoute une ligne 017. Une base neuve reçoit directement une ligne 017.
-Pour une base sans registre ou antérieure à 016, utiliser d’abord le [migrateur historique
-sur copie](adoption.md). Ne jamais exécuter les fichiers consolidés sur une base peuplée.
+Le schéma est contrôlé à partir des objets PostgreSQL. Une installation neuve ne crée
+aucune table de suivi. Pour une base issue des anciennes versions, vérifier les
+[conditions de reprise](adoption.md#installations-antérieures) avant le déploiement.
+Le premier passage sur une base 017 reconnue supprime son ancien registre.
+Conserver une sauvegarde et ne jamais exécuter directement les fichiers consolidés sur une base peuplée.
 
-- La [migration 017](../../db/017_integrity.sql) fixe les deux participants du match et
-  contrôle l’initiateur, les états, les messages et les réservations. Les clés étrangères
-  composées vérifient le propriétaire des photos, réponses, envois et abonnements boutique.
-  La modération d’une bio doit viser le même compte. La suppression d’une photo conserve
-  la demande d’envoi en vidant uniquement sa référence. Un abonnement anonymisé conserve
-  sa référence au compte boutique. Les coordonnées sont absentes ensemble ou bornées
-  à ±90° et ±180°. Une position fraîche exige les deux coordonnées.
-  Prévoir une [fenêtre de maintenance et un contrôle préalable](adoption.md#préparer-la-migration-017).
-
-- La [migration 014](../../db/003_function_postgres.sql) ajoute `failed_count` aux statuts et
-  remplace la fonction de planification sans argument par une fonction à deux booléens.
-  Parmi les rôles d’exécution, seul `histae_maintenance` peut l’appeler.
-- La [migration 015](../../db/003_function_postgres.sql) protège les décisions de découverte
-  renouvelées pendant une purge et autorise l’état `retryable` après un échec du stockage.
-  Les photos publiées et les durées de rétention restent inchangées.
-- La [migration 016](../../db/003_function_postgres.sql) protège les abonnements et les
-  marqueurs de bannissement renouvelés pendant une purge. La maintenance ignore les lignes
-  verrouillées et réévalue leur échéance lors d’une passe ultérieure. Les seuils de rétention,
-  les permissions et le format des compteurs restent identiques.
+Les deux participants d’un match sont immuables. Les états, messages et réservations
+doivent leur appartenir. Les clés composées vérifient les propriétaires des contenus,
+des envois et des abonnements boutique. Les coordonnées sont absentes ensemble ou bornées
+à ±90° et ±180°. Une position fraîche exige les deux coordonnées.
 
 Les tables de protection SMS conservent les décisions et la comptabilité d’envoi. Lors d’une restauration,
 conserver les tables de blocage téléphonique avec leur `PHONE_HASH_KEY`. Voir les [rôles](postgres-roles.md)
@@ -190,20 +175,7 @@ Un volume protège contre la recréation du conteneur, pas contre la perte du di
 Ne pas copier arbitrairement les fichiers d’un PostgreSQL actif. Utiliser `pg_dump` ou une sauvegarde physique
 PostgreSQL adaptée à la politique de reprise.
 
-### Vérification locale déjà fournie
-
-```bash
-bash scripts/verify-dev-backup-restore.sh
-```
-
-Le script accepte uniquement le conteneur `histae-rust-dev-postgres-1` et la base `histae-dev` par défaut.
-Il effectue un dump au format custom, restaure dans une base temporaire, compare les colonnes du schéma
-public et le nombre de tables, puis supprime base temporaire et archive. Le rôle doit pouvoir créer une base.
-Il choisit Docker direct ou `sudo` selon l’accès disponible.
-
-Le message `Development backup/restore verification passed (...)` confirme cette restauration technique.
-Le script ne conserve pas de sauvegarde, ne compare pas toutes les données et ne teste pas la reprise du S3,
-des certificats ou des fournisseurs.
+Voir la [répétition locale sur une copie](adoption.md#répétition-locale-sur-une-sauvegarde-existante).
 
 ### Sauvegarde conservée
 
@@ -245,7 +217,6 @@ outbox du dump restent en attente jusqu’au démarrage d’un worker.
 
 ## Supprimer les données
 
-Pour les comptes fictifs, utiliser [la purge dev](../development/development.md#charger-des-donnees-fictives).
 `db/drop_postgres.sql` est un reset manuel de `public` sur une base de test.
 Il supprime notamment les objets des extensions dans ce schéma. Les rôles et les
 objets S3 doivent être gérés indépendamment. Avant un reset, isoler la cible et arrêter

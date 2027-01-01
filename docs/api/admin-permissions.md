@@ -1,4 +1,4 @@
-# Autorisations et intégration du dashboard
+# Autorisations et intégration de l’interface d’administration
 
 Chaque ligne indique le rôle minimum. Le superadmin conserve les droits admin. « Récente » impose en plus une authentification WebAuthn récente. Les quatre cérémonies initiales ont leurs propres contrôles de challenge, de preuve ou de jeton. Le [contrat HTTP](http-contract.md) décrit les motifs, paramètres et erreurs par opération.
 
@@ -95,7 +95,7 @@ et `/monitoring/prometheus/` pour un superadmin.
 - L’accès aux messages reste limité aux conversations signalées autorisées, même pour le superadmin. Conserver les motifs exigés par le contrat, notamment pour l’identité et le mode de consentement.
 - La garde HTTP lie à la requête le compte, le rôle, la session, la passkey et le délai éventuel. Les mutations via `Database::transaction` les revérifient sous verrou avant validation. Les transactions manuelles doivent appeler la même garde avant commit. Ne jamais détacher la mutation dans une autre tâche Tokio qui perdrait le contexte. Les cérémonies publiques et la fermeture de sa propre session ont un traitement spécifique.
 
-## Session du dashboard
+## Session de l’interface d’administration
 
 Utiliser le cookie HttpOnly avec `credentials: include` et l’origine exacte autorisée pour les mutations. Aucun JWT mobile. `GET /api/admin/auth/session` répond 200 avec `user_id`, `role`, `authenticated_at`, `expires_at`. La consultation et les requêtes de fond, supervision comprise, ne déplacent ni `last_seen_at` ni `idle_expires_at`.
 
@@ -129,7 +129,7 @@ La désactivation exige une confirmation distincte dans l’interface et `confir
 
 ## Historiques des documents légaux
 
-Utiliser la lecture par fiche pour le dashboard. Les deux autres lectures restent disponibles pour
+Utiliser la lecture par fiche pour le client administratif. Les deux autres lectures restent disponibles pour
 les listes transversales. Les [champs de la synthèse](http-contract.md#édition-et-lecture-des-textes-juridiques)
 décrivent la situation courante.
 

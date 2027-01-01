@@ -79,7 +79,7 @@ Pour démarrer une installation neuve, suivre [Développement](../development/de
 ou [Production](../deployment/container-deployment.md#production). Les six mots de passe
 sont préparés avec la même commande. En développement, l’outbox utilise `histae_app`.
 La maintenance utilise `histae_maintenance` avec `POSTGRES_MAINTENANCE_PASSWORD`.
-La migration 014 réserve la planification des achats à ce rôle parmi les clients applicatifs.
+Parmi les rôles applicatifs, seul ce rôle peut planifier la vérification des achats.
 Sur un volume dev plus ancien, préparer les mots de passe, recréer le conteneur PostgreSQL
 en conservant le volume puis [réappliquer les droits](#réappliquer-les-droits-sur-un-volume-existant)
 avec le tableau de commandes `DEV` du guide local à la place de `PROD`.

@@ -3,7 +3,6 @@
 WITH relations AS (
  SELECT c.oid,c.relname,c.relkind FROM pg_class c
  WHERE c.relnamespace='public'::regnamespace AND c.relkind IN ('r','v','p','m')
-   AND c.relname <> 'histae_migration'
    AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_class'::regclass
                    AND d.objid=c.oid AND d.deptype='e')
 ), objects(kind,definition) AS (

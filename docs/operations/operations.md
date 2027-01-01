@@ -140,8 +140,8 @@ facultatives suivent la configuration de l’API.
 | API saine côté conteneur, requête proxy en échec | Alias edge, routage, origine et proxy approuvé. Vérifier readiness depuis les deux chemins. |
 | `migrate`, `rustfs-init` ou `storage-init` terminé | Vérifier le code de sortie. Zéro indique une tâche terminée normalement. En cas d’erreur, lire ses journaux avant de redémarrer les services dépendants. |
 | Inscription bloquée avec `legal_documents_unavailable` | Vérifier les quatre publications dans le [catalogue](../database/legal-catalog.md). Une page publique lisible ne suffit pas à établir leur disponibilité. |
-| Dashboard incapable de charger les six fiches | Vérifier la migration 013, le rôle superadmin, puis `documents` et `overview` sur la réponse administrative. |
-| Lien d’archive inaccessible | Vérifier la version `ed-…`, la langue, la réponse de `/api/public/legal` et le routage du domaine du site. |
+| Lecture des six fiches impossible | Vérifier la migration 013, le rôle superadmin, puis `documents` et `overview` sur la réponse administrative. |
+| Lien d’archive inaccessible | Vérifier la version `ed-…`, la langue, la réponse de `/api/public/legal` et le routage du domaine public. |
 | Changement de `.env` sans effet | Fichier réellement interpolé, overrides et recréation du service. |
 | OTP accepté, SMS absent | Worker, `identity.otp.send` ou `identity.web_otp.send`, budgets, listes publiques et état fournisseur. |
 

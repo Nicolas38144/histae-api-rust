@@ -895,7 +895,7 @@ pub(super) async fn exercise(db: &Database, config: &PostgresConfig) -> Result<(
     assert_eq!(snapshot().fetch_one(&mut *c).await?, before);
 
     // The full catalogue is now available. Confirm the current archived terms
-    // through the same HTTP handlers used by Flutter, including proof readback.
+    // through the same HTTP handlers used by API clients, including proof readback.
     let response = mobile_request(&app, &token, "GET", "/api/legal/documents", None).await?;
     assert_eq!(response.status(), StatusCode::OK);
     let catalogue: Value = serde_json::from_slice(&to_bytes(response.into_body(), 65536).await?)?;

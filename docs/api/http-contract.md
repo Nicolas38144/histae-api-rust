@@ -148,7 +148,7 @@ Il n’existe pas de mécanisme de retry universel.
 | GET | `/api/public/legal` | Paramètres `slug`, `language` et `version` (facultative). Renvoie le Markdown publié, la langue, le slug, la version de contenu et son SHA-256. Une édition absente donne 404. La version de contenu ne remplace jamais la version à accepter. |
 | GET | `/api/legal/documents` | `200 { documents: [{ consent_type, required_document_version, document_url, document_language, document_date }] }` ; quatre documents courants, publics et localisés selon `Accept-Language`, sans compte ni preuve de consentement. Avant la publication des quatre éditions, le catalogue et les routes de consentement renvoient `503 legal_documents_unavailable`. `Cache-Control: no-store`. |
 
-Une édition archivée renvoie aussi `document_sha256` (SHA-256 du Markdown canonique UTF-8 normalisé en LF) et son propre chemin stable. Une édition historique sans archive authentifiée conserve son URL de configuration et aucun hash n’est inventé. Le dashboard reçoit les candidats `editions` avec leurs quatre traductions, URL et empreintes. La publication d’un nouvel identifiant absent du registre renvoie `400 legal_edition_unknown`.
+Une édition archivée renvoie aussi `document_sha256` (SHA-256 du Markdown canonique UTF-8 normalisé en LF) et son propre chemin stable. Une édition historique sans archive authentifiée conserve son URL de configuration et aucun hash n’est inventé. Le client administratif reçoit les candidats `editions` avec leurs quatre traductions, URL et empreintes. La publication d’un nouvel identifiant absent du registre renvoie `400 legal_edition_unknown`.
 
 `document_date` est la date publique de la version courante requise (`required_document_version`),
 au format `YYYY-MM-DD` ou `null` si elle n’est pas configurée. La même métadonnée est exposée dans
@@ -279,7 +279,7 @@ Une entrée du catalogue public ou authentifié peut aussi contenir `document_sh
 Pour une édition archivée, le client doit présenter la traduction identifiée par
 `required_document_version` et `document_language`. Vérifier les octets du Markdown
 contre l’empreinte annoncée par le catalogue. Une version historique sans empreinte
-garde son URL. Voir le [parcours de lecture Flutter](mobile-transition.md#lire-le-texte-proposé).
+garde son URL. Voir le [parcours de lecture mobile](mobile-transition.md#lire-le-texte-proposé).
 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
@@ -526,7 +526,7 @@ Un jeton déjà lié à un autre compte est refusé avec `409 device_token_confl
 
 Un compte peut enregistrer jusqu’à trois appareils. Une inscription qui dépasserait ce plafond renvoie `409 device_limit_reached`. Les appareils dont la session a expiré ou a été révoquée sont purgés lors d’une inscription réussie. Une liaison historique peut avoir `session_id: null` et compte dans le plafond. Le listage renvoie au plus trois appareils, classés par dernier usage connu. Chaque notification crée au plus trois livraisons, en privilégiant les appareils éligibles les plus récemment utilisés.
 
-Après suppression des espaces en bordure, le jeton doit faire entre 20 et 2 048 octets et la version de l’app au plus 50 octets. Les caractères de contrôle sont refusés. Une valeur invalide renvoie `400 invalid_device_payload`.
+Après suppression des espaces en bordure, le jeton doit faire entre 20 et 2 048 octets et la version du client au plus 50 octets. Les caractères de contrôle sont refusés. Une valeur invalide renvoie `400 invalid_device_payload`.
 
 Les préférences exigent une session mobile avec onboarding terminé. Les sourdines ne sont accessibles
 qu’au participant demandeur, pour un match ouvert et non expiré, sans blocage entre comptes actifs.
@@ -575,7 +575,7 @@ Les deux routes mobiles de vérification ont un délai de réponse de 12 seconde
 Autres erreurs : `503 store_unavailable`, `422 invalid_store_purchase`, `409 subscription_already_active`.
 Voir [achats stores](../features/store-billing.md) pour les états, acquittements, restauration et notifications.
 
-<a id="gestion-des-donnees-depuis-le-site"></a>
+<a id="gestion-des-donnees-web"></a>
 
 ### Gestion des données par session web
 
@@ -746,7 +746,7 @@ Toutes les routes suivantes exigent la session admin. Expiration inactive de 30 
 | Méthode | Route | Entrée → résultat |
 | --- | --- | --- |
 | GET | `/api/admin/auth/session` | Vérification passive sans renouvellement. |
-| POST | `/api/admin/auth/session/activity` | Sans corps, même réponse 200. Renouvelle uniquement l’inactivité sur interaction humaine. [Contrat dashboard](admin-permissions.md). |
+| POST | `/api/admin/auth/session/activity` | Sans corps, même réponse 200. Renouvelle uniquement l’inactivité sur interaction humaine. [Contrat administratif](admin-permissions.md). |
 | GET | `/api/admin/auth/monitoring` | **Superadmin** ; contrôle du proxy → `204` avec `X-Histae-Monitoring-User`. Exige `X-Forwarded-Method` et `X-Forwarded-Uri` sous `/monitoring/grafana/` ou `/monitoring/prometheus/`. Tout autre préfixe renvoie `400 invalid_monitoring_request`. Toute Origin fournie doit être exacte ; obligatoire pour une méthode transférée non sûre. |
 | GET | `/api/admin/me` | `200 { user_id, role }`, alias métier ; préférer la route session. |
 | POST | `/api/admin/auth/logout` | Aucun corps → `204`, expire aussi le cookie. |
@@ -766,7 +766,7 @@ Erreurs : `invalid_admin_auth_request`, `invalid_or_expired_admin_bootstrap`, `i
 
 ### Édition et lecture des textes juridiques
 
-Le site et le mobile lisent `GET /api/public/legal?slug=terms-of-use&language=fr`.
+Les clients lisent `GET /api/public/legal?slug=terms-of-use&language=fr`.
 Ajouter `version=ed-…` pour figer l'édition. Le serveur renvoie uniquement
 `slug`, `language`, `version`, `markdown` et le `sha256` hexadécimal des octets UTF-8.
 Une édition absente renvoie 404. La liste de consentement reste disponible via
@@ -990,7 +990,7 @@ métadonnées techniques, diagnostics et état outbox uniquement ; aucune image 
 `POST /api/admin/photo-reconciliation/:id/retry` place la photo en `deleting` et programme/reprogramme
 `photo.delete`. Il supprime l’éventuel fichier d’un envoi abandonné ou reprend une suppression ; il ne
 relance pas la conversion synchrone. Pour un envoi abandonné, la photo actuelle du profil est conservée
-et l’utilisateur doit renvoyer sa photo depuis l’app. L’action est auditée avec le motif de l’admin ou
+et l’utilisateur doit renvoyer sa photo depuis le client mobile. L’action est auditée avec le motif de l’admin ou
 le motif automatique du superadmin. Une photo prête ou un traitement récent refuse la relance :
 `409 photo_reconciliation_not_allowed` ; worker actif : `409 photo_reconciliation_in_progress` ;
 photo absente : `404 photo_not_found`.

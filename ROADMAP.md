@@ -7,10 +7,26 @@ les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2
 et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
 
-## Intégrité PostgreSQL 017 — 1er janvier 2027
+## Déploiement autonome de l’API — 1er janvier 2027
 
-- [x] **P1** — La [migration 017](db/017_integrity.sql) contrôle les participants des matchs
-  et les propriétaires des contenus, envois et abonnements boutique. Elle conserve les
+- [x] Le [socle PostgreSQL](docs/database/database.md) tient dans huit fichiers. Une installation
+  neuve crée 77 tables applicatives. Sur un schéma 017 valide, le premier passage retire
+  l’ancien registre reconnu. Pour une base 016, suivre la [procédure préalable](docs/database/adoption.md#installations-antérieures).
+- [x] Le [script de production](scripts/deploy-production.sh) interrompt le déploiement
+  si les contrôles d’intégrité échouent. Les outils de charge et de purge ont été retirés.
+  La CI vérifie les contrats, les langues et les identifiants juridiques dans ce dépôt.
+- [x] Sur Debian 13, PostgreSQL 18.7 et PostGIS 3.7.0 isolés, installation neuve,
+  restauration d’une archive fictive, reprise des trois historiques 017, rejet d’un registre
+  altéré, contrôle des droits et stabilité du second passage. Les 18 scénarios de déploiement
+  simulé et les six tests du vérificateur de paiements sous Node.js 22.22.1 passent.
+- [x] Sous Rust 1.100.0 sur Debian 13, formatage, compilation toutes cibles avec et sans
+  fonctionnalités par défaut, Clippy strict, 353 tests unitaires et de contrat et trois suites
+  PostgreSQL ciblées réussis. La pile Docker complète reste à vérifier en recette.
+
+## Historique de l’intégrité PostgreSQL 017 — 1er janvier 2027
+
+- [x] **P1** — La mise à niveau 017 contrôlait les participants des matchs
+  et les propriétaires des contenus, envois et abonnements boutique. Elle conservait les
   historiques d’effacement et les deux formats du registre 016.
 - [x] **P2** — Coordonnées appariées et bornées, contrôle de fraîcheur et empreintes des
   fonctions hors extensions. [Audit des index](docs/database/sql-performance.md#évaluer-les-index-candidats)
@@ -22,18 +38,18 @@ Aucun déploiement ni test sur des services de production.
   d’une présence invalide et d’un expéditeur étranger au match. Les 331 tests unitaires
   et de contrat et les 88 tests d’intégration PostgreSQL ciblés passent, ainsi que le
   formatage, les deux compilations de contrôle et Clippy.
-- [x] Le 1er janvier 2027 sur Debian 13, [script de production 017](scripts/migrate-production-017.sh)
+- [x] Le 1er janvier 2027 sur Debian 13, script de production 017 historique
   vérifié sur 20 scénarios simulés. Configuration avec et sans supervision validée avec
   Docker Compose 5.8.1 et des valeurs fictives. Aucun déploiement réel.
-- [ ] **Livraison** — [Contrôler la copie 016 et planifier les verrous](docs/database/adoption.md#préparer-la-migration-017).
+- [ ] **Livraison** — [Contrôler la copie et planifier le déploiement](docs/database/adoption.md).
   Mesurer les quatre index candidats sur une charge représentative avant toute suppression.
 
 ## Consolidation PostgreSQL — 1er janvier 2027
 
-- [x] [Socle 016](docs/database/database.md) regroupé par type d’objet. Le [migrateur](src/infra/migrations.rs)
-  conserve les empreintes historiques et inscrit une seule ligne sur base neuve.
+- [x] Socle 016 regroupé par type d’objet. À cette étape, le migrateur
+  conservait les empreintes historiques et inscrivait une seule ligne sur base neuve.
 - [x] [Catalogue juridique initial](db/005_legal_seed.json) renuméroté en 005 sans changement
-  de contenu. Langues et identifiants vérifiés avec la configuration locale du site sous Debian 13.
+  de contenu. Langues et identifiants vérifiés sous Debian 13.
 - [x] Sur Debian 13, PostgreSQL 18.7 et PostGIS 3.7.0 isolés, les exports `pg_dump --schema-only`
   avec la même clé de restriction sont identiques avant et après consolidation. Restauration
   des deux formats de registre et deuxième passage vérifiés. Les rôles applicatifs et les suites
@@ -251,9 +267,9 @@ d’alerte, les contrats HTTP et le schéma PostgreSQL restent inchangés.
 ## Supervision simplifiée — 30 décembre 2026
 
 - [x] La pile garde Prometheus et Grafana. Le service de livraison externe, sa configuration, son volume déclaré, le relais de test, son panneau et son alerte ont été retirés. Les alertes restent consultables dans Prometheus. Les plafonds mémoire cumulés des deux services sont de 1,25 Gio.
-- [x] Le [contrôle du proxy](docs/api/admin-permissions.md), Caddy, les scripts de déploiement et le dashboard se limitent aux deux outils. Les 170 routes HTTP sont conservées.
-- [x] **Local sur Debian 13.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut et Clippy strict sur toutes les cibles. 291 tests de bibliothèque, 17 tests de contrat HTTP et 3 tests d’inventaire. Quatre configurations Prometheus, 29 règles, 17 expressions Grafana, découverte de trois répliques fictives, quatre tests Valkey et un test RustFS. Caddy valide sa configuration. Les cinq configurations Compose et les 18 tests de déploiement simulé passent. Sur une copie locale du dashboard avec Node.js 22.22.1, TypeScript, ESLint, build et 257 tests Vitest réussissent.
-- [ ] **Lors de la livraison.** Mettre à jour ensemble l’API, le dashboard, le proxy et les scripts. Vérifier les conteneurs orphelins de l’ancienne pile. Les ressources déjà déployées et les volumes existants n’ont pas été modifiés.
+- [x] Le [contrôle du proxy](docs/api/admin-permissions.md), Caddy, les scripts de déploiement et le client administratif se limitent aux deux outils. Les 170 routes HTTP sont conservées.
+- [x] **Local sur Debian 13.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut et Clippy strict sur toutes les cibles. 291 tests de bibliothèque, 17 tests de contrat HTTP et 3 tests d’inventaire. Quatre configurations Prometheus, 29 règles, 17 expressions Grafana, découverte de trois répliques fictives, quatre tests Valkey et un test RustFS. Caddy valide sa configuration. Les cinq configurations Compose et les 18 tests de déploiement simulé passent.
+- [ ] **Lors de la livraison.** Mettre à jour ensemble l’API, le client administratif, le proxy et les scripts. Vérifier les conteneurs orphelins de l’ancienne pile. Les ressources déjà déployées et les volumes existants n’ont pas été modifiés.
 
 ## Audit correctif STAT-21 à STAT-30 — 30 décembre 2026
 
@@ -272,14 +288,14 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 | STAT-27 | La [maintenance photo](src/media/maintenance.rs) revérifie chaque réservation avant suppression. | Reprise après six minutes, ancienne réservation refusée et une seule finalisation par objet. |
 | STAT-28 | Le [compteur des boutiques](src/billing/stores/administration/sources.sql) exclut les abonnements remplacés. | Modifier l’acquittement de l’ancien achat Google Play ne change plus le total. |
 | STAT-29 | Un [refus push](src/notifications/push.rs) invalide seulement le jeton utilisé pour cet envoi. | Deux refus du premier jeton autour d’un renouvellement, sans troisième authentification. |
-| STAT-30 | Le [proxy](../histae-reverse-proxy/Caddyfile) laisse le dashboard servir la page Supervision et contrôle les accès aux outils. | Page avec ou sans barre finale, redirections 308, accès selon le rôle et supervision coupée. |
+| STAT-30 | Le proxy laisse le client administratif servir la page Supervision et contrôle les accès aux outils. | Page avec ou sans barre finale, redirections 308, accès selon le rôle et supervision coupée. |
 
 ### Vérifications locales du 30 décembre 2026
 
 - [x] **Debian 13, Rust 1.100.0.** Formatage, compilation toutes cibles avec et sans fonctionnalités par défaut, Clippy général et strict. 441 tests Rust réussis, aucun ignoré.
 - [x] **PostgreSQL 18.7 et PostGIS 3.7.** 125 tests sur base neuve, dont les 170 routes et le budget de trois API. Sur le socle historique peuplé, 24 tests ciblés de découverte, maintenance, boutiques, outbox et photos. [Guide des tests](tests/README.md#postgresql-isolé).
 - [x] **Migration 015.** Création, mise à niveau, second passage, recréation de schéma et séparation des rôles. Restauration d’une sauvegarde fictive avec `verify-migration-copy.sh --fixture`, 69 tables contrôlées et registre stable.
-- [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. [Test Caddy](../histae-reverse-proxy/tests/monitoring.sh) sans réseau externe avec dashboard, autorisation et outils simulés.
+- [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. Test Caddy sans réseau externe avec interface, autorisation et outils simulés.
 - [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 017](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
 
 ## Audit correctif STAT-11 à STAT-20
@@ -326,7 +342,6 @@ les tests et les limites pour chaque constat. « Validé » correspond au périm
 | --- | --- | --- |
 | STAT-01 | CORRIGÉ ET VALIDÉ | Séparation du p95 HTTP, de l’ouverture des flux et de leur durée. Règles et panneaux mis à jour. |
 | STAT-02 | CORRIGÉ ET VALIDÉ | Fin serveur, annulation, expiration et erreur distinguées. Le journal d’accès et le statut HTTP restent indépendants de la réception. |
-| STAT-03 | FAUX POSITIF | Les trois dépôts clients sont publics au 29 décembre. Contrôle des SHA après récupération. [Procédure GitHub App](docs/deployment/integration.md#accès-aux-contrats-interprojets) si leur visibilité change. |
 | STAT-04 | CORRIGÉ ET VALIDÉ | 22 déclarations dans 3 workflows, 7 actions épinglées à des commits officiels vérifiés. Actionlint réussi. |
 | STAT-05 | CORRIGÉ ET VALIDÉ | Préparation autonome et assistée bornée à 45 s par défaut. Téléchargement séparé. Annulation et retour de la connexion vérifiés. |
 | STAT-06 | CORRIGÉ ET VALIDÉ | [Trois API](#budget-postgresql-pour-trois-api) dans le budget PostgreSQL. Pic mesuré de 85 connexions sur 97 ordinaires. |
@@ -340,17 +355,15 @@ les tests et les limites pour chaque constat. « Validé » correspond au périm
 - [x] **Local, Debian 13 et Rust 1.100.0.** Formatage, compilation avec et sans fonctionnalités par défaut, Clippy général et strict, 439 tests Rust et RustSec sur 343 dépendances. Les 3 tests d’inventaire passent après actualisation de Postman FR/EN.
 - [x] **Services jetables.** 123 tests PostgreSQL/PostGIS, dont l’assemblage des 170 routes. Vérification additionnelle de la mise à niveau géographique, séparation des rôles et deux restaurations fictives jusqu’à 013. Quatre tests Valkey et un RustFS réussis.
 - [x] **Supervision locale.** Compose, Prometheus, alertes et requêtes Grafana validés sur cette révision.
-- [x] **Clients sur copies temporaires.** Profils, six slugs et quatre langues concordants. 56 tests Flutter, 33 Vitest, 10 Chromium dashboard avec authentificateur virtuel, génération du site et 6 Chromium site avec réponses simulées.
-- [x] **CI hébergée de départ uniquement.** GitHub confirme les cinq runs réussis de l’API `f8949e62`, de l’app `e43d064c`, du dashboard `525de69f` et du site `e8e1cfed`. Voir les [SHA complets et numéros de runs](docs/development/audit-stat.md#ci-hébergée).
 
 ### Validations restantes
 
-Les [douze validations historiques](docs/development/audit-stat.md#les-douze-validations-historiques)
+Les [validations historiques](docs/development/audit-stat.md#validations-historiques)
 sont réexaminées individuellement avec leurs prérequis, commandes et critères de réussite.
 
 - [ ] **Technique en recette.** Utiliser une sauvegarde représentative anonymisée, contrôler les preuves de consentement et les éditions archivées via le proxy, puis mesurer les verrous, la charge multiréplique et le débit des prérequêtes CORS.
-- [ ] **Livraison et staging.** Après autorisation de publication, obtenir une CI verte du nouveau SHA et du workflow inter-dépôts. Relier les clients à la même base de recette pour les inscriptions, retraits, changements d’édition, rotations et sessions WebAuthn.
-- [ ] **Appareils et prestataires.** Vérifier les passkeys physiques, la reconnexion SSE sur appareils Flutter et le cycle des achats avec Apple Sandbox et le canal de test Google Play.
+- [ ] **Livraison et staging.** Après autorisation de publication, obtenir une CI verte du nouveau SHA. Relier les clients à la même base de recette pour les inscriptions, retraits, changements d’édition, rotations et sessions WebAuthn.
+- [ ] **Appareils et prestataires.** Vérifier les passkeys physiques, la reconnexion SSE sur appareils mobiles et le cycle des achats avec Apple Sandbox et le canal de test Google Play.
 - [ ] **Produit et validation humaine.** Faire approuver les textes et procédures, décider de l’inclusion du WebP et valider sa conservation sur les clients distribués.
 - [ ] **Suivi des incidents.** Organiser la consultation des alertes et tester la perte de l’hôte de recette depuis une infrastructure indépendante.
 
@@ -367,14 +380,12 @@ Les résultats ci-dessous décrivent les lots précédents sur leurs révisions 
 ### Corrections et ajouts proposés
 
 - [x] **Renforcer les contrôles HTTP communs.** Le 29 décembre, harmonisation du traitement des en-têtes répétés pour les autorisations, les sessions, l’origine, la supervision, les clés d’idempotence et les identifiants de requête. Les prérequêtes CORS reçoivent aussi les protections du navigateur. Le [rapport des 170 routes](docs/api/route-checks.md#résultats-et-corrections-du-29-décembre-2026) détaille les huit constats, les corrections et leurs limites.
-- [x] **Aligner les versions de Flutter.** Le [workflow interprojets](.github/workflows/release-contracts.yml) et la CI mobile utilisent Flutter 3.50.4. Le contrat partagé passe avec `flutter pub get --enforce-lockfile`.
-- [x] **Couvrir les pages vides de bout en bout.** Le 29 décembre, un essai local Flutter–Axum a confirmé la reprise après deux pages vides et 798 décisions simulées, puis l’affichage unique du profil restant. Le [workflow](tests/README.md#pages-vides-et-rotation-des-clés) vérifie séparément la pagination Rust et la reprise après trois pages vides dans l’app.
 
 ### Tests des lots précédents
 
 - [x] **Routeur assemblé sur base jetable.** Le 29 décembre, les 170 opérations sur 138 chemins ont fourni les réponses attendues sans session. Les contrôles couvrent aussi les 73 réponses `HEAD`, les listes `Allow`, les 36 mutations admin sous session avec origine répétée, les 23 exigences d’authentification récente et les 14 accès réservés au superadmin. Le [lanceur PostgreSQL](tests/README.md#postgresql-isolé) inclut désormais cette vérification.
 - [x] **Régression locale du 29 décembre.** Sur Debian 13, 434 tests Rust, 122 tests sur PostgreSQL/PostGIS isolé, 4 sur Valkey et 1 sur RustFS ont réussi. Formatage, compilation avec et sans fonctionnalités par défaut et Clippy passent. Aucun appel à la production.
-- [x] **Contrat HTTP.** Les 51 tests de `route_inventory`, `http_contract`, `profiles_contract` et `discovery_contract` passent. La saturation des 256 requêtes ou des huit traitements photo renvoie `503` avec `Retry-After`. Les places redeviennent disponibles après expiration ou annulation. Le test Flutter s’exécute séparément.
+- [x] **Contrat HTTP.** Les 51 tests de `route_inventory`, `http_contract`, `profiles_contract` et `discovery_contract` passent. La saturation des 256 requêtes ou des huit traitements photo renvoie `503` avec `Retry-After`. Les places redeviennent disponibles après expiration ou annulation.
 - [x] **Services isolés.** Les [suites](tests/README.md) passent avec PostgreSQL/PostGIS, Valkey et RustFS jetables. Découverte (12), revue Google Play (11), Valkey (4), codec (6) et S3 (1). Un seul des deux usages concurrents du challenge aboutit, le rejeu échoue et le compteur Valkey repart à un après expiration.
 - [x] **Plusieurs répliques en local.** Des routeurs Axum indépendants reprennent le même curseur avec la [clé de découverte partagée](docs/deployment/production-secrets.md#clé-des-curseurs). Après rotation JWT, un jeton renouvelé permet de poursuivre. Seule la rotation de la clé de découverte entraîne `400 invalid_cursor`.
 - [x] **Livraison coordonnée en local.** Les étapes de contrôle du workflow ont été reproduites sur les révisions ci-dessous. Les exemples de profils, les six slugs et les quatre langues concordent. Les suites `profiles_postgres` et `outbox_postgres` passent sur base migrée, y compris les six fiches, les quatre consentements, la lecture d’une archive après publication et la 404 d’une édition inconnue.
@@ -384,6 +395,3 @@ Les résultats ci-dessous décrivent les lots précédents sur leurs révisions 
 | Projet | Révision locale | Vérifications |
 | --- | --- | --- |
 | API Rust | `1390d5287d916cd6cb6259063ddbe96c3f2f5594` avec les changements de ce lot | Rust 1.100.0, formatage, compilation avec et sans fonctionnalités par défaut, Clippy, 286 tests unitaires, contrats et intégrations ci-dessus |
-| App | `e43d064c917f9e3b9fea8792f9d34062f05090f7` | Flutter 3.50.4, 56 tests du contrat, de la découverte, des consentements et du lecteur juridique, plus le test Flutter–Axum |
-| Dashboard | `8db67ef6842310db945bc4dfcf67ec53230907a7` | Node 24, pnpm 12.11.2, 33 tests Vitest du contrat et des fiches légales |
-| Site | `1674b87709cbac37900709e19b0ea326d4f0a097` | Node 24, pnpm 12.10.1, export local et quatre tests Chromium du lecteur avec réponses simulées |

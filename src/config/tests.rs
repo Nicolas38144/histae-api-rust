@@ -246,7 +246,7 @@ fn https_admin_origins_use_host_secure_cookies_in_development_and_test() {
     for environment in ["development", "test"] {
         let config = AppConfig::from_source(&base(&[
             ("ENV", environment),
-            ("ADMIN_WEBAUTHN_ORIGIN", "https://dashboard.histae.test"),
+            ("ADMIN_WEBAUTHN_ORIGIN", "https://admin.example.test"),
         ]))
         .expect("valid HTTPS admin configuration");
         assert!(config.admin_auth.secure_cookie);

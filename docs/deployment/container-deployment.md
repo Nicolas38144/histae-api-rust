@@ -9,7 +9,6 @@ Ce guide détaille les fichiers Compose, les prérequis réseau et la reprise de
 | Dev + `compose.proxy.yaml` | Développement avec proxy déjà raccordé aux réseaux externes edge et monitoring. |
 | `compose.yaml` + `compose.production.yaml` | Production. Réseaux externes backend et edge, stockage et dépendances TLS, aucun port hôte publié. |
 | Production + `compose.production-observability.yaml` | Production avec listener métriques privé et outils intégrés. |
-| Dev + `compose.load-test.yaml` | Instance temporaire et Valkey séparé pour [la charge de test](../testing/load-testing.md). |
 
 Compose utilise `.env` pour l’interpolation. Les valeurs réellement injectées par service sont
 décrites dans [Configuration](../development/configuration.md#chargement-et-priorité).
@@ -119,10 +118,13 @@ avant d’ouvrir les envois OTP, puis configurer [les jobs périodiques](../oper
 
 ## Mise à jour et reprise
 
+Pour une pile mono-hôte existante, utiliser le [script de production](../database/adoption.md#script-de-production)
+après avoir vérifié [la version de départ](../database/adoption.md#installations-antérieures).
+Pour une mise à jour manuelle, suivre les étapes ci-dessous.
+
 1. Identifier la version, vérifier la [compatibilité du schéma](../database/database.md#base-existante)
-   et sauvegarder PostgreSQL et les objets privés. Suivre la [recette sur copie](../database/adoption.md#recette-puis-livraison).
-   En cas de refus, arrêter la livraison et préparer une migration additionnelle.
-   Conserver les migrations publiées et leurs empreintes.
+   et sauvegarder PostgreSQL et les objets privés. Suivre la [recette sur copie](../database/adoption.md#répétition-locale-sur-une-sauvegarde-existante).
+   En cas de refus, vérifier la procédure de reprise de la version de départ.
 2. Construire ou charger les images de cette livraison. Suspendre les jobs périodiques pendant la
    mise à jour et éviter de faire tourner ensemble des workers de versions incompatibles.
 3. Exécuter `config --quiet`, relancer la pile avec les manifests de l’environnement et vérifier
@@ -139,8 +141,8 @@ livraison réelle avant de s’appuyer sur les données ou fournisseurs de produ
 
 Pour une base existante, [vérifier la version de départ](../database/legal-catalog.md)
 avant le déploiement. À partir de 012, les éditions et leurs traductions se gèrent
-dans le dashboard. L’écran des six fiches dépend des lectures ajoutées en 013.
-Terminer la [mise à niveau du schéma](../database/database.md#base-existante) avant de le déployer.
+via les routes administratives.
+Terminer la [mise à niveau du schéma](../database/database.md#base-existante) avant toute publication.
 Un redéploiement ne nécessite aucune republication.
 
 ## Renommer le service Compose en Valkey
@@ -208,4 +210,4 @@ de test. Après un OTP `202`, vérifier le traitement par le worker et le retour
 Pour Apple et Google Play, inclure achat, restauration et notification authentifiée.
 Vérifier aussi les timers, la réception des alertes et la sauvegarde hors hôte.
 Pour une nouvelle capacité annoncée, mesurer débit, latences par route, erreurs, ressources
-et retards de traitement avec [les scénarios k6](../testing/load-testing.md).
+et retards de traitement avec [la procédure de mesure](../testing/load-testing.md).

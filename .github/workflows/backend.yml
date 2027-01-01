@@ -33,8 +33,16 @@ jobs:
           if git ls-files | grep -E '(^|/)(\.env|\.secrets/|.*\.(key|pem)$)'; then exit 1; fi
           if git grep -IlE '^-{5}BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-{5}'; then exit 1; fi
 
-      - name: Simulate the production migration and failure paths
-        run: bash tests/migrate-production-017.sh
+      - name: Check legal document slugs and languages
+        run: |
+          jq -e '
+            (map(.slug) | sort) == ["acceptable-use-policy", "law-enforcement-policy",
+              "location-consent", "privacy-policy", "sensitive-data-consent", "terms-of-use"]
+            and all(.[]; (.translations | keys) == ["en", "es", "fr", "it"])
+          ' db/005_legal_seed.json >/dev/null
+
+      - name: Simulate production deployment and failure paths
+        run: bash tests/deploy-production.sh
 
   quality:
     needs: preflight

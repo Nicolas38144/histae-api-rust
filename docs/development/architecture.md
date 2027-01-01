@@ -33,7 +33,7 @@ transactions qu’ils exécutent.
 SQLx associe les colonnes PostgreSQL `DATE` à `time::Date` et les colonnes `TIMESTAMPTZ`
 à `time::OffsetDateTime`. Conserver les dates civiles sans fuseau, notamment les dates
 de naissance. Normaliser les instants en UTC à la lecture. Les crédits changent de semaine
-le lundi à 00 h UTC. Les périodes financières du dashboard restent calculées par PostgreSQL
+le lundi à 00 h UTC. Les périodes financières de l’interface d’administration restent calculées par PostgreSQL
 dans le fuseau `Europe/Paris`.
 
 Les [conversions partagées](../../src/shared/datetime.rs) préservent les formats des

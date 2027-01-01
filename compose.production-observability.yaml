@@ -1,4 +1,4 @@
-# Add to compose.yaml + compose.production.yaml for supervision through the dashboard.
+# Add to compose.yaml + compose.production.yaml for supervision through the configured administration origin.
 # The reverse proxy creates histae-monitoring first. No monitoring host ports are published.
 services:
   api:

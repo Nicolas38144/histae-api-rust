@@ -1,6 +1,6 @@
 # Documentation Histae API
 
-[Accueil](../README.md) · [Intégration des quatre projets](deployment/integration.md) · [Diagnostic](operations/operations.md#diagnostiquer-une-indisponibilité)
+[Accueil](../README.md) · [Intégration de l’API](deployment/integration.md) · [Diagnostic](operations/operations.md#diagnostiquer-une-indisponibilité)
 
 Les commandes partent de la racine de `histae-api-rust`, sauf mention contraire.
 Utiliser une cible isolée pour les essais qui écrivent des données.
@@ -21,11 +21,11 @@ Utiliser une cible isolée pour les essais qui écrivent des données.
 - [Contrat HTTP](api/http-contract.md) pour les entrées, les réponses et le traitement des erreurs.
 - [Vérification des 170 routes](api/route-checks.md) pour les accès, les statuts attendus et les contrôles locaux.
 - [Collections Postman](../postman/README.md) pour tester les routes en français ou en anglais.
-- [Flutter](api/mobile-transition.md), [langues](api/internationalization.md) et [rotation des sessions](features/refresh-recovery.md)
+- [Client mobile](api/mobile-transition.md), [langues](api/internationalization.md) et [rotation des sessions](features/refresh-recovery.md)
   pour gérer les décisions, une reconnexion et les changements de version.
 - [Administration et WebAuthn](features/administration.md) et [droits par route](api/admin-permissions.md)
-  pour les écrans du dashboard.
-- [Lecture des textes](api/http-contract.md#édition-et-lecture-des-textes-juridiques) pour le site et le mobile.
+  pour les opérations administratives.
+- [Lecture des textes](api/http-contract.md#édition-et-lecture-des-textes-juridiques) par les clients HTTP.
   Le [catalogue](database/legal-catalog.md) explique la différence entre les éditions et les décisions.
 
 ## Fonctionnalités et fournisseurs

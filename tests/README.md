@@ -5,7 +5,7 @@
 Exécuter les commandes depuis la racine du dépôt. Utiliser des données fictives et une cible de
 développement isolée. Les suites d’intégration modifient des données ; ne pas les diriger vers la production.
 
-## Contrats partagés par les quatre projets
+## Contrats HTTP de l’API
 
 ```bash
 cargo test --locked --test route_inventory --test http_contract --test profiles_contract --test discovery_contract
@@ -13,9 +13,7 @@ cargo test --locked --test route_inventory --test http_contract --test profiles_
 
 Cette commande vérifie dans le dépôt API les routes Axum, la documentation HTTP, les deux
 [collections Postman](../postman/README.md) et les réponses des routes de profil.
-Le [workflow de livraison](../.github/workflows/release-contracts.yml) compare aussi les exemples
-JSON partagés avec Flutter et le dashboard, ainsi que les documents et langues du site avec
-le [catalogue juridique initial](../db/005_legal_seed.json).
+Les [exemples de profils](contract/shared-profiles.json) sont autonomes. La CI vérifie aussi le [catalogue initial](../db/005_legal_seed.json).
 
 ### Pages vides et rotation des clés
 
@@ -26,26 +24,8 @@ dans PostgreSQL seraient filtrées dès la sélection. Les deux pages vides avan
 de 399 profils. La troisième contient le seul profil éligible. Un JWT renouvelé après rotation
 permet la reprise. Seul le remplacement de la clé dédiée produit `400 invalid_cursor`.
 
-Le workflow exécute séparément les tests Rust de l’API et les tests existants de l’app.
-Avec trois pages vides simulées, l’app attend une actualisation, reprend au dernier curseur
-et affiche le profil une seule fois. Pour vérifier le client avec Flutter 3.50.4 depuis la
-racine de l’API, utiliser une copie temporaire du dépôt voisin afin de préserver son `.env`.
-
-```bash
-(
-  set -euo pipefail
-  app=$(mktemp -d)
-  trap 'rm -rf -- "$app"' EXIT
-  git -C ../histae-app archive HEAD | tar -x -C "$app"
-  printf 'APP_ENV=staging\nAPI_BASE_URL=https://api.example.invalid\n' > "$app/.env"
-  cd "$app"
-  flutter pub get --enforce-lockfile
-  flutter test --no-pub test/shared_contract_test.dart test/discovery_test.dart
-)
-```
-
 Pour les documents légaux, compléter par les scénarios [PostgreSQL isolés](#postgresql-isolé)
-de [tests/outbox_postgres/legal.rs](outbox_postgres/legal.rs) et la [recette des clients](../docs/deployment/integration.md#vérifier-la-livraison).
+de [tests/outbox_postgres/legal.rs](outbox_postgres/legal.rs) et la [recette HTTP](../docs/deployment/integration.md#vérifier-la-livraison).
 
 ## Suites
 
@@ -178,7 +158,7 @@ définitif de trois invalidations, la reprise SSE et la publication concurrente
 des éditions. Les erreurs de registre et de publication simulées sont attendues.
 Le lanceur ne publie l’édition de localisation fictive que pour la suite
 `localization_postgres`. Suivre [la répétition sur archive](../docs/database/adoption.md)
-pour les modes `--fixture` (socle consolidé) et `--fixture-v16` (registre historique complet).
+avec `--fixture` ou une archive 017 sur une instance isolée.
 
 Pour les privilèges des rôles, suivre [Rôles PostgreSQL](../docs/database/postgres-roles.md#verifier-la-separation).
 
@@ -231,7 +211,7 @@ toutes les cibles, puis analyse tout le fichier `Cargo.lock` sans exclure d’av
 | Numéros publics et exceptions | `phone_blocklist_postgres` | [Politique SMS](../docs/features/phone-blocklist.md) |
 | Sessions et reprise de refresh | `mobile_auth_contract`, `mobile_identity` | [Reprise des sessions](../docs/features/refresh-recovery.md) |
 | Identité et permissions admin | `route_inventory`, `moderation_postgres`, `administration_reports_postgres`, `outbox_postgres` | [Matrice et session](../docs/api/admin-permissions.md) |
-| Publication légale | `profiles_contract`, `outbox_postgres` (deux instances HTTP, WebAuthn), `postgres_roles.sql`, `verify-migration-copy.sh --fixture-v16` | [Migration et publication](../docs/database/adoption.md) |
+| Publication légale | `profiles_contract`, `outbox_postgres` (deux instances HTTP, WebAuthn), `postgres_roles.sql`, `verify-migration-copy.sh --fixture` | [Migration et publication](../docs/database/adoption.md) |
 | Profil, consentements et langues | `profiles_contract`, `profiles_postgres`, `localization_postgres` | [Internationalisation](../docs/api/internationalization.md) |
 | Feed, pause et exclusions | `discovery_contract`, `discovery_postgres` | [Contrat HTTP](../docs/api/http-contract.md#decouverte-matchs-et-messages) |
 | Matchs, messages et crédits | `matches_contract`, `matches_postgres`, `matches_inactivity_postgres` | [Continuations](../docs/features/continuation-and-rewards.md) |
@@ -243,11 +223,11 @@ toutes les cibles, puis analyse tout le fichier `Cargo.lock` sans exclure d’av
 
 <a id="mode-pause"></a>
 
-### Simuler la migration de production 017
+### Simuler le déploiement de production
 
-`bash tests/migrate-production-017.sh` exécute le script avec des doublures Docker et
+`bash tests/deploy-production.sh` exécute le script avec des doublures Docker et
 systemd dans un répertoire temporaire, sans accès à la production. Il vérifie l’ordre
-des opérations, les deux registres 016, le contrôle seul, le second passage et les
+des opérations, le refus des schémas incomplets, le contrôle seul, le second passage et les
 arrêts sur erreur avant et après la coupure. La CI lance ce test dans `preflight`.
 Pour vérifier le SQL réel, utiliser aussi la [répétition isolée](../docs/database/adoption.md#répétition-locale-sur-une-sauvegarde-existante).
 
@@ -265,7 +245,7 @@ cargo test --locked --test route_inventory --test profiles_contract --test disco
 
 Le lanceur exécute [postgres_integrity.sql](postgres_integrity.sql) avec `histae_app` dans une transaction annulée.
 Il vérifie les participants, les propriétaires, la suppression d’une photo, l’anonymisation et les bornes des coordonnées.
-La [procédure de restauration](../docs/database/adoption.md) vérifie les deux formats 016 vers 017,
+La [procédure de restauration](../docs/database/adoption.md) vérifie le schéma,
 les preuves, les modes de compatibilité et le second passage du migrateur.
 
 ### Vérifier la pause de découverte

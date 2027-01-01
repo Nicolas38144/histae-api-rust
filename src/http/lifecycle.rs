@@ -24,7 +24,7 @@ use super::rate_limit::RateLimiter;
 const MAX_ACTIVE_REQUESTS: usize = 256;
 const MAX_ACTIVE_CALLBACKS_PER_STORE: usize = 6;
 const MAX_ACTIVE_OTHER_CALLBACKS: usize = 12;
-// Flutter allows 15 seconds for the entire request, including the network.
+// The HTTP client allows 15 seconds for the entire request, including the network.
 const MOBILE_WRITE_TIMEOUT: Duration = Duration::from_secs(12);
 
 #[derive(Clone)]

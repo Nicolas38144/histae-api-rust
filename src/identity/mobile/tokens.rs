@@ -14,8 +14,14 @@ use crate::config::JwtConfig;
 use crate::infra::crypto::sha256_hex;
 use crate::shared::clock::{Clock, SystemClock};
 
-pub const ACCESS_TOKEN_ISSUER: &str = "histae-api";
-pub const ACCESS_TOKEN_AUDIENCE: &str = "histae-app";
+// Keep the deployed JWT namespace stable across repository and client renames.
+macro_rules! jwt_party {
+    ($role:literal) => {
+        concat!("histae-", $role)
+    };
+}
+pub const ACCESS_TOKEN_ISSUER: &str = jwt_party!("api");
+pub const ACCESS_TOKEN_AUDIENCE: &str = jwt_party!("app");
 pub const ACCESS_TOKEN_TYPE: &str = "access";
 
 #[derive(Clone, Eq, PartialEq)]
@@ -432,7 +438,7 @@ mod tests {
             .expect("sign vector");
         let header = r#"{"typ":"JWT","alg":"HS256","kid":"primary"}"#;
         let claims = format!(
-            r#"{{"sub":"{user}","sid":"{session}","typ":"access","iat":2000000000,"exp":2000000900,"aud":"histae-app","iss":"histae-api"}}"#
+            r#"{{"sub":"{user}","sid":"{session}","typ":"access","iat":2000000000,"exp":2000000900,"aud":"{ACCESS_TOKEN_AUDIENCE}","iss":"{ACCESS_TOKEN_ISSUER}"}}"#
         );
         let signing_input = format!(
             "{}.{}",

@@ -6277,7 +6277,7 @@
       "response": []
     },
     {
-      "name": "Website account and data deletion",
+      "name": "Web account and data deletion",
       "item": [
         {
           "name": "POST /api/web/account/otp/send",
@@ -6309,7 +6309,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "⚠️ May send an SMS when UUID and phone match an active account. Exact website Origin and Idempotency-Key required. Uses its own challenge and the shared OTP limits. Reuse the same key after an uncertain response. Never creates an account.",
+            "description": "⚠️ May send an SMS when UUID and phone match an active account. Exact Origin header and Idempotency-Key required. Uses its own challenge and the shared OTP limits. Reuse the same key after an uncertain response. Never creates an account.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{targetUserId}}\",\n  \"phone_number\": \"{{phoneNumber}}\"\n}",
@@ -6359,7 +6359,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Verify the OTP for this website challenge. Sets the shared 30-minute HttpOnly cookie; never issues mobile tokens. Maximum five attempts. Use webAccountCookie for subsequent account and privacy requests.",
+            "description": "Verify the OTP for this web challenge. Sets the shared 30-minute HttpOnly cookie; never issues mobile tokens. Maximum five attempts. Use webAccountCookie for subsequent account and privacy requests.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"challenge_id\": \"{{webAccountChallengeId}}\",\n  \"phone_number\": \"{{phoneNumber}}\",\n  \"otp\": \"{{otp}}\"\n}",
@@ -6394,7 +6394,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Read the website identity without loading billing: user_id and onboarding_complete only. Website cookie required. Available without completed onboarding."
+            "description": "Read the web identity without loading billing: user_id and onboarding_complete only. Web cookie required. Available without completed onboarding."
           },
           "response": []
         },
@@ -6424,7 +6424,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Close the website session and expire its cookie. Exact Origin required."
+            "description": "Close the web session and expire its cookie. Exact Origin required."
           },
           "response": []
         },
@@ -6500,7 +6500,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "Issue a single-use token for the website account and store confirmation_token in webDeletionToken on 201."
+            "description": "Issue a single-use token for the web account and store confirmation_token in webDeletionToken on 201."
           },
           "response": [],
           "event": [
@@ -6548,7 +6548,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "⚠️ Permanently close the signed-in account using its confirmation token. Returns 202 and expires the website cookie; all sessions become invalid and resumable background erasure starts. This does not confirm completion of storage/provider cleanup. Never retry automatically after an uncertain response.",
+            "description": "⚠️ Permanently close the signed-in account using its confirmation token. Returns 202 and expires the web cookie; all sessions become invalid and resumable background erasure starts. This does not confirm completion of storage/provider cleanup. Never retry automatically after an uncertain response.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"confirmation_token\": \"{{webDeletionToken}}\"\n}",

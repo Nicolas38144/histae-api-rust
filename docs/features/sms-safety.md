@@ -54,7 +54,7 @@ n’est exigé. Les autres administrateurs ont uniquement la lecture. Les compte
 lors d’une reprise. Une réponse perdue est résolue par une lecture, sans mutation automatique.
 
 L’état manuel est partagé et survit aux redémarrages. En secours, définir `SMS_SENDING_SUSPENDED=true`
-dans le `.env` et redéployer l’API ainsi que tous les workers outbox. La configuration force l’arrêt, même si le dashboard demande
+dans le `.env` et redéployer l’API ainsi que tous les workers outbox. La configuration force l’arrêt, même si le client administratif demande
 une reprise. Remettre la variable à `false`, redéployer puis vérifier la suspension manuelle avant
 la reprise. Un redémarrage ne nécessite aucun effacement ni remise à zéro de données.
 

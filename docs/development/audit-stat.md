@@ -19,7 +19,7 @@ utilisait toutes les requêtes. Les téléchargements avaient le même problème
 par `text/event-stream` ou une pièce jointe, sauf HEAD. Le [statut admin](../../src/operations/status.rs)
 et [Prometheus](../../src/operations/prometheus.rs) utilisent le nombre de mesures ordinaires pour la
 latence. Les deux histogrammes de flux séparent ouverture et durée, avec deux types et quatre fins
-possibles. Les [règles](../../observability/prometheus/alerts.yml) et le [dashboard](../../observability/grafana/dashboards/histae-operations.json)
+possibles. Les [règles](../../observability/prometheus/alerts.yml) et le [tableau de bord Grafana](../../observability/grafana/dashboards/histae-operations.json)
 utilisent ces séries. Les [cas promtool](../../observability/prometheus/alerts.test.yml) passent avec
 une vie SSE longue, un volume ordinaire insuffisant, des annulations et un p95 réellement élevé.
 Le test Rust `stream_headers_are_counted_immediately_and_terminal_outcomes_once` vérifie les compteurs
@@ -40,22 +40,10 @@ la fin du transfert. Les tests de lecture complète, fichier tronqué, erreur, a
 lecture, nettoyage et journalisation passent dans le module et les [contrats](../../tests/privacy_rights_contract.rs).
 L’alerte sur les téléchargements exclut les annulations. Vérifier les seuils sur le trafic de recette.
 
-### STAT-03 · FAUX POSITIF
-
-Les trois dépôts clients ont répondu `visibility=public` aux requêtes anonymes de métadonnées
-GitHub le 29 décembre. Ils partagent le propriétaire de l’API. Aucun droit privé supplémentaire
-n’est nécessaire actuellement. Le [workflow](../../.github/workflows/release-contracts.yml)
-conserve la lecture seule et `persist-credentials: false`. Il vérifie désormais les quatre HEAD
-après checkout. Les comparaisons locales et actionlint passent. Aucun jeton ni secret ajouté.
-Le [plan de transition GitHub App](../deployment/integration.md#accès-aux-contrats-interprojets)
-s’applique en cas de privatisation. Le workflow manuel modifié n’a pas été exécuté sur GitHub.
-
 ### STAT-04 · CORRIGÉ ET VALIDÉ
 
-Les trois workflows utilisaient des tags majeurs mobiles. Les 22 déclarations externes de
-[backend](../../.github/workflows/backend.yml), [RustSec](../../.github/workflows/rustsec.yml)
-et [release-contracts](../../.github/workflows/release-contracts.yml) utilisent des commits complets
-avec commentaire de version. Les références ont été comparées avec `git ls-remote --tags` sur les
+Les actions de [backend](../../.github/workflows/backend.yml) et [RustSec](../../.github/workflows/rustsec.yml)
+utilisent des commits complets avec commentaire de version. Les références ont été comparées avec `git ls-remote --tags` sur les
 dépôts officiels, en résolvant les tags annotés. Aucune montée de version majeure.
 
 | Action officielle | Version résolue | Commit |
@@ -66,7 +54,6 @@ dépôts officiels, en résolvant les tags annotés. Aucune montée de version m
 | [action-setup](https://github.com/pnpm/action-setup) | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
 | [setup-buildx-action](https://github.com/docker/setup-buildx-action) | v4.4.1 | `f87e5991a6d7451dcb8d9637bfbc97413f497069` |
 | [build-push-action](https://github.com/docker/build-push-action) | v7.4.0 | `c3c9e263c25d99ce0380d002d59b67737d91b0dc` |
-| [flutter-action](https://github.com/subosito/flutter-action) | v2.24.0 | `65e5822761c45b7f5db6a348c78e39e77e3ff2dc` |
 
 Actionlint 1.7.12 valide les trois fichiers. La [configuration Dependabot](../../.github/dependabot.yml)
 garde l’écosystème `github-actions` à la racine en périodicité hebdomadaire. La prochaine proposition
@@ -79,8 +66,7 @@ ne limitait pas la somme des pages. La minuterie de remise du fichier démarrait
 Le [service](../../src/privacy/export/service.rs) borne maintenant toute la préparation des deux
 parcours. Le [paramètre](../../src/config/runtime.rs) vaut 45 s, de 1 à 50 s. Les fichiers Compose
 le transmettent à [l’API](../../src/app/api/router.rs). Caddy attend 60 s pour les en-têtes
-(`histae-reverse-proxy`, `b5fbd21e`, `Caddyfile`), Flutter deux minutes
-(`lib/core/network/api_client.dart`). Conserver de la marge pour l’admission et l’authentification.
+et le client deux minutes. Conserver de la marge pour l’admission et l’authentification.
 
 L’instantané reste en lecture seule et `REPEATABLE READ`. Le créneau suit la création du fichier
 dans la tâche bloquante. Les [tests de contrat](../../tests/privacy_rights_contract.rs) vérifient
@@ -165,20 +151,14 @@ en amont. Vérifier ces deux points sur l’infrastructure de recette.
 ### CI hébergée
 
 Métadonnées publiques de GitHub Actions consultées le 29 décembre, filtrées par `head_sha`
-et vérifiées sur le champ de chaque run. Les cinq exécutions suivantes étaient terminées
+et vérifiées sur le champ de chaque run. Les deux exécutions suivantes étaient terminées
 avec la conclusion `success`. Dans le dépôt concerné, ouvrir `Actions` ou consulter
 `gh run view ID --repo OWNER/DEPOT --json headSha,conclusion,url`.
 
 | Projet | SHA exact | Workflow et numéro de run |
 | --- | --- | --- |
 | API avant ce lot | `f8949e6249241bc332c17151eee928b5f8c87198` | `backend.yml` 52568782387 et `rustsec.yml` 52568782380 |
-| App | `e43d064c917f9e3b9fea8792f9d34062f05090f7` | `mobile.yml` 52434279362 |
-| Dashboard | `525de69ff737f75825c620884f81fd7b9f90c15c` | `dashboard.yml` 52518037154 |
-| Site | `e8e1cfed27ba26406d511def9222f23703fc51c6` | `site.yml` 52518058704 |
 
-Aucune preuve de `release-contracts.yml` pour ce groupe de révisions. Aucun résultat hébergé
-pour l’API modifiée. La version antérieure de la feuille de route référençait d’autres SHA
-pour l’API, le dashboard et le site. Les résultats d’alors restent historiques.
 
 ### Exécution locale du lot STAT-01 à STAT-10
 
@@ -193,19 +173,16 @@ figurent dans la feuille de route.
 | `cargo test --locked --all-targets` | 439 réussites, 20 suites non vides, 0 échec, 0 ignoré. Les 321 tests ciblés sont inclus. |
 | [Lanceur PostgreSQL](../../scripts/verify-continuation-postgres.py) avec le migrateur natif recompilé | 123 réussites, 27 suites, dont le routeur assemblé et 4 scénarios de droits et exports. Passage de mise à niveau géographique avec `--test outbox_postgres` également réussi. |
 | [Séparation des rôles](../../scripts/verify-postgres-roles.sh) | Installation, second passage et remise à zéro sur instance jetable réussis |
-| [Restauration](../../scripts/verify-migration-copy.sh) sur PostgreSQL 18.7 / PostGIS 3.7.0 | `--fixture` et `--fixture-v11` jusqu’à 013 avec le nouveau migrateur. 69 tables contrôlées dans chaque cas, registre, preuves et second passage stables. |
+| [Restauration](../../scripts/verify-migration-copy.sh) sur PostgreSQL 18.7 / PostGIS 3.7.0 | Deux archives de test jusqu’à 013 avec le migrateur de cette version. 69 tables contrôlées dans chaque cas, registre, preuves et second passage stables. |
 | [Services jetables](../../scripts/verify-local-services.sh) | 4 tests Valkey et 1 RustFS réussis. Configurations Compose dev et production validées hors ligne avec secrets fictifs, sans démarrage de production. Quatre configurations Prometheus et tests promtool réussis sur cette révision. |
 | `bash scripts/audit-rust.sh` | cargo-audit 0.23.0, 1 709 avis chargés, 343 dépendances examinées, aucun échec. Graphe SQLx PostgreSQL seul. |
-| Contrats croisés | Les deux comparaisons jq du workflow ont réussi sur les trois SHA clients ci-dessus. Profils identiques, six slugs et quatre langues concordants. |
-| Copies temporaires des clients | 56 tests Flutter, 33 tests Vitest du dashboard (contrat et documents). Le test de contrat isolé fait partie des 33. |
-| Chromium local | 10 scénarios dashboard avec authentificateur virtuel et API simulée. Export statique du site, post-traitement et 6 scénarios Chromium réussis. Une première tentative dashboard avec une URL de test erronée a expiré. La reprise utilise `VITE_API_URL=/api`, comme la CI. |
 | Grafana | JSON lisible, identifiants de panneaux distincts et expressions acceptées par promtool. Aucun contrôle visuel sur l’instance déployée. |
 
 
 Les tests d’intégration ont utilisé seulement des données synthétiques. Les données réelles,
 la disponibilité en production et les approbations humaines n’ont pas été contrôlées.
 
-## Les douze validations historiques
+## Validations historiques
 
 Les numéros reprennent la mission. Les critères externes suivants concernent un environnement
 de recette autorisé. N’inscrire aucune donnée personnelle dans le dossier de preuves.
@@ -213,13 +190,11 @@ de recette autorisé. N’inscrire aucune donnée personnelle dans le dossier de
 | N° | État démontré | Prérequis et critère de clôture |
 | --- | --- | --- |
 | 1. Sauvegarde représentative | **Staging ouvert.** Deux archives synthétiques restaurées localement. | Préparer une archive représentative anonymisée, les rôles, les images identifiées et le catalogue compagnon si nécessaire. Sur machine isolée, suivre [la procédure](../database/adoption.md) et lancer `bash scripts/verify-migration-copy.sh "$ARCHIVE" "$PG" "$API"`. Comparer volumes, registre, triggers, preuves et durée avec les objectifs de reprise. |
-| 2. CI sur quatre SHA | **Confirmée sur les quatre commits de départ** ci-dessus. Nouvelle API ouverte. | Après autorisation de commit et publication, obtenir les runs verts du nouveau SHA API et des trois clients retenus. Déclencher manuellement `Pinned release contracts` sur la référence API retenue avec les trois SHA complets et conserver ses quatre HEAD et son URL. |
 | 3. Paiements Apple et Google | **Recette externe ouverte.** Tests Rust de facturation et données simulées seulement. | Comptes de test App Store Sandbox et Google Play, produits, appareils et callbacks de recette. Tester achat, restauration, renouvellement, annulation et remboursement. Exiger droits cohérents après relecture, notification rejouée sans double attribution et absence d’accès croisé. Voir [boutiques](../features/store-billing.md). |
 | 4. Validation juridique | **Décision humaine ouverte.** Cohérence des textes, langues et versions contrôlée techniquement. | Faire relire les six documents dans les quatre langues, les procédures de retrait, conservation et export, y compris la photo. Conserver une approbation datée par version et empreinte avant publication. |
 | 5. Migrations et consentements | **Validé localement sur données fictives.** Voir les deux restaurations et les tests de retrait. | Conserver les preuves du registre et les empreintes des événements avant et après deux passages. Refaire le contrôle sur l’archive de la ligne 1 pour conclure sur la recette. |
 | 6. WebAuthn navigateur | **Chromium local validé avec clé virtuelle.** Intégration matérielle ouverte. | Sur origine HTTPS de recette, vérifier RP ID et cookie sécurisé avec API réelle. Enrôler une clé, se reconnecter, renouveler la preuve, révoquer dans un second onglet et constater la perte d’accès des deux côtés. |
-| 7. Contrats inter-dépôts | **Validé localement au périmètre des fixtures et parseurs.** | Reproduire les étapes jq, Vitest et Flutter du [workflow](../../.github/workflows/release-contracts.yml). Conserver le run commun sur les SHA définitifs, puis comparer les réponses d’une même base avec les clients connectés. |
-| 8. Reconnexion SSE | **Partiel.** Flux, reprise et perte de relais testés dans les suites Rust et Valkey. | Deux appareils Flutter réels avec comptes fictifs, réseau de recette. Provoquer coupure, changement de réseau, arrière-plan et redémarrage du relais. Vérifier la relecture persistante, l’absence de doublon et la fin après révocation. |
+| 8. Reconnexion SSE | **Partiel.** Flux, reprise et perte de relais testés dans les suites Rust et Valkey. | Deux appareils mobiles réels avec comptes fictifs, réseau de recette. Provoquer coupure, changement de réseau, arrière-plan et redémarrage du relais. Vérifier la relecture persistante, l’absence de doublon et la fin après révocation. |
 | 9. Contention SQL | **Partiel.** Verrous, annulations, concurrence et plans de requête testés localement. | Fixer les objectifs de latence, les volumes, la répartition des lectures, écritures et exports. Tester les pics prévus avec les [budgets](../database/database.md#dimensionner-postgresql-avant-réplication) à une, deux puis trois API. Mesurer p95, erreurs, attentes, saturation et retour à la normale. |
 | 10. Astreinte | **Partiel.** Consultation locale des alertes. | Organiser le suivi et tester la perte de l’hôte depuis une infrastructure indépendante. |
 | 11. Anciennes éditions | **Partiel.** Archives et publication PostgreSQL testées. Le lecteur Chromium simulé rejette une empreinte erronée et ne substitue pas une version. | Conserver une édition fictive, en publier une seconde sur la pile de recette. Relire la première par URL versionnée dans chaque langue via le proxy, comparer le contenu et l’empreinte, vérifier 404 sur une version inconnue et la reprise après indisponibilité. |
@@ -228,5 +203,5 @@ de recette autorisé. N’inscrire aucune donnée personnelle dans le dossier de
 ### Limites d’environnement
 
 Aucune validation de production. Aucun accès à une sauvegarde réelle. Aucun test sur appareil physique
-ni utilisation de comptes de boutique réels. Les services de test et les copies temporaires des clients
-ont été supprimés. Les dépôts clients, les migrations appliquées et le fichier `.env` de travail sont inchangés.
+ni utilisation de comptes de boutique réels. Les services de test
+ont été supprimés. Les migrations appliquées et le fichier `.env` de travail sont inchangés.

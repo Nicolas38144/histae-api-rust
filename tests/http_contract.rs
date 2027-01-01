@@ -229,7 +229,7 @@ async fn photo_upload_and_store_verification_return_retryable_errors_before_clie
                 .expect("request");
             let response = tokio::time::timeout(Duration::from_secs(15), app.oneshot(request))
                 .await
-                .expect("reply before Flutter times out")
+                .expect("reply before the client times out")
                 .expect("response");
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(response.headers()[header::RETRY_AFTER], "5");

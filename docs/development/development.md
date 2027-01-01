@@ -29,7 +29,9 @@ La feature `webauthn-probe` est activée par défaut. L’API complète exige ce
 
 ## Démarrer avec Compose
 
-Créer `.env` à partir de la [configuration locale](configuration.md#configuration-locale-minimale).
+Pour une ancienne pile, [vérifier la version de départ](../database/adoption.md#installations-antérieures)
+avant de recréer les services, en adaptant les fichiers Compose à DEV.
+Si nécessaire, créer `.env` à partir de la [configuration locale](configuration.md#configuration-locale-minimale).
 Puis préparer les rôles et les secrets de supervision.
 
 ```bash
@@ -49,10 +51,7 @@ Relancer `up -d --build --wait` après une modification de code. Le smoke test c
 de santé, la validation HTTP et les contrôles d’accès sur loopback.
 Lors du passage au service `valkey`, arrêter l’ancien conteneur `histae-rust-dev-redis-1` s’il
 occupe encore le port hôte `6379`.
-Pour une ancienne pile, [vérifier la version puis migrer](../database/legal-catalog.md)
-avant de recréer les services, en adaptant les fichiers Compose à DEV.
-Sur base vierge, publier les quatre documents dans le dashboard avant les premiers
-accords et avant le chargement des utilisateurs synthétiques.
+Sur base vierge, publier les quatre documents via les routes d’administration avant la première inscription.
 
 ### Raccorder les clients
 
@@ -88,28 +87,6 @@ utiliser `"${DEV[@]}" --profile jobs run --rm --no-deps maintenance` après comp
 L’API native lit les coordonnées hôte de `.env`, par exemple `POSTGRES_PORT=5433` si la pile
 expose ce port. L’API conteneurisée utilise `postgres:5432`.
 Les [tests](../../tests/README.md) détaillent isolation et dépendances par suite.
-
-<a id="charger-des-donnees-fictives"></a>
-
-## Données fictives
-
-Le script [seed-dev-load.sh](../../scripts/seed-dev-load.sh) se limite à `ENV=development`,
-au projet `histae-rust-dev` et à la base `histae-dev`. Il accepte un multiple de 100 entre 5 000 et
-10 000. Il crée profils et sessions de test sans SMS, puis utilise les routes métier pour alimenter
-matchs, messages et signalements. Il reprend les identifiants et intentions déterministes lors d’une relance.
-
-Pour ce chargement, définir temporairement `RATE_LIMIT_GLOBAL=20000` et
-`RATE_LIMIT_GLOBAL_WINDOW=1m` dans `.env`, puis recréer l’API.
-
-```bash
-"${DEV[@]}" up -d --force-recreate api
-sudo bash scripts/seed-dev-load.sh 5000
-```
-
-Rétablir les limites habituelles et recréer l’API après le chargement. Pour préparer une campagne
-indépendante avec sessions dédiées, suivre le [guide k6](../testing/load-testing.md).
-Le script [purge-dev-users.sh](../../scripts/purge-dev-users.sh) efface tous les comptes de la pile
-dev sauf le superadmin et refuse la purge si des photos associées subsistent dans S3.
 
 ## Conventions de développement
 

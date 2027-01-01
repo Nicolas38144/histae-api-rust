@@ -6,7 +6,7 @@ umask 077
 
 die() { printf 'Arrêt — %s\n' "$*" >&2; exit 1; }
 usage() {
-  echo 'Usage: sudo bash scripts/migrate-production-017.sh [--check-only | --apply] [--without-observability]'
+  echo 'Usage: sudo bash scripts/deploy-production.sh [--check-only | --apply] [--without-observability]'
 }
 mode=
 observe=true
@@ -18,7 +18,7 @@ for arg in "$@"; do
     *) usage >&2; exit 2 ;;
   esac
 done
-[[ -f .env && -f db/017_integrity.sql && -f scripts/check-postgres-integrity.sql &&
+[[ -f .env && -f db/baseline_catalog.sql && -f scripts/check-postgres-integrity.sql &&
    -f scripts/verify-migration-copy.sh ]] || die 'Vérifier le dépôt livré et le fichier .env'
 docker_local=(docker --host unix:///var/run/docker.sock)
 prod=("${docker_local[@]}" compose -p histae-api-production --env-file .env
@@ -38,14 +38,11 @@ check_integrity() {
   expected=$(printf '%s|0\n' billing_store_subscription chat_message content_moderation_case \
     continuation_reservation match_init match_state photo_upload_request user_presence)
   [[ $(LC_ALL=C sort <<<"$results") == "$expected" ]] ||
-    die 'Intégrité 017 en échec. Huit tables avec zéro anomalie sont attendues.'
+    die 'Intégrité en échec. Huit tables avec zéro anomalie sont attendues.'
 }
 
-ledger() {
-  histae_sql <<'SQL'
-SET TIME ZONE 'UTC';
-SELECT version,checksum,applied_at FROM public.histae_migration ORDER BY version;
-SQL
+catalog() {
+  histae_sql < db/baseline_catalog.sql
 }
 
 verify_schema() {
@@ -75,7 +72,7 @@ AND (tgrelid,tgname,tgfoid) IN (
   ('public.continuation_reservation'::regclass,'trg_live_continuation_reservation','public.fct_require_live_match()'::regprocedure));
 SQL
 )
-  [[ $result == $'13\n4' ]] || die 'Contraintes ou déclencheurs 017 absents ou désactivés'
+  [[ $result == $'13\n4' ]] || die 'Contraintes ou déclencheurs absents ou désactivés'
   echo '13 contraintes validées et 4 déclencheurs actifs.'
 }
 
@@ -96,22 +93,14 @@ running_container() {
   printf '%s\n' "$id"
 }
 
-echo 'Contrôle du registre PostgreSQL de production'
+echo 'Contrôle du schéma PostgreSQL de production'
 "${prod[@]}" config --quiet
-before=$(ledger)
-versions=$(cut -d'|' -f1 <<<"$before" | paste -sd, -)
-case "$versions" in
-  16|1,3,4,5,6,7,8,9,10,11,12,13,14,15,16) echo 'Version 016 détectée.' ;;
-  17|16,17|1,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17)
-    check_integrity
-    verify_schema
-    echo 'Version 017 déjà présente. Aucun déploiement ni redémarrage effectué.'
-    exit 0 ;;
-  *) die 'Registre inattendu. Vérifier la version de départ.' ;;
-esac
 check_integrity
+verify_schema
+before=$(catalog)
+[[ -n $before ]] || die 'Catalogue PostgreSQL vide'
 if [[ $mode != --apply ]]; then
-  echo 'Contrôle terminé. Utiliser --apply pour la migration.'
+  echo 'Contrôle terminé. Utiliser --apply pour déployer.'
   exit 0
 fi
 
@@ -120,7 +109,7 @@ for tool in jq flock systemctl sha256sum openssl; do
   command -v "$tool" >/dev/null || die "Commande requise absente — $tool"
 done
 exec 8<"$0"
-flock -n 8 || die 'Une migration 017 est déjà en cours'
+flock -n 8 || die 'Un déploiement est déjà en cours'
 # Le migrateur Compose et les sauvegardes doivent cibler la même base.
 database=$("${prod[@]}" exec -T postgres printenv POSTGRES_DB)
 target=$("${prod[@]}" config --format json | jq -er --arg db "$database" '
@@ -135,7 +124,7 @@ base=$(realpath -m "${HISTAE_BACKUP_DIR:-$HOME/histae-backups}")
 repo=$(pwd -P)
 [[ $base != "$repo" && $base != "$repo/"* ]] || die 'Stocker les sauvegardes hors du dépôt'
 mkdir -p "$base"
-safe=$(mktemp -d "$base/017-XXXXXXXX")
+safe=$(mktemp -d "$base/release-XXXXXXXX")
 echo "Dossier privé à conserver — $safe"
 pg_container=$(running_container postgres)
 pg=$("${docker_local[@]}" inspect -f '{{.Image}}' "$pg_container")
@@ -143,7 +132,7 @@ running_container api > "$safe/api.container"
 running_container outbox-worker > "$safe/outbox-worker.container"
 
 echo 'Construction et répétition sur une copie isolée'
-candidate="histae-api:integrity-${safe##*/}"
+candidate="histae-api:${safe##*/}"
 "${docker_local[@]}" build -t "$candidate" .
 api=$("${docker_local[@]}" image inspect -f '{{.Id}}' "$candidate")
 printf '%s\n' "$api" > "$safe/api.id"
@@ -160,9 +149,9 @@ for service in api outbox-worker; do
   [[ $id == "$(cat "$safe/$service.container")" ]] || die "Conteneur $service remplacé pendant la répétition"
   "${docker_local[@]}" inspect -f '{{.Image}}' "$id" > "$safe/$service.old-image"
 done
-current=$(ledger)
+current=$(catalog)
 [[ $(running_container postgres) == "$pg_container" && $current == "$before" ]] ||
-  die 'PostgreSQL ou le registre a changé pendant la répétition'
+  die 'PostgreSQL ou le schéma a changé pendant la répétition'
 systemctl list-units --type=timer --state=active --no-legend --plain \
   histae-maintenance.timer histae-phone-blocklist.timer | awk '{print $1}' > "$safe/timers"
 mapfile -t timers < "$safe/timers"
@@ -180,7 +169,7 @@ on_exit() {
   if (( status != 0 )); then
     echo "Échec. Sauvegardes et liste des timers dans $safe" >&2
     if $migration_started; then
-      echo 'Vérifier le registre, les services et les timers avant toute reprise. Aucune restauration automatique.' >&2
+      echo 'Vérifier le schéma, les services et les timers avant toute reprise. Aucune restauration automatique.' >&2
     else
       if $stopped; then
         "${docker_local[@]}" start "$(cat "$safe/api.container")" "$(cat "$safe/outbox-worker.container")" ||
@@ -203,11 +192,11 @@ jobs=$(systemctl list-units --type=service --state=active,activating,deactivatin
 [[ -z $jobs ]] || die 'Un job est encore en cours. Attendre sa fin.'
 stopped=true
 "${prod[@]}" stop api outbox-worker
-backup before-017
+backup before-deploy
 check_integrity
-current=$(ledger)
-[[ $current == "$before" ]] || die 'Le registre de production a changé'
-printf '%s\n' "$before" > "$safe/ledger-016"
+current=$(catalog)
+[[ $current == "$before" ]] || die 'Le schéma de production a changé'
+printf '%s\n' "$before" > "$safe/schema-before"
 
 migrate() {
   [[ $("${docker_local[@]}" image inspect -f '{{.Id}}' "$candidate") == "$api" ]] ||
@@ -216,17 +205,16 @@ migrate() {
   HISTAE_API_IMAGE="$candidate" "${prod[@]}" run --rm --no-deps --pull never -T migrate
 }
 
-echo 'Migration 017 et vérification du second passage'
+echo 'Initialisation et vérification du second passage'
 migrate
-after=$(ledger)
-[[ ${after%$'\n'*} == "$before" && ${after##*$'\n'} =~ ^17\|[a-f0-9]{64}\|.+$ ]] ||
-  die 'Registre inattendu après migration'
-printf '%s\n' "$after" > "$safe/ledger-017"
 verify_schema
 check_integrity
+after=$(catalog)
+[[ -n $after ]] || die 'Catalogue PostgreSQL vide après initialisation'
+printf '%s\n' "$after" > "$safe/schema-after"
 migrate
-current=$(ledger)
-[[ $after == "$current" ]] || die 'Registre modifié au deuxième passage'
+current=$(catalog)
+[[ $after == "$current" ]] || die 'Schéma modifié au deuxième passage'
 
 echo 'Démarrage de l’image vérifiée'
 # Conserver les anciennes images même si le tag Compose est réutilisé localement.
@@ -261,4 +249,4 @@ async function check() {
 })();'
 resume_timers
 "${prod[@]}" ps api outbox-worker
-echo "Migration 017 vérifiée. Sauvegardes conservées dans $safe"
+echo "Déploiement vérifié. Sauvegardes conservées dans $safe"

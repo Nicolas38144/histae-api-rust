@@ -29,7 +29,7 @@ extrapolation à l’environnement de production. Les références aux tests
 sont des noms de cibles Rust sauf mention contraire.
 
 [Architecture et garanties](architecture.md) · [Adoption PostgreSQL](../database/adoption.md) ·
-[Contrat Flutter](../api/mobile-transition.md) · [Supervision](../operations/observability.md)
+[Contrat mobile](../api/mobile-transition.md) · [Supervision](../operations/observability.md)
 
 | ID | Défaut | Diagnostic | Preuves | Correction | Fichiers | Tests | Statut |
 |---|---|---|---|---|---|---|---|
@@ -306,7 +306,7 @@ accord et l’absence d’audit RustSec.
 | FIX-04 | La fonction 003 autorisait le premier client explicite à créer la publication | Une édition absente pouvait être insérée par la fonction de validation | 005 remplace la fonction par une lecture sous verrou partagé, y compris table vide. Accord explicite absent ou divergent refusé en 409 | 005, `profiles/pg.rs`, `infra/migrations.rs` | `outbox_postgres::assert_publication_barrier`, `localization_postgres`, `profiles_contract` | Vérifié localement, approbation des textes externe |
 | FIX-05 | La fin du format historique n’avait pas de commande explicite | Preuve historique distincte déjà présente en 003 | Mode compatible par défaut, option propriétaire par type, contrôle avant écriture du lot | 005, `docs/api/mobile-transition.md`, `docs/database/adoption.md` | `localization_postgres`, `profiles_contract`, `outbox_postgres` | Vérifié, mode strict non activé |
 | OPS-01 | Aucune veille automatisée de Cargo.lock | Audit brut initial de 367 paquets, 10 avis de vulnérabilité et 5 versions retirées | Verrous ciblés, audit sur push, PR, lancement manuel et chaque jour à 05 h 37 UTC | `.github/workflows/rustsec.yml`, `scripts/audit-rust.sh`, verrous et notices | Audit brut et contrôle conditionnel, deux audits Node, Rust 1.88 | Contrôle local réussi avec réserves ci-dessous, exécution hébergée à vérifier |
-| COMPAT-01 | Exemples Postman incomplets et risque de divergence mobile | Formats HTTP et SSE inchangés, refus tardif possible | Test des codes 401 et 409, exemples FR/EN et consignes de relecture | `tests/profiles_contract.rs`, `tests/support/sse.rs`, `postman`, `docs/api` | `route_inventory`, `profiles_contract`, `sse_contract`, blocages paginés, messages idempotents | Contrats serveur vérifiés, Flutter non modifié |
+| COMPAT-01 | Exemples Postman incomplets et risque de divergence mobile | Formats HTTP et SSE inchangés, refus tardif possible | Test des codes 401 et 409, exemples FR/EN et consignes de relecture | `tests/profiles_contract.rs`, `tests/support/sse.rs`, `postman`, `docs/api` | `route_inventory`, `profiles_contract`, `sse_contract`, blocages paginés, messages idempotents | Contrats serveur vérifiés |
 | MIG-01 | La répétition refusait toute archive avec registre | Une installation déjà en 004 a un registre et peut avoir des preuves explicites | Ajout 005 au manifeste, répétition depuis le socle, 004 ou 005 et comparaison des preuves et anciennes empreintes | `infra/migrations.rs`, `scripts/verify-migration-copy.sh`, `tests/postgres_roles.sql` | `outbox_postgres`, `verify-postgres-roles.sh`, archives synthétiques sans registre et 004 | Succès local, restauration d’une vraie sauvegarde en staging à faire |
 
 ### Portée des garanties
@@ -337,7 +337,7 @@ accord et l’absence d’audit RustSec.
 - Le suivi ajoute une jointure par clé et un calcul du droit effectif au
   contrôle des flux, sans minuteur supplémentaire. Les erreurs utilisent
   des codes fixes. Pas de nouvel identifiant dans les dimensions Prometheus.
-  La protection d’un cache Flutter contre une ancienne réponse reste une
+  La protection d’un cache mobile contre une ancienne réponse reste une
   responsabilité du client.
 
 ### Dépendances et politique d’audit
@@ -385,7 +385,7 @@ dépendance du graphe Cargo sans ajouter d’exception à RustSec.
 | `cargo build --locked --bin db-migrate`, `python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/db-migrate` | 116 tests sur PostgreSQL/PostGIS isolé. Rejeu additionnel de la mise à niveau de localisation avec `--verify-discovery-location-upgrade --test outbox_postgres`. Après extension du cas mixte, les 8 tests des profils et langues ont aussi été rejoués. |
 | `bash scripts/verify-local-services.sh` | Compose dev et production avec paramètres fictifs, quatre configurations Prometheus, 28 règles et scénarios d’alerte, quatre tests Valkey et un RustFS réussis. |
 | `docker build` et `bash scripts/verify-postgres-roles.sh` | Images API, PostgreSQL et vérificateur construites. L’ancien test attendait EXECUTE sur les nouveaux triggers. Après correction il impose l’interdiction et passe sur installation, réexécution et remise à zéro jetable. |
-| `bash scripts/verify-migration-copy.sh` avec `--fixture` puis `--fixture-v4` | Deux archives fictives restaurées avec leurs rôles, deux passages chacune. Versions 1, 3, 4 et 5, dates, empreintes et comptages stables. Aucun fichier 001 à 004 modifié. |
+| Restauration avec le migrateur de cette version | Deux archives fictives restaurées avec leurs rôles, deux passages chacune. Versions 1, 3, 4 et 5, dates, empreintes et comptages stables. Aucun fichier 001 à 004 modifié. |
 | `npm ci --ignore-scripts`, `npm test`, installation pnpm figée et audits de production npm et pnpm | Six tests réussis, deux audits sans avis après correction. npm signale encore les dépréciations de node-domexception et jsrsasign. |
 | `bash scripts/audit-rust.sh` et audit brut séparé | Contrôle conditionnel réussi. Deux avis hors graphe et un avertissement de maintenance détaillés ci-dessus. |
 
@@ -393,5 +393,5 @@ Aucun déploiement, envoi réel, transaction financière réelle ou accès à un
 base de production. Les deux exécutions hébergées signalées pour la première
 mission ne couvrent pas ces changements. Restent à valider sur cette révision
 la CI hébergée, une sauvegarde réelle en staging, la charge représentative,
-les stores de test et la reprise sur appareils Flutter. La décision de publier
+les stores de test et la reprise sur appareils mobiles. La décision de publier
 les textes et celle de retirer le format historique restent au propriétaire.

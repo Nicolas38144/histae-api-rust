@@ -67,7 +67,7 @@ la fenêtre entière ; vérifier ce cas et le plan sur les données réellement 
 Utiliser les régressions de `discovery_postgres` pour vérifier les résultats fonctionnels.
 La régression polaire vérifie aussi l’exclusion immédiate après bannissement, ancienne version du
 consentement sensible ou retrait du consentement de localisation, pour le feed et le swipe ciblé.
-La [campagne de charge](../testing/load-testing.md) décrit les contrôles d’autorisation sous
+La [méthode de mesure](../testing/load-testing.md) décrit les contrôles d’autorisation sous
 charge et les variantes géographiques/pagination. Mesurer les percentiles sur la topologie utilisée.
 
 ## Index et mise à niveau
@@ -210,8 +210,6 @@ avant partage : la normalisation ne garantit pas la suppression de toutes les va
 ne neutralise pas nécessairement tous les effets, notamment les séquences ou des effets externes.
 Ne pas utiliser un générateur OTP/SMS pour un benchmark SQL.
 
-Le [chargement dev](../development/development.md#charger-des-donnees-fictives) exerce de vrais parcours métier avec des
-comptes fictifs ; il ne constitue pas à lui seul un test de charge simultanée ni une prévision de RPS production.
 Un sequential scan peut être adapté à un petit catalogue ; ne pas forcer systématiquement un index.
 
 ## Régressions et limites

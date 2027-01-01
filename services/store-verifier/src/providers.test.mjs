@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { appleSnapshot, googleSnapshot, digest, providers, StoreError } from './providers.mjs';
 import { server } from './server.mjs';
 const binding = '10000000-0000-4000-8000-000000000001';
-const apple = { bundleId: 'com.histae.app', environment: 'Sandbox', monthly: 'monthly', annual: 'annual' };
+const apple = { bundleId: 'com.example.client', environment: 'Sandbox', monthly: 'monthly', annual: 'annual' };
 const transaction = { bundleId: apple.bundleId, environment: 'Sandbox', type: 'Auto-Renewable Subscription', productId: 'monthly', originalTransactionId: '100', transactionId: '101', appAccountToken: binding, purchaseDate: 1760000000000, expiresDate: 1762600000000 };
 const google = { product: 'premium', monthly: 'monthly', annual: 'annual' };
 const purchase = { testPurchase: {}, subscriptionState: 'SUBSCRIPTION_STATE_ACTIVE', startTime: '2026-10-01T00:00:00Z', acknowledgementState: 'ACKNOWLEDGEMENT_STATE_PENDING', externalAccountIdentifiers: { obfuscatedExternalAccountId: digest(binding) }, lineItems: [{ productId: 'premium', expiryTime: '2026-11-01T00:00:00Z', offerDetails: { basePlanId: 'monthly' }, autoRenewingPlan: { autoRenewEnabled: true } }] };

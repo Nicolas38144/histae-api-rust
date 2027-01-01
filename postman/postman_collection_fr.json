@@ -6277,7 +6277,7 @@
       "response": []
     },
     {
-      "name": "Compte et suppression des données sur le site",
+      "name": "Compte web et suppression des données",
       "item": [
         {
           "name": "POST /api/web/account/otp/send",
@@ -6309,7 +6309,7 @@
             "auth": {
               "type": "noauth"
             },
-            "description": "⚠️ Peut envoyer un SMS si UUID et téléphone correspondent à un compte actif. Origin exact du site et Idempotency-Key requis. Challenge propre à la session du site et limites OTP partagées. Réutiliser la même clé après une réponse incertaine. Ne crée jamais de compte.",
+            "description": "⚠️ Peut envoyer un SMS si UUID et téléphone correspondent à un compte actif. En-tête Origin exact et Idempotency-Key requis. Challenge propre à la session web et limites OTP partagées. Réutiliser la même clé après une réponse incertaine. Ne crée jamais de compte.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"user_id\": \"{{targetUserId}}\",\n  \"phone_number\": \"{{phoneNumber}}\"\n}",

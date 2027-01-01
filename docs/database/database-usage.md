@@ -3,15 +3,14 @@
 [Index](../README.md) · [Schéma et migrations](database.md)
 
 Pour tracer un texte entre l’éditeur et les clients, consulter le [catalogue juridique](legal-catalog.md).
-La [migration 013](../../db/003_function_postgres.sql) ajoute des lectures administratives sur les tables
-existantes. La première synthétise l’état des six fiches, la seconde filtre l’historique avant pagination.
+Deux [fonctions administratives](../../db/003_function_postgres.sql) lisent ces tables.
+La première synthétise l’état des six fiches, la seconde filtre l’historique avant pagination.
 
-Les **78 tables** de [001_schema_postgres.sql](../../db/001_schema_postgres.sql) sont regroupées ci-dessous
+Les **77 tables** de [001_schema_postgres.sql](../../db/001_schema_postgres.sql) sont regroupées ci-dessous
 avec leur rôle et un point d’accès SQL dans le code.
 
 | Table | Utilisation | Point d’entrée SQL représentatif |
 | --- | --- | --- |
-| `histae_migration` | Historique des versions, empreintes et dates. | [Migrateur](../../src/infra/migrations.rs) |
 | `legal_publication` | Édition, date, référence de validation et compatibilité par type. | [Schéma](../../db/001_schema_postgres.sql) |
 | `legal_publication_history` | Identifiants réservés et historique des publications administratives. | [Schéma](../../db/001_schema_postgres.sql) |
 | `legal_review_reference_history` | Corrections des références par édition, avec auteur et date. | [Schéma](../../db/001_schema_postgres.sql) |
@@ -50,8 +49,8 @@ avec leur rôle et un point d’accès SQL dans le code.
 | `billing_store_subscription` | Preuves, état et réconciliation des abonnements natifs. | [billing/stores/pg.rs](../../src/billing/stores/pg.rs) |
 | `billing_store_notification` | Réception durable et déduplication des événements Apple/Google. | [billing/stores/pg.rs](../../src/billing/stores/pg.rs) |
 | `billing_store_finance` | Import des rapports financiers et calcul des revenus administratifs. | [billing/stores/administration/pg.rs](../../src/billing/stores/administration/pg.rs) |
-| `web_account_challenge` | OTP du site lié à la paire UUID/téléphone. | [identity/web/pg.rs](../../src/identity/web/pg.rs) |
-| `web_account_session` | Session privée du site pour les actions sur les données personnelles. | [identity/web/pg.rs](../../src/identity/web/pg.rs) |
+| `web_account_challenge` | OTP web lié à la paire UUID/téléphone. | [identity/web/pg.rs](../../src/identity/web/pg.rs) |
+| `web_account_session` | Session web privée pour les actions sur les données personnelles. | [identity/web/pg.rs](../../src/identity/web/pg.rs) |
 | `match_init` | Cycle de vie du match, continuation et échéances d’inactivité. | [matches/pg/matches.rs](../../src/matches/pg/matches.rs) |
 | `match_state` | Choix et consentements propres à chaque participant. | [matches/pg/continuation.rs](../../src/matches/pg/continuation.rs) |
 | `user_notification_preference` | Préférences générales d’envoi des notifications. | [notifications/preferences/queries.rs](../../src/notifications/preferences/queries.rs) |

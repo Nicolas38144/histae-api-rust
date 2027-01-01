@@ -1,4 +1,4 @@
--- Preflight for 016 -> 017. Read only, one snapshot, counts only.
+-- Deployment preflight. Read only, one snapshot, counts only.
 BEGIN READ ONLY;
 SET LOCAL search_path = pg_catalog, public;
 SELECT 'match_init' AS relation, count(*) AS anomalies FROM match_init

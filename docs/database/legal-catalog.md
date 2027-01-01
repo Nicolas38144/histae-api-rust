@@ -7,24 +7,18 @@ informatifs. Les publier ne demande aucun accord.
 
 ## Lecture publique
 
-Le site et l’application chargent les textes depuis PostgreSQL via
-`GET /api/public/legal?slug=…&language=…`. Le paramètre `version=ed-…`
-désigne une édition précise. Le site conserve les anciennes URL et propose
-de réessayer si l’API est indisponible ou si l’empreinte est incorrecte.
+`GET /api/public/legal?slug=…&language=…` lit le contenu depuis PostgreSQL.
+Le paramètre `version=ed-…` désigne une édition précise.
 Une édition inconnue renvoie 404.
 
 Le fichier `db/005_legal_seed.json` reste la source des six éditions initiales. Le conserver
-intact pour les installations et les contrôles d’intégrité. Le site ne contient
-aucun texte de secours. Pour restaurer les publications, les brouillons et les
+intact pour les installations et les contrôles d’intégrité. Pour restaurer les publications, les brouillons et les
 preuves de consentement, utiliser une sauvegarde de la base.
 
 ## Base déjà migrée
 
-- En 016, [préparer la migration 017](adoption.md#préparer-la-migration-017). En 017, le migrateur vérifie le registre existant.
-  Pour une version antérieure, atteindre 016 avec le migrateur de la révision `40423d8`.
-  La [migration 013](../../db/003_function_postgres.sql)
-  ajoute deux fonctions de lecture réservées au superadmin. Elle conserve publications,
-  brouillons et preuves. Déployer l’API avant le dashboard. Le champ `overview` contient
+- Vérifier [la compatibilité de la base](adoption.md#installations-antérieures).
+  Le champ `overview` contient
   les six fiches sans les textes privés. Un brouillon peut être absent (`none`), enregistré
   (`saved`), en relecture (`review`) ou basé sur une version remplacée (`stale`).
   Seules les éditions complètes et inutilisées apparaissent dans `publishable_versions`.
@@ -47,12 +41,11 @@ jusqu’à la quatrième publication.
    première synchronisation des numéros publics. Si aucun compte n’existe,
    créer uniquement celui de l’exploitant avec les [deux appels OTP](../api/http-contract.md#connexion-mobile-et-catalogue)
    de Postman (`registration: true`, `challenge_bound: true`, puis vérification
-   du code). L’inscription Flutter dépend du catalogue.
-2. Vérifier l’identité de l’unique utilisateur puis lancer
-   `sudo bash ../histae-scripts/bootstrap-superadmin.sh --production` depuis
-   le dépôt API. Enregistrer la première passkey.
-3. Dans **Modération → Documents légaux**, sélectionner **⋮ → Première publication**
-   pour utiliser une édition archivée déjà validée. Vérifier les quatre
+   du code). L’inscription dépend du catalogue.
+2. Vérifier l’identité de l’unique utilisateur, suivre le [guide du premier superadmin](../features/administration.md)
+   et enregistrer la première passkey.
+3. Utiliser les [routes administratives](../api/admin-permissions.md) pour publier une
+   édition archivée déjà validée. Vérifier les quatre
    traductions et leurs empreintes, renseigner la référence de validation
    réelle et, si elle est connue, la date du document.
 4. Si les textes doivent changer, ouvrir **Modifier** sur la fiche, préparer les
@@ -60,7 +53,7 @@ jusqu’à la quatrième publication.
    publier après validation juridique. Le serveur calcule l’identifiant
    immuable de l’édition. Vérifier les liens publics dans chaque langue.
 
-Pour les modifications suivantes, utiliser cet éditeur. Une nouvelle édition
+Pour les modifications suivantes, utiliser les mêmes routes. Une nouvelle édition
 peut exiger de renouveler l’accord. Pour une simple correction de référence,
 utiliser [Modifier la référence](adoption.md#correction-dune-référence-de-validation).
 Le [changement de mode](../api/admin-permissions.md) est une opération distincte.

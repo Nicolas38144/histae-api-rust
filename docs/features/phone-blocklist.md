@@ -5,7 +5,7 @@
 ## Fonctionnement
 
 L’API applique la politique locale avant toute réservation du budget fournisseur et tout appel
-Sweego, pour les OTP mobiles, les OTP du site et les tâches outbox. Aucun appel à une liste externe
+Sweego, pour les OTP mobiles, les OTP du parcours web et les tâches outbox. Aucun appel à une liste externe
 n’est effectué pendant une requête utilisateur. Les limites SMS et IP existantes restent applicables.
 Un refus ne consomme pas de tentative fournisseur et ne révèle pas publiquement la présence du numéro
 dans la liste. Le `202` mobile conserve son contrat habituel.

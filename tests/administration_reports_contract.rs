@@ -384,7 +384,7 @@ async fn creates_reports_with_the_exact_optional_field_contract() {
 }
 
 #[tokio::test]
-async fn report_description_limits_match_flutter_unicode_and_utf8_budgets() {
+async fn report_description_limits_match_client_unicode_and_utf8_budgets() {
     let reports = FakeReportStore::default();
     let observed = reports.clone();
     let (app, token) = fixture(FakePrivacyStore::default(), reports, true);

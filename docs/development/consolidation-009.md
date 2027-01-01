@@ -4,7 +4,7 @@
 > Pour une livraison actuelle, consulter les [procédures en vigueur](../README.md),
 > les [tests](../../tests/README.md) et les [contrôles de déploiement](../deployment/integration.md).
 
-Périmètre limité au dépôt API à partir de `19632a7`. Les éditions et preuves existantes restent intactes. Les clients dashboard et Flutter ont des adaptations distinctes. LEGAL-01 est hors périmètre.
+Périmètre limité au dépôt API à partir de `19632a7`. Les éditions et preuves existantes restent intactes. Les clients HTTP ont des adaptations distinctes. LEGAL-01 est hors périmètre.
 
 Les huit points ci-dessous sont corrigés et vérifiés sur les scénarios locaux décrits. Aucune base de production, archive réelle ni application cliente n’a été utilisée.
 
@@ -50,34 +50,11 @@ Les passages répétés ne sont pas additionnés. Les deux erreurs de montage de
 
 ## Intégration et exploitation
 
-- [Matrice et contrats dashboard](../api/admin-permissions.md), y compris le renouvellement actif et les deux historiques paginés pour DASH-04. Tant que le client n’envoie pas l’activité, une session peut expirer pendant l’utilisation. Terminer tout logout avant reconnexion.
-- [Transition Flutter](../api/mobile-transition.md). Le 204 exceptionnel confirme le retrait. Ne pas essayer de décoder du JSON dans ce cas. L’activation stricte sur un ancien catalogue exige d’abord la vérification des versions mobiles.
+- [Matrice et contrats administratifs](../api/admin-permissions.md), y compris le renouvellement actif et les deux historiques paginés pour DASH-04. Tant que le client n’envoie pas l’activité, une session peut expirer pendant l’utilisation. Terminer tout logout avant reconnexion.
+- [Transition mobile](../api/mobile-transition.md). Le 204 exceptionnel confirme le retrait. Ne pas essayer de décoder du JSON dans ce cas. L’activation stricte sur un ancien catalogue exige d’abord la vérification des versions mobiles.
 - Les comptes qui ont déjà accepté les éditions courantes n’ont rien à reconfirmer. Une édition obligatoire manquante ou obsolète exclut la découverte jusqu’à régularisation. Les conversations restent enregistrées et les contrôles d’accès habituels continuent de s’appliquer.
 
-### Livraison depuis 008
-
-1. Vérifier la dernière migration et conserver les résultats des lectures ci-dessous. Sauvegarder la base et tester la [restauration isolée](../database/adoption.md) sur une machine de recette avec les mêmes rôles. La fixture synthétique ne garantit pas la restaurabilité des données du serveur.
-2. Prévoir une fenêtre sans écritures, arrêter les tâches, l’ancienne API et les workers, puis prendre une sauvegarde finale. Depuis 008, conserver le `.env` et les clés. Aucun import de catalogue. Ne pas exécuter le SQL à la main.
-3. Après publication des changements Git, déployer depuis la racine Histae avec le script habituel. Le migrateur applique `009_authorization.sql` avant le démarrage des services.
-4. Attendre la version 9, comparer les modes et preuves hors trafic, vérifier `migrate` en sortie 0, l’API et l’outbox, puis `GET /health/ready` en 200. Tester les sessions et le catalogue avant réouverture. Si le migrateur échoue, garder les écritures suspendues et diagnostiquer. Après validation de 009, un retour à 008 requiert une restauration cohérente de la sauvegarde et des images correspondantes.
-
-```bash
-cd ~/Projects/Histae &&
-git -C histae-api-rust pull --ff-only origin main &&
-sudo bash histae-scripts/reset-api.sh --production
-```
-
-Lectures avant et après sous le propriétaire du schéma, sans afficher de preuve individuelle.
-
-```sql
-SELECT max(version) FROM public.histae_migration;
-SELECT consent_type, document_version, require_explicit
-FROM public.legal_publication ORDER BY consent_type;
-SELECT consent_type, count(*) AS events,
-       count(*) FILTER (WHERE granted AND withdrawn_at IS NULL) AS active,
-       count(*) FILTER (WHERE document_confirmed) AS confirmed
-FROM public.user_consent GROUP BY consent_type ORDER BY consent_type;
-```
+Voir les [conditions de reprise des bases historiques](../database/adoption.md#installations-antérieures).
 
 ## Limites à surveiller
 

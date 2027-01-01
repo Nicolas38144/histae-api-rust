@@ -559,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn version_and_date_must_match_the_dashboard_contract() {
+    fn version_and_date_must_match_the_publication_contract() {
         assert!(valid_version(&"Z".repeat(64)));
         assert!(valid_version("2.0-rc_1"));
         for value in ["", " v1", "v2\n", "_first", "a/b", "é", &"Z".repeat(65)] {

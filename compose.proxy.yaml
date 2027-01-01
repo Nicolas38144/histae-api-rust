@@ -1,5 +1,5 @@
 # Développement derrière le reverse proxy : à combiner avec compose.yaml et
-# compose.dev.yaml. Le réseau est créé par ../histae-reverse-proxy/docker-compose.yml.
+# compose.dev.yaml. Le réseau est créé par le proxy.
 services:
   api:
     environment:
@@ -18,7 +18,7 @@ services:
         aliases: [histae-dev-prometheus]
   grafana:
     environment:
-      GF_SERVER_ROOT_URL: ${ADMIN_WEBAUTHN_ORIGIN:-https://dashboard.histae.com}/monitoring/grafana/
+      GF_SERVER_ROOT_URL: ${ADMIN_WEBAUTHN_ORIGIN:-http://localhost:5173}/monitoring/grafana/
       GF_AUTH_PROXY_ENABLED: "true"
       GF_AUTH_PROXY_HEADER_NAME: X-Histae-Monitoring-User
       GF_AUTH_PROXY_HEADER_PROPERTY: username

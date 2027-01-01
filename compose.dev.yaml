@@ -208,7 +208,7 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=15d
       - --storage.tsdb.retention.size=2GB
-      - --web.external-url=${ADMIN_WEBAUTHN_ORIGIN:-https://dashboard.histae.com}/monitoring/prometheus/
+      - --web.external-url=${ADMIN_WEBAUTHN_ORIGIN:-http://localhost:5173}/monitoring/prometheus/
       - --web.route-prefix=/monitoring/prometheus
     volumes:
       - ./observability/prometheus/prometheus.dev.yml:/etc/prometheus/prometheus.yml:ro
