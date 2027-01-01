@@ -1,7 +1,5 @@
--- Consolidated PostgreSQL schema, including discovery and admin WebAuthn state.
--- Apply to an empty schema. db-migrate validates initialized databases.
--- Reference data and opt-in development fixtures: 002_insert_postgres.sql.
--- Retention and cross-storage invariants: docs/database/database.md and docs/operations/operations.md.
+-- PostgreSQL 18, schéma 016. Installation par db-migrate sur une base vide.
+-- Les contraintes du catalogue utilisent les fonctions de validation de 003.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
@@ -28,6 +26,7 @@ CREATE TABLE user_account (
     deleted_at timestamp with time zone,
     anonymized_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    admin_login_not_before timestamptz,
     CONSTRAINT user_account_role_check CHECK ((role = ANY (ARRAY['user'::text, 'admin'::text, 'superadmin'::text]))),
     CONSTRAINT user_account_review_role_check CHECK (NOT is_review_account OR role='user'),
     CONSTRAINT user_account_phone_number_hash_key UNIQUE (phone_number_hash),
@@ -78,7 +77,6 @@ CREATE TABLE IF NOT EXISTS sms_send_control (
     version bigint NOT NULL DEFAULT 0 CHECK (version >= 0),
     updated_at timestamptz
 );
-INSERT INTO sms_send_control(singleton) VALUES (true) ON CONFLICT DO NOTHING;
 
 -- No OTP/user FK: expiring a code or deleting an account must not reset the budget.
 CREATE TABLE IF NOT EXISTS sms_send_attempt (
@@ -235,6 +233,8 @@ CREATE TABLE user_profile (
     birthdate date NOT NULL,
     sex text,
     bio text,
+    sex_locked boolean NOT NULL DEFAULT false,
+    identity_revision uuid NOT NULL DEFAULT gen_random_uuid(),
     CONSTRAINT user_profile_sex_check CHECK ((sex = ANY (ARRAY['male'::text, 'female'::text, 'other'::text]))),
     CONSTRAINT user_profile_pkey PRIMARY KEY (user_id),
     CONSTRAINT user_profile_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
@@ -292,6 +292,7 @@ CREATE TABLE user_consent (
     user_agent text,
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     withdrawn_at timestamp with time zone,
+    document_confirmed boolean NOT NULL DEFAULT false,
     CONSTRAINT user_consent_consent_type_check CHECK ((consent_type = ANY (ARRAY['terms_of_service_acceptance'::text, 'privacy_notice_acknowledgement'::text, 'sensitive_data_consent'::text, 'location_consent'::text]))),
     CONSTRAINT user_consent_pkey PRIMARY KEY (id),
     CONSTRAINT user_consent_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
@@ -414,7 +415,10 @@ CREATE TABLE photo_upload_request (
     expires_at timestamp with time zone DEFAULT (now() + '24:00:00'::interval) NOT NULL,
     CONSTRAINT chk_photo_upload_request_expiry CHECK ((expires_at > created_at)),
     CONSTRAINT photo_upload_request_request_sha256_check CHECK ((octet_length(request_sha256) = 32)),
-    CONSTRAINT photo_upload_request_status_check CHECK ((status = ANY (ARRAY['processing'::text, 'completed'::text, 'consumed'::text]))),
+    CONSTRAINT photo_upload_request_status_check CHECK (
+        status IN ('processing', 'completed', 'consumed')
+        OR (status = 'retryable' AND photo_id IS NULL)
+    ),
     CONSTRAINT photo_upload_request_photo_id_key UNIQUE (photo_id),
     CONSTRAINT photo_upload_request_pkey PRIMARY KEY (user_id, idempotency_key),
     CONSTRAINT photo_upload_request_photo_id_fkey FOREIGN KEY (photo_id) REFERENCES user_photo(id) ON DELETE SET NULL,
@@ -581,90 +585,6 @@ CREATE TABLE IF NOT EXISTS billing_store_finance (
     PRIMARY KEY(provider, report_id, row_id)
 );
 CREATE INDEX IF NOT EXISTS idx_store_finance_paid ON billing_store_finance(paid_at, provider, currency);
-CREATE OR REPLACE FUNCTION effective_subscription_at(p_user_id uuid, p_at timestamptz)
-RETURNS TABLE (
-    user_id uuid, plan text, provider text, provider_subscription_id text, provider_price_id text,
-    billing_period text, status text, cancel_at_period_end boolean,
-    current_period_starts_at timestamptz, current_period_ends_at timestamptz,
-    canceled_at timestamptz, access_granted boolean,
-    provider_event_created_at timestamptz, updated_at timestamptz
-) LANGUAGE sql STABLE AS $body$
-WITH complimentary_accounts AS (
-    -- Review access and operator gifts never replace provider projections.
-    SELECT a.user_id,
-        CASE WHEN a.is_review_account THEN a.created_at ELSE gift.granted_at END AS starts_at
-    FROM user_account AS a
-    LEFT JOIN complimentary_premium_grant AS gift USING (user_id)
-    WHERE ((a.is_review_account AND a.role = 'user') OR gift.user_id IS NOT NULL)
-      AND NOT a.is_banned
-      AND a.deleted_at IS NULL
-      AND CASE WHEN a.is_review_account THEN a.created_at ELSE gift.granted_at END <= p_at
-      AND (p_user_id IS NULL OR a.user_id = p_user_id)
-), subscription_candidates (
-    user_id, plan, provider, provider_subscription_id, provider_price_id,
-    billing_period, status, cancel_at_period_end,
-    current_period_starts_at, current_period_ends_at, canceled_at, access_granted,
-    provider_event_created_at, updated_at
-) AS (
-    -- Internal non-commercial entitlements retain their validity.
-    SELECT s.user_id,s.plan,NULL::text,NULL::text,NULL::text,NULL::text,NULL::text,false,
-        s.current_period_starts_at,s.current_period_ends_at,NULL::timestamptz,
-        COALESCE(s.plan='premium' AND (s.current_period_ends_at IS NULL OR s.current_period_ends_at>p_at),false),
-        NULL::timestamptz,s.updated_at
-    FROM user_subscription s WHERE p_user_id IS NULL OR s.user_id=p_user_id
-
-    UNION ALL
-
-    -- Store access comes exclusively from server-verified purchase projections.
-    SELECT
-        s.user_id, 'premium', s.provider, s.original_id, s.product_id,
-        s.billing_period, s.status, NOT s.auto_renew,
-        s.starts_at, s.expires_at,
-        CASE WHEN NOT s.auto_renew THEN s.verified_at END,
-        s.starts_at <= p_at AND s.expires_at > p_at
-            AND (s.status IN ('active', 'grace_period')
-                OR (s.provider = 'google_play' AND s.status = 'canceled')),
-        s.verified_at, s.verified_at
-    FROM billing_store_subscription AS s
-    WHERE s.user_id IS NOT NULL
-      AND NOT s.superseded
-      AND (p_user_id IS NULL OR s.user_id = p_user_id)
-
-    UNION ALL
-
-    -- Complimentary review access is independent of provider billing history.
-    SELECT
-        a.user_id,
-        'premium' AS plan,
-        NULL::text AS provider,
-        NULL::text AS provider_subscription_id,
-        NULL::text AS provider_price_id,
-        NULL::text AS billing_period,
-        NULL::text AS status,
-        false AS cancel_at_period_end,
-        a.starts_at AS current_period_starts_at,
-        NULL::timestamptz AS current_period_ends_at,
-        NULL::timestamptz AS canceled_at,
-        true AS access_granted,
-        NULL::timestamptz AS provider_event_created_at,
-        a.starts_at AS updated_at
-    FROM complimentary_accounts AS a
-)
-SELECT DISTINCT ON (c.user_id) c.*
-FROM subscription_candidates AS c
--- Prefer an actual eligible subscription over complimentary review access.
-ORDER BY
-    c.user_id,
-    c.access_granted DESC,
-    (c.status IN ('pending', 'active', 'grace_period',
-                  'past_due', 'on_hold', 'paused')) DESC NULLS LAST,
-    (c.plan = 'premium') DESC,
-    c.current_period_ends_at DESC NULLS FIRST,
-    c.updated_at DESC,
-    c.provider NULLS FIRST;
-$body$;
-CREATE OR REPLACE VIEW effective_user_subscription AS
-SELECT * FROM effective_subscription_at(NULL, statement_timestamp());
 -- END store billing
 
 -- BEGIN web account
@@ -1015,6 +935,7 @@ CREATE TABLE maintenance_job_status (
     work_remaining boolean DEFAULT false NOT NULL,
     last_error_code text,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    failed_count bigint NOT NULL DEFAULT 0 CHECK (failed_count >= 0),
     CONSTRAINT chk_maintenance_job_error CHECK ((((status = 'failed'::text) AND (last_error_code IS NOT NULL)) OR ((status <> 'failed'::text) AND (last_error_code IS NULL)))),
     CONSTRAINT chk_maintenance_job_finished CHECK ((((status = 'running'::text) AND (finished_at IS NULL) AND (duration_ms IS NULL)) OR ((status <> 'running'::text) AND (finished_at IS NOT NULL) AND (duration_ms IS NOT NULL)))),
     CONSTRAINT maintenance_job_status_duration_ms_check CHECK (((duration_ms IS NULL) OR ((duration_ms >= 0) AND (duration_ms <= 86400000)))),
@@ -1201,6 +1122,7 @@ CREATE TABLE admin_webauthn_challenge (
     consumed_at timestamp with time zone,
     ceremony_state bytea,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    initiating_session_id uuid REFERENCES admin_session(id) ON DELETE CASCADE,
     CONSTRAINT admin_webauthn_challenge_challenge_hash_check CHECK ((octet_length(challenge_hash) = 32)),
     CONSTRAINT admin_webauthn_challenge_check CHECK ((expires_at > created_at)),
     CONSTRAINT admin_webauthn_challenge_purpose_check CHECK ((purpose = ANY (ARRAY['bootstrap_registration'::text, 'additional_registration'::text, 'authentication'::text]))),
@@ -1214,6 +1136,9 @@ CREATE TABLE admin_webauthn_challenge (
 CREATE INDEX idx_admin_webauthn_challenge_consumed ON admin_webauthn_challenge USING btree (expires_at, id) WHERE (consumed_at IS NOT NULL);
 
 CREATE INDEX idx_admin_webauthn_challenge_expiry ON admin_webauthn_challenge USING btree (expires_at) WHERE (consumed_at IS NULL);
+
+CREATE INDEX admin_challenge_initiator ON public.admin_webauthn_challenge(initiating_session_id)
+  WHERE initiating_session_id IS NOT NULL;
 
 CREATE TABLE admin_auth_event (
     id uuid DEFAULT uuid_generate_v4() NOT NULL,
@@ -1302,256 +1227,6 @@ CREATE TABLE IF NOT EXISTS subscription_plan_feature_translation (
 );
 -- END localization
 
--- BEGIN account anonymization
-CREATE OR REPLACE FUNCTION fct_anonymize_user(p_user_id uuid) RETURNS void
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-  INSERT INTO account_tombstone (phone_number_hash, reason, expires_at)
-  SELECT phone_number_hash, 'banned_account', now() + INTERVAL '3 years'
-  FROM user_account
-  WHERE user_id = p_user_id AND is_banned = true
-  ON CONFLICT (phone_number_hash) DO UPDATE
-    SET expires_at = GREATEST(account_tombstone.expires_at, EXCLUDED.expires_at);
-
-  INSERT INTO data_access_log (accessed_user_id, accessor_role, action, reason)
-  VALUES (p_user_id, 'system', 'system_anonymize', 'Account erasure');
-
-  UPDATE match_init
-  SET status = 'ended', purge_after = COALESCE(purge_after, now() + INTERVAL '30 days')
-  WHERE (user1_id = p_user_id OR user2_id = p_user_id)
-    AND status IN ('active', 'awaiting_continuation', 'confirmed');
-
-  UPDATE chat_message SET content = '[Message supprimé]'
-  WHERE sender_id = p_user_id;
-
-  DELETE FROM user_profile WHERE user_id = p_user_id;
-  DELETE FROM user_preferences WHERE user_id = p_user_id;
-  DELETE FROM user_trait WHERE user_id = p_user_id;
-  DELETE FROM user_presence WHERE user_id = p_user_id;
-  DELETE FROM refresh_tokens WHERE user_id = p_user_id;
-  DELETE FROM device_token WHERE user_id = p_user_id;
-  DELETE FROM user_notification_preference WHERE user_id = p_user_id;
-  DELETE FROM notification WHERE user_id = p_user_id;
-  DELETE FROM user_block WHERE blocker_id = p_user_id OR blocked_id = p_user_id;
-  DELETE FROM user_subscription WHERE user_id = p_user_id;
-  DELETE FROM complimentary_premium_grant WHERE user_id = p_user_id;
-  DELETE FROM web_account_session WHERE user_id = p_user_id;
-  DELETE FROM web_account_challenge WHERE user_id = p_user_id OR requested_user_id = p_user_id;
-  UPDATE billing_store_subscription SET user_id=NULL, reference_encrypted=''::bytea WHERE user_id=p_user_id;
-  UPDATE billing_store_account SET user_id=NULL WHERE user_id=p_user_id;
-  DELETE FROM continuation_reservation WHERE user_id = p_user_id
-    OR match_id IN (SELECT id FROM match_init WHERE user1_id = p_user_id OR user2_id = p_user_id);
-  DELETE FROM advertising_reward_intent WHERE user_id = p_user_id;
-  DELETE FROM continuation_wallet WHERE user_id = p_user_id;
-  DELETE FROM continuation_usage WHERE user_id = p_user_id;
-  DELETE FROM match_state WHERE user_id = p_user_id;
-
-  UPDATE user_consent SET
-    withdrawn_at = COALESCE(withdrawn_at, now()),
-    ip_address = NULL,
-    user_agent = NULL
-  WHERE user_id = p_user_id;
-
-  UPDATE user_account SET
-    phone_number_hash = 'anon_' || encode(gen_random_bytes(16), 'hex'),
-    phone_number_encrypted = '',
-    is_banned = false,
-    discovery_paused = false,
-    preferred_language = 'fr',
-    banned_at = NULL,
-    banned_reason = NULL,
-    banned_by = NULL,
-    deleted_at = COALESCE(deleted_at, now()),
-    anonymized_at = now()
-  WHERE user_id = p_user_id;
-END;
-$$;
--- END account anonymization
-
-CREATE FUNCTION fct_check_user_age() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-  IF NEW.birthdate > (CURRENT_DATE - INTERVAL '18 years')::date THEN
-    RAISE EXCEPTION 'User must be at least 18 years old';
-  END IF;
-
-  RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION fct_erase_mobile_sessions() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-  DELETE FROM refresh_token_family WHERE user_id = NEW.user_id;
-  RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION fct_erase_notifications() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-  DELETE FROM notification WHERE user_id = NEW.user_id;
-  RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION fct_require_live_account() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path = pg_catalog, public, pg_temp
-    AS $$
-DECLARE
-  account_ids UUID[] := '{}';
-  column_name TEXT;
-  account_row RECORD;
-BEGIN
-  FOREACH column_name IN ARRAY TG_ARGV LOOP
-    account_ids := array_append(account_ids, (to_jsonb(NEW)->>column_name)::uuid);
-  END LOOP;
-  FOR account_row IN
-    SELECT user_id, deleted_at FROM user_account WHERE user_id = ANY(account_ids)
-    ORDER BY user_id FOR SHARE
-  LOOP
-    IF account_row.deleted_at IS NOT NULL THEN
-      RAISE EXCEPTION USING ERRCODE = 'P0E01', MESSAGE = 'account_unavailable';
-    END IF;
-  END LOOP;
-  RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION fct_require_live_match() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path = pg_catalog, public, pg_temp
-    AS $$
-DECLARE participant RECORD;
-BEGIN
-  FOR participant IN
-    SELECT account.user_id, account.deleted_at FROM user_account account
-    JOIN match_init m ON account.user_id IN (m.user1_id, m.user2_id)
-    WHERE m.id = NEW.match_id ORDER BY account.user_id FOR SHARE OF account
-  LOOP
-    IF participant.deleted_at IS NOT NULL THEN
-      RAISE EXCEPTION USING ERRCODE = 'P0E01', MESSAGE = 'account_unavailable';
-    END IF;
-  END LOOP;
-  RETURN NEW;
-END;
-$$;
-
--- Triggers (installés après toutes les tables et fonctions)
-
-
-CREATE TRIGGER trg_enforce_user_age BEFORE INSERT OR UPDATE ON user_profile FOR EACH ROW EXECUTE FUNCTION fct_check_user_age();
-
-CREATE TRIGGER trg_erase_mobile_sessions AFTER UPDATE OF deleted_at ON user_account FOR EACH ROW WHEN ((new.deleted_at IS NOT NULL)) EXECUTE FUNCTION fct_erase_mobile_sessions();
-
-CREATE TRIGGER trg_erase_notifications AFTER UPDATE OF deleted_at ON user_account FOR EACH ROW WHEN ((new.deleted_at IS NOT NULL)) EXECUTE FUNCTION fct_erase_notifications();
-
-CREATE TRIGGER trg_live_answer BEFORE INSERT OR UPDATE ON user_profile_answer FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-
-CREATE TRIGGER trg_live_block BEFORE INSERT ON user_block FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('blocker_id', 'blocked_id');
-
-
-CREATE TRIGGER trg_live_consent BEFORE INSERT ON user_consent FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_device BEFORE INSERT OR UPDATE ON device_token FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_dsr BEFORE INSERT ON data_subject_request FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_match BEFORE INSERT ON match_init FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user1_id', 'user2_id');
-
-CREATE TRIGGER trg_live_match_state BEFORE INSERT OR UPDATE ON match_state FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
-
-CREATE TRIGGER trg_live_message BEFORE INSERT ON chat_message FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
-
-CREATE TRIGGER trg_live_moderation BEFORE INSERT OR UPDATE ON content_moderation_case FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_notification BEFORE INSERT ON notification FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_photo BEFORE INSERT OR UPDATE ON user_photo FOR EACH ROW WHEN ((new.status <> 'deleting'::text)) EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_photo_request BEFORE INSERT ON photo_upload_request FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_preferences BEFORE INSERT OR UPDATE ON user_preferences FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_presence BEFORE INSERT OR UPDATE OF user_id, latitude, longitude, updated_at ON user_presence FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_presence_freshness BEFORE UPDATE OF is_location_fresh ON user_presence FOR EACH ROW WHEN (new.is_location_fresh) EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_profile BEFORE INSERT OR UPDATE ON user_profile FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_report BEFORE INSERT ON user_report FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('reporter_id');
-
-CREATE TRIGGER trg_live_subscription BEFORE INSERT OR UPDATE ON user_subscription FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_trait BEFORE INSERT OR UPDATE ON user_trait FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-
-CREATE TRIGGER trg_live_swipe BEFORE INSERT OR UPDATE ON swipe_decision FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('actor_id', 'target_id');
-
--- BEGIN continuation guards
-CREATE OR REPLACE FUNCTION fct_lock_continuation_subscription() RETURNS trigger
-LANGUAGE plpgsql AS $$
-DECLARE owner_id uuid;
-BEGIN
-  owner_id := CASE WHEN TG_OP = 'DELETE' THEN OLD.user_id ELSE NEW.user_id END;
-  IF owner_id IS NOT NULL THEN
-    PERFORM pg_advisory_xact_lock(hashtextextended(owner_id::text, 86302004));
-  END IF;
-  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
-  RETURN NEW;
-END;
-$$;
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_live_continuation_wallet' AND tgrelid = 'continuation_wallet'::regclass) THEN
-    CREATE TRIGGER trg_live_continuation_wallet BEFORE INSERT OR UPDATE ON continuation_wallet FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-    CREATE TRIGGER trg_live_continuation_reservation BEFORE INSERT OR UPDATE ON continuation_reservation FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
-    CREATE TRIGGER trg_live_advertising_reward BEFORE INSERT OR UPDATE ON advertising_reward_intent FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_continuation_subscription' AND tgrelid = 'user_subscription'::regclass) THEN
-    CREATE TRIGGER trg_continuation_subscription BEFORE INSERT OR UPDATE OR DELETE ON user_subscription FOR EACH ROW EXECUTE FUNCTION fct_lock_continuation_subscription();
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_continuation_store_subscription' AND tgrelid = 'billing_store_subscription'::regclass) THEN
-    CREATE TRIGGER trg_continuation_store_subscription BEFORE INSERT OR UPDATE OR DELETE ON billing_store_subscription FOR EACH ROW EXECUTE FUNCTION fct_lock_continuation_subscription();
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'trg_continuation_complimentary_premium' AND tgrelid = 'complimentary_premium_grant'::regclass) THEN
-    CREATE TRIGGER trg_continuation_complimentary_premium BEFORE INSERT OR UPDATE OR DELETE ON complimentary_premium_grant FOR EACH ROW EXECUTE FUNCTION fct_lock_continuation_subscription();
-    CREATE TRIGGER trg_live_complimentary_premium BEFORE INSERT OR UPDATE OF user_id,granted_at ON complimentary_premium_grant FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
-  END IF;
-END $$;
--- END continuation guards
-
--- BEGIN match inactivity
--- For confirmed matches expires_at is the inactivity deadline. Only confirmation
--- and a newly stored message renew it; reads, sessions and idempotent replays do not.
-CREATE OR REPLACE FUNCTION fct_track_match_inactivity() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-  IF NEW.status = 'confirmed' THEN
-    IF TG_OP = 'INSERT' THEN
-      NEW.expires_at := clock_timestamp() + INTERVAL '30 days';
-    ELSIF OLD.status <> 'confirmed' THEN
-      NEW.expires_at := clock_timestamp() + INTERVAL '30 days';
-    ELSIF NEW.last_message_at IS DISTINCT FROM OLD.last_message_at
-      AND NEW.last_message_at IS NOT NULL THEN
-      NEW.expires_at := NEW.last_message_at + INTERVAL '30 days';
-    END IF;
-  END IF;
-  RETURN NEW;
-END;
-$$;
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='trg_match_inactivity' AND tgrelid='match_init'::regclass) THEN
-    CREATE TRIGGER trg_match_inactivity BEFORE INSERT OR UPDATE OF status, last_message_at
-      ON match_init FOR EACH ROW EXECUTE FUNCTION fct_track_match_inactivity();
-  END IF;
-END $$;
--- END match inactivity
-
 -- BEGIN phone blocklist
 -- Observations never overwrite operator decisions. Numbers are never stored in plaintext.
 CREATE TABLE IF NOT EXISTS phone_blocklist_control (
@@ -1576,7 +1251,6 @@ CREATE TABLE IF NOT EXISTS phone_blocklist_source (
     last_error text CHECK (last_error ~ '^[a-z_]{1,64}$'),
     imported_count integer NOT NULL DEFAULT 0 CHECK (imported_count >= 0)
 );
-INSERT INTO phone_blocklist_source(source) VALUES ('castle'),('ip1') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS phone_blocklist_observation (
     entry_id uuid NOT NULL REFERENCES phone_blocklist_entry(id) ON DELETE CASCADE,
     source text NOT NULL REFERENCES phone_blocklist_source(source),
@@ -1641,523 +1315,151 @@ CREATE INDEX IF NOT EXISTS idx_support_case_queue ON support_case(status, create
 CREATE INDEX IF NOT EXISTS idx_support_case_expiry ON support_case(expires_at);
 CREATE INDEX IF NOT EXISTS idx_support_case_open_guest ON support_case(expires_at)
     WHERE user_id IS NULL AND status <> 'closed';
-
-CREATE OR REPLACE FUNCTION fct_save_data_request_reply() RETURNS trigger
-LANGUAGE plpgsql AS $$
-BEGIN
-    IF NEW.response IS NOT NULL AND NEW.response IS DISTINCT FROM OLD.response THEN
-        INSERT INTO data_request_message(request_id, author, body)
-        VALUES (NEW.id, 'team', NEW.response);
-    END IF;
-    RETURN NEW;
-END;
-$$;
-CREATE TRIGGER trg_save_data_request_reply AFTER UPDATE OF response ON data_subject_request
-FOR EACH ROW EXECUTE FUNCTION fct_save_data_request_reply();
 -- END customer cases
 
+-- One opaque change token per affected account, independent of DLQ retention.
+-- It is only compared for equality, never ordered or used for event replay.
+CREATE TABLE public.realtime_loss (
+  user_id uuid PRIMARY KEY REFERENCES public.user_account(user_id) ON DELETE CASCADE,
+  revision uuid NOT NULL
+);
+REVOKE ALL ON public.realtime_loss FROM PUBLIC, histae_app, histae_outbox, histae_maintenance, histae_phone_sync;
+GRANT SELECT ON public.realtime_loss TO histae_app;
 
--- The maintenance role runs bounded retention without direct access to secrets
--- or permission to delete active authentication, billing or privacy records.
--- BEGIN discovery location retention
-CREATE OR REPLACE FUNCTION fct_run_privacy_retention(
-  p_now timestamptz, p_limit bigint, p_fresh_seconds integer, p_retention_seconds integer
-)
-RETURNS bigint[] LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-DECLARE
-  cutoff timestamptz := LEAST(p_now, clock_timestamp());
-  affected bigint;
-  counts bigint[] := ARRAY[]::bigint[];
-BEGIN
-  IF p_now IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 1000
-    OR p_fresh_seconds IS NULL OR p_retention_seconds IS NULL
-    OR p_retention_seconds NOT BETWEEN 1 AND 86400
-    OR p_fresh_seconds NOT BETWEEN 1 AND p_retention_seconds THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid retention policy';
-  END IF;
-  -- Shared with the privacy maintenance leader and phone blocklist policy, respectively.
-  IF NOT pg_try_advisory_xact_lock(61202608) THEN
-    RETURN NULL;
-  END IF;
-  PERFORM pg_advisory_xact_lock_shared(86302016);
+-- Publications et preuves de consentement
+CREATE TABLE public.legal_publication (
+    consent_type text PRIMARY KEY,
+    document_version text NOT NULL CHECK (document_version <> ''),
+    require_explicit boolean NOT NULL DEFAULT true,
+    document_date date,
+    review_reference text,
+    CONSTRAINT legal_kind CHECK (
+        consent_type IN ('terms_of_service_acceptance','privacy_notice_acknowledgement',
+                         'sensitive_data_consent','location_consent'))
+);
+REVOKE ALL ON public.legal_publication FROM PUBLIC, histae_app;
+GRANT SELECT ON public.legal_publication TO histae_app;
 
-  -- Maintain the legacy freshness flag for a rollback. Discovery uses timestamps.
-  WITH stale AS (
-    SELECT user_id FROM user_presence
-    WHERE is_location_fresh AND updated_at <= cutoff - make_interval(secs => p_fresh_seconds)
-    ORDER BY updated_at,user_id LIMIT p_limit FOR UPDATE SKIP LOCKED
-  ) UPDATE user_presence SET is_location_fresh = false
-    WHERE user_id IN (SELECT user_id FROM stale);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+-- A reserved legacy identifier is not a publication. Keep it even if the
+-- last associated proof is later erased. Never infer an author or a date.
+CREATE TABLE public.legal_publication_history (
+  consent_type text NOT NULL,
+  document_version text NOT NULL,
+  previous_version text,
+  document_date date,
+  published_at timestamptz,
+  published_by uuid REFERENCES public.user_account(user_id) ON DELETE SET NULL,
+  review_reference text,
+  PRIMARY KEY (consent_type, document_version),
+  CONSTRAINT legal_history_shape CHECK (
+    (published_at IS NULL AND previous_version IS NULL AND published_by IS NULL
+        AND document_date IS NULL AND review_reference IS NULL)
+    OR (published_at IS NOT NULL AND (previous_version IS NULL OR previous_version <> document_version)))
+);
+REVOKE ALL ON public.legal_publication_history FROM PUBLIC, histae_app, histae_outbox,
+  histae_maintenance, histae_phone_sync;
 
-  -- Expired presences.
-  DELETE FROM user_presence WHERE user_id IN (
-    SELECT user_id FROM user_presence
-    WHERE updated_at <= cutoff - make_interval(secs => p_retention_seconds)
-    ORDER BY updated_at,user_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+-- A correction records an administrative event, never a new publication.
+CREATE TABLE public.legal_review_reference_history (
+  id uuid PRIMARY KEY DEFAULT uuidv7(),
+  consent_type text NOT NULL REFERENCES public.legal_publication(consent_type),
+  document_version text NOT NULL,
+  previous_reference text,
+  review_reference text NOT NULL,
+  changed_by uuid REFERENCES public.user_account(user_id) ON DELETE SET NULL,
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK (review_reference IS DISTINCT FROM previous_reference)
+);
+REVOKE ALL ON public.legal_review_reference_history
+  FROM PUBLIC, histae_app, histae_outbox, histae_maintenance, histae_phone_sync;
 
-  -- Expired swipes.
-  DELETE FROM swipe_decision WHERE (actor_id, target_id) IN (
-    SELECT actor_id, target_id FROM swipe_decision WHERE expires_at <= cutoff
-    ORDER BY expires_at, actor_id, target_id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+CREATE TABLE public.legal_mode_history (
+  id uuid PRIMARY KEY DEFAULT uuidv7(),
+  consent_type text NOT NULL REFERENCES public.legal_publication(consent_type),
+  document_version text NOT NULL,
+  previous_mode boolean NOT NULL,
+  require_explicit boolean NOT NULL CHECK (require_explicit<>previous_mode),
+  reason text NOT NULL CHECK (char_length(btrim(reason)) BETWEEN 3 AND 1000),
+  changed_by uuid REFERENCES public.user_account(user_id) ON DELETE SET NULL,
+  changed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON public.legal_mode_history FROM PUBLIC,histae_app,histae_outbox,histae_maintenance,histae_phone_sync;
 
-  -- Expired OTPs.
-  DELETE FROM otp_verification WHERE id IN (
-    SELECT id FROM otp_verification WHERE expires_at <= cutoff ORDER BY expires_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+-- This is an allow-list of content, not a publication or a user confirmation.
+CREATE TABLE public.legal_translation (
+    consent_type text NOT NULL CHECK (consent_type IN ('terms_of_service_acceptance','privacy_notice_acknowledgement','sensitive_data_consent','location_consent')),
+    document_version text NOT NULL CHECK (document_version COLLATE "C" ~ '^ed-[0-9a-f]{40}$'),
+    document_language text NOT NULL CHECK (document_language IN ('fr','en','es','it')),
+    document_url text NOT NULL UNIQUE CHECK (document_url = 'https://www.histae.com/' || document_language || '/legal/' || CASE consent_type WHEN 'terms_of_service_acceptance' THEN 'terms-of-use' WHEN 'privacy_notice_acknowledgement' THEN 'privacy-policy' WHEN 'sensitive_data_consent' THEN 'sensitive-data-consent' WHEN 'location_consent' THEN 'location-consent' END || '/' || document_version || '/'),
+    document_sha256 text NOT NULL CHECK (document_sha256 COLLATE "C" ~ '^[0-9a-f]{64}$'),
+    PRIMARY KEY (consent_type, document_version, document_language)
+);
+REVOKE ALL ON public.legal_translation FROM PUBLIC, histae_app, histae_outbox, histae_maintenance, histae_phone_sync;
+GRANT SELECT ON public.legal_translation TO histae_app;
 
-  -- Expired refresh tokens.
-  DELETE FROM refresh_tokens WHERE id IN (
-    SELECT id FROM refresh_tokens WHERE expires_at <= cutoff
-      AND NOT (rotation_result IS NOT NULL AND rotated_at > cutoff - INTERVAL '7 days')
-    ORDER BY expires_at,id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+CREATE TABLE public.legal_document (
+  slug text PRIMARY KEY CHECK(slug ~ '^[a-z-]+$'),
+  consent_type text UNIQUE,
+  initial_version text NOT NULL,
+  -- Only informational policies own this pointer. The existing consent catalogue
+  -- remains authoritative, including its legacy version identifiers.
+  policy_version text,
+  CHECK ((consent_type IS NULL) = (policy_version IS NOT NULL))
+);
+CREATE TABLE public.legal_edition (
+  slug text NOT NULL REFERENCES public.legal_document,
+  version text NOT NULL,
+  translations jsonb NOT NULL CHECK(public.legal_content_valid(translations,true)),
+  published_by uuid,
+  published_at timestamptz,
+  review_reference text,
+  document_date date,
+  PRIMARY KEY(slug,version),
+  CHECK (version=public.legal_content_version(slug,translations))
+);
 
-  -- Expired notifications.
-  DELETE FROM notification WHERE id IN (
-    SELECT id FROM notification WHERE expires_at <= cutoff ORDER BY expires_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+-- Références circulaires. Chaque édition appartient à un document qui
+-- pointe lui-même vers ses éditions initiale et, le cas échéant, courante.
+ALTER TABLE public.legal_document
+  ADD FOREIGN KEY (slug, initial_version) REFERENCES public.legal_edition,
+  ADD FOREIGN KEY (slug, policy_version) REFERENCES public.legal_edition;
 
-  -- Expired consents.
-  DELETE FROM user_consent WHERE id IN (
-    SELECT id FROM user_consent
-    WHERE withdrawn_at IS NOT NULL AND withdrawn_at <= cutoff - INTERVAL '5 years'
-    ORDER BY withdrawn_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+CREATE TABLE public.legal_draft (
+  slug text PRIMARY KEY REFERENCES public.legal_document,
+  revision uuid NOT NULL DEFAULT gen_random_uuid(),
+  base_version text,
+  translations jsonb NOT NULL,
+  in_review boolean NOT NULL,
+  edited_by uuid NOT NULL,
+  edited_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK(public.legal_content_valid(translations,in_review))
+);
+REVOKE ALL ON public.legal_document,public.legal_edition,public.legal_draft
+ FROM PUBLIC,histae_app,histae_outbox,histae_maintenance,histae_phone_sync;
+GRANT SELECT ON public.legal_document,public.legal_edition TO histae_app;
 
-  -- Expired data subject requests.
-  DELETE FROM data_subject_request WHERE id IN (
-    SELECT id FROM data_subject_request
-    WHERE status IN ('completed', 'rejected') AND completed_at IS NOT NULL
-      AND completed_at <= cutoff - INTERVAL '5 years'
-    ORDER BY completed_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
+CREATE VIEW public.legal_current AS
+ SELECT d.slug,d.consent_type,coalesce(d.policy_version,p.document_version) AS active_version,
+   CASE WHEN left(p.document_version,3)='ed-' THEN p.document_version
+        ELSE coalesce(d.policy_version,d.initial_version) END AS content_version
+ FROM public.legal_document d LEFT JOIN public.legal_publication p USING(consent_type);
+REVOKE ALL ON public.legal_current FROM PUBLIC,histae_app,histae_outbox,histae_maintenance,histae_phone_sync;
+GRANT SELECT ON public.legal_current TO histae_app;
 
-  -- Expired data access logs.
-  DELETE FROM data_access_log WHERE id IN (
-    SELECT id FROM data_access_log WHERE accessed_at <= cutoff - INTERVAL '1 year'
-    ORDER BY accessed_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired reports.
-  DELETE FROM user_report WHERE id IN (
-    SELECT id FROM user_report
-    WHERE status IN ('reviewed', 'dismissed') AND resolved_at IS NOT NULL
-      AND resolved_at <= cutoff - INTERVAL '3 years'
-    ORDER BY resolved_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired account tombstones.
-  DELETE FROM account_tombstone WHERE phone_number_hash IN (
-    SELECT phone_number_hash FROM account_tombstone WHERE expires_at <= cutoff
-    ORDER BY expires_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired account deletion tokens.
-  DELETE FROM account_deletion_token WHERE id IN (
-    SELECT id FROM account_deletion_token WHERE expires_at <= cutoff
-    ORDER BY expires_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired admin webauthn challenges.
-  DELETE FROM admin_webauthn_challenge WHERE id IN (
-    SELECT id FROM (
-      (SELECT id, expires_at FROM admin_webauthn_challenge
-       WHERE consumed_at IS NOT NULL ORDER BY expires_at, id LIMIT p_limit)
-      UNION ALL
-      (SELECT id, expires_at FROM admin_webauthn_challenge
-       WHERE consumed_at IS NULL AND expires_at <= cutoff
-       ORDER BY expires_at, id LIMIT p_limit)
-    ) AS candidates ORDER BY expires_at, id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired admin webauthn bootstraps.
-  DELETE FROM admin_webauthn_bootstrap WHERE id IN (
-    SELECT id FROM (
-      (SELECT id, expires_at FROM admin_webauthn_bootstrap
-       WHERE consumed_at IS NOT NULL ORDER BY expires_at, id LIMIT p_limit)
-      UNION ALL
-      (SELECT id, expires_at FROM admin_webauthn_bootstrap
-       WHERE consumed_at IS NULL AND expires_at <= cutoff
-       ORDER BY expires_at, id LIMIT p_limit)
-    ) AS candidates ORDER BY expires_at, id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired admin sessions.
-  DELETE FROM admin_session WHERE id IN (
-    SELECT id FROM (
-      (SELECT id, absolute_expires_at AS cleanup_at FROM admin_session
-       WHERE absolute_expires_at <= cutoff ORDER BY absolute_expires_at, id LIMIT p_limit)
-      UNION ALL
-      (SELECT id, revoked_at AS cleanup_at FROM admin_session
-       WHERE revoked_at <= cutoff - INTERVAL '24 hours' AND absolute_expires_at > cutoff
-       ORDER BY revoked_at, id LIMIT p_limit)
-    ) AS candidates ORDER BY cleanup_at, id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired admin auth events.
-  DELETE FROM admin_auth_event WHERE id IN (
-    SELECT id FROM admin_auth_event WHERE created_at <= cutoff - INTERVAL '1 year'
-    ORDER BY created_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired outbox operator actions.
-  DELETE FROM outbox_operator_action WHERE id IN (
-    SELECT id FROM outbox_operator_action WHERE created_at <= cutoff - INTERVAL '1 year'
-    ORDER BY created_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired mobile sessions.
-  DELETE FROM refresh_token_family WHERE id IN (
-    SELECT family.id FROM refresh_token_family AS family
-    WHERE family.expires_at <= cutoff
-      AND NOT EXISTS (SELECT 1 FROM refresh_tokens WHERE family_id = family.id)
-    ORDER BY family.expires_at, family.id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired reward intents.
-  DELETE FROM advertising_reward_intent WHERE id IN (SELECT id FROM advertising_reward_intent WHERE created_at <= cutoff - INTERVAL '90 days' ORDER BY created_at,id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired continuation reservations.
-  DELETE FROM continuation_reservation WHERE (match_id,user_id) IN (SELECT r.match_id,r.user_id FROM continuation_reservation r JOIN match_init m ON m.id=r.match_id WHERE m.status<>'awaiting_continuation' OR m.expires_at<=cutoff ORDER BY m.expires_at,r.match_id,r.user_id LIMIT p_limit FOR UPDATE OF m SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired continuation usage.
-  DELETE FROM continuation_usage WHERE (user_id,week_start) IN (SELECT u.user_id,u.week_start FROM continuation_usage u WHERE u.week_start < (cutoff AT TIME ZONE 'UTC')::date - 90 AND NOT EXISTS(SELECT 1 FROM continuation_reservation r WHERE r.user_id=u.user_id AND r.week_start=u.week_start) ORDER BY u.week_start,u.user_id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired sms attempts.
-  DELETE FROM sms_send_attempt WHERE delivery_id IN (
-    SELECT delivery_id FROM sms_send_attempt WHERE reserved_at <= cutoff - interval '25 hours'
-    ORDER BY reserved_at LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired web challenges.
-  DELETE FROM web_account_challenge WHERE id IN (SELECT id FROM web_account_challenge WHERE expires_at <= cutoff ORDER BY expires_at,id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired web sessions.
-  DELETE FROM web_account_session WHERE token_hash IN (SELECT token_hash FROM web_account_session WHERE expires_at <= cutoff ORDER BY expires_at,token_hash LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired store notifications.
-  DELETE FROM billing_store_notification WHERE id IN (SELECT id FROM billing_store_notification WHERE processed_at <= cutoff - interval '7 days' OR received_at <= cutoff - interval '90 days' ORDER BY received_at,id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired store subscriptions.
-  DELETE FROM billing_store_subscription WHERE id IN (SELECT id FROM billing_store_subscription WHERE expires_at <= cutoff - interval '400 days' AND next_check_at <= cutoff ORDER BY expires_at,id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired store accounts.
-  DELETE FROM billing_store_account WHERE id IN (SELECT a.id FROM billing_store_account a WHERE a.user_id IS NULL AND a.created_at <= cutoff - interval '400 days' AND NOT EXISTS(SELECT 1 FROM billing_store_subscription s WHERE s.account_id=a.id) ORDER BY a.created_at,a.id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired mobile OTP requests.
-  DELETE FROM mobile_otp_request WHERE id IN (
-    SELECT id FROM mobile_otp_request WHERE expires_at <= cutoff AND resend_at <= cutoff
-    ORDER BY expires_at,id LIMIT p_limit);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired refresh recoveries.
-  UPDATE refresh_tokens SET rotation_result=NULL WHERE id IN (
-    SELECT id FROM refresh_tokens WHERE rotation_result IS NOT NULL
-      AND rotated_at <= cutoff - INTERVAL '7 days'
-    ORDER BY rotated_at,id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired phone observations.
-  DELETE FROM phone_blocklist_observation WHERE (entry_id,source) IN (
-    SELECT entry_id,source FROM phone_blocklist_observation WHERE last_seen_at<=cutoff-INTERVAL '180 days'
-    ORDER BY last_seen_at,entry_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired phone policies.
-  DELETE FROM phone_blocklist_entry WHERE id IN (
-    SELECT e.id FROM phone_blocklist_entry e WHERE e.updated_at<=cutoff-INTERVAL '180 days'
-      AND (e.decision_until IS NULL OR e.decision_until<=cutoff)
-      AND NOT EXISTS(SELECT 1 FROM phone_blocklist_observation o WHERE o.entry_id=e.id)
-    ORDER BY e.created_at,e.id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired support cases.
-  DELETE FROM support_case WHERE id IN (
-    SELECT id FROM support_case WHERE expires_at <= cutoff ORDER BY expires_at,id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired erasure receipts.
-  DELETE FROM erasure_receipt WHERE user_id IN (
-    SELECT user_id FROM erasure_receipt WHERE expires_at <= cutoff ORDER BY expires_at,user_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  -- Expired assisted exports.
-  DELETE FROM assisted_data_export WHERE request_id IN (
-    SELECT request_id FROM assisted_data_export WHERE expires_at <= cutoff ORDER BY expires_at,request_id LIMIT p_limit FOR UPDATE SKIP LOCKED);
-  GET DIAGNOSTICS affected = ROW_COUNT;
-  counts := array_append(counts, affected);
-
-  RETURN counts;
-END;
-$$;
-REVOKE EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint, integer, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint, integer, integer)
-  TO histae_app, histae_maintenance;
-
--- Retain the previous worker entry point and policy for a binary rollback.
-CREATE OR REPLACE FUNCTION fct_run_privacy_retention(p_now timestamptz, p_limit bigint)
-RETURNS bigint[] LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT public.fct_run_privacy_retention(p_now, p_limit, 3600, 86400)
-$$;
-REVOKE EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_run_privacy_retention(timestamptz, bigint) TO histae_maintenance;
--- END discovery location retention
-
--- Narrow row locks preserve synchronization without granting UPDATE on accounts.
-CREATE FUNCTION fct_lock_live_account(p_user_id uuid, p_allow_banned boolean)
-RETURNS SETOF uuid LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT user_id FROM user_account
-  WHERE user_id = p_user_id AND deleted_at IS NULL AND (p_allow_banned OR NOT is_banned)
-  FOR SHARE
-$$;
-REVOKE EXECUTE ON FUNCTION fct_lock_live_account(uuid, boolean) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_lock_live_account(uuid, boolean) TO histae_outbox, histae_maintenance;
-
-CREATE FUNCTION fct_lock_billing_store_account(p_user_id uuid)
-RETURNS SETOF uuid LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT id FROM billing_store_account WHERE user_id = p_user_id FOR SHARE
-$$;
-REVOKE EXECUTE ON FUNCTION fct_lock_billing_store_account(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_lock_billing_store_account(uuid) TO histae_outbox;
-
-CREATE FUNCTION fct_lock_sms_send_control()
-RETURNS boolean LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT suspended FROM sms_send_control WHERE singleton FOR UPDATE
-$$;
-REVOKE EXECUTE ON FUNCTION fct_lock_sms_send_control() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_lock_sms_send_control() TO histae_outbox;
-
-CREATE FUNCTION fct_data_request_has_reply(p_request_id uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM data_subject_request WHERE id = p_request_id AND nullif(btrim(response), '') IS NOT NULL
-  )
-$$;
-REVOKE EXECUTE ON FUNCTION fct_data_request_has_reply(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_data_request_has_reply(uuid) TO histae_outbox, histae_maintenance;
-
-CREATE FUNCTION fct_assisted_export_is_available(p_request_id uuid, p_grant_id uuid)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM assisted_data_export AS grant_record
-    JOIN data_subject_request AS request ON request.id = grant_record.request_id
-    WHERE grant_record.id = p_grant_id AND request.id = p_request_id
-      AND grant_record.expires_at > clock_timestamp()
-      AND request.type IN ('access', 'portability')
-      AND request.status IN ('in_progress', 'completed')
-  )
-$$;
-REVOKE EXECUTE ON FUNCTION fct_assisted_export_is_available(uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_assisted_export_is_available(uuid, uuid) TO histae_outbox, histae_maintenance;
-
-CREATE FUNCTION fct_support_case_update_is_current(p_case_id uuid, p_user_id uuid, p_updated_at timestamptz)
-RETURNS boolean LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM support_case
-    WHERE id = p_case_id AND user_id = p_user_id AND updated_at = p_updated_at
-      AND expires_at > clock_timestamp() AND status IN ('in_progress', 'closed')
-  )
-$$;
-REVOKE EXECUTE ON FUNCTION fct_support_case_update_is_current(uuid, uuid, timestamptz) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_support_case_update_is_current(uuid, uuid, timestamptz) TO histae_outbox, histae_maintenance;
-
-CREATE FUNCTION fct_pending_web_otp(p_challenge_id uuid)
-RETURNS TABLE (encrypted_phone bytea, phone_hash text, language text)
-LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  SELECT a.phone_number_encrypted, c.phone_hash, c.language
-  FROM web_account_challenge c
-  JOIN user_account a ON a.user_id = c.user_id
-  WHERE c.id = p_challenge_id AND NOT c.consumed AND c.attempts < 5 AND c.expires_at > clock_timestamp()
-    AND a.phone_number_hash = c.phone_hash
-    AND a.deleted_at IS NULL AND NOT a.is_banned AND NOT a.is_review_account
-    AND EXISTS (
-      SELECT 1 FROM outbox_event e WHERE e.event_type = 'identity.web_otp.send'
-        AND e.aggregate_id = c.id AND e.status IN ('pending', 'processing')
-    )
-$$;
-REVOKE EXECUTE ON FUNCTION fct_pending_web_otp(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_pending_web_otp(uuid) TO histae_outbox;
-
-CREATE FUNCTION fct_complete_claimed_erasure(p_event_id uuid, p_worker_id uuid, p_request_id uuid)
-RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-DECLARE
-  target_user_id uuid;
-BEGIN
-  PERFORM 1 FROM outbox_event
-    WHERE id = p_event_id AND aggregate_id = p_request_id AND event_type = 'account.erase'
-      AND status = 'processing' AND locked_by = p_worker_id FOR UPDATE;
-  IF NOT FOUND THEN
-    RETURN false;
-  END IF;
-  SELECT user_id INTO target_user_id FROM account_erasure
-    WHERE request_id = p_request_id AND step = 'postgres' FOR UPDATE;
-  IF NOT FOUND THEN
-    RETURN false;
-  END IF;
-
-  PERFORM id FROM match_init WHERE user1_id = target_user_id OR user2_id = target_user_id
-    ORDER BY id FOR UPDATE;
-  PERFORM 1 FROM user_account WHERE user_id = target_user_id AND deleted_at IS NOT NULL FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'account erasure requires a deleted account';
-  END IF;
-  PERFORM 1 FROM data_subject_request
-    WHERE id = p_request_id AND user_id = target_user_id AND status = 'in_progress' AND type = 'erasure'
-    FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'account erasure request is unavailable';
-  END IF;
-  IF EXISTS (SELECT 1 FROM user_photo WHERE user_id = target_user_id)
-    OR EXISTS (SELECT 1 FROM swipe_decision WHERE actor_id = target_user_id OR target_id = target_user_id) THEN
-    RAISE EXCEPTION 'account erasure has pending cleanup';
-  END IF;
-
-  DELETE FROM photo_upload_request WHERE user_id = target_user_id;
-  DELETE FROM admin_session WHERE user_id = target_user_id;
-  DELETE FROM admin_webauthn_challenge WHERE user_id = target_user_id;
-  DELETE FROM admin_webauthn_bootstrap WHERE user_id = target_user_id;
-  DELETE FROM admin_webauthn_credential WHERE user_id = target_user_id;
-  DELETE FROM support_case WHERE user_id = target_user_id;
-  PERFORM fct_anonymize_user(target_user_id);
-
-  UPDATE data_subject_request SET status = 'completed', completed_at = clock_timestamp()
-    WHERE id = p_request_id;
-  UPDATE account_erasure SET step = 'completed', updated_at = clock_timestamp(), completed_at = clock_timestamp()
-    WHERE request_id = p_request_id;
-  RETURN true;
-END;
-$$;
-REVOKE EXECUTE ON FUNCTION fct_complete_claimed_erasure(uuid, uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_complete_claimed_erasure(uuid, uuid, uuid) TO histae_outbox;
-
-
-CREATE FUNCTION fct_purge_expired_match_messages(p_now timestamptz, p_limit bigint)
-RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-DECLARE deleted bigint;
-BEGIN
-  IF p_now IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 5000 THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid match cleanup batch';
-  END IF;
-  WITH candidates AS MATERIALIZED (
-           SELECT message.id FROM match_init AS match_record
-           JOIN chat_message AS message ON message.match_id = match_record.id
-           WHERE match_record.status IN ('expired', 'ended')
-             AND match_record.purge_after <= LEAST(p_now, statement_timestamp())
-           ORDER BY match_record.purge_after, match_record.id,
-                    message.created_at, message.id
-           LIMIT p_limit FOR UPDATE OF message SKIP LOCKED
-         )
-         DELETE FROM chat_message AS message USING candidates
-         WHERE message.id = candidates.id;
-  GET DIAGNOSTICS deleted = ROW_COUNT;
-  RETURN deleted;
-END;
-$$;
-REVOKE EXECUTE ON FUNCTION fct_purge_expired_match_messages(timestamptz, bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_purge_expired_match_messages(timestamptz, bigint) TO histae_maintenance;
-
-
-CREATE FUNCTION fct_purge_expired_match_notifications(p_now timestamptz, p_limit bigint)
-RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-DECLARE deleted bigint;
-BEGIN
-  IF p_now IS NULL OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 5000 THEN
-    RAISE EXCEPTION USING ERRCODE = '22023', MESSAGE = 'invalid match cleanup batch';
-  END IF;
-  WITH candidates AS MATERIALIZED (
-           SELECT notification.id FROM match_init AS match_record
-           JOIN notification
-             ON notification.user_id IN (match_record.user1_id, match_record.user2_id)
-            AND notification.payload->>'match_id' = match_record.id::text
-           WHERE match_record.status IN ('expired', 'ended')
-             AND match_record.purge_after <= LEAST(p_now, statement_timestamp())
-           ORDER BY match_record.purge_after, match_record.id,
-                    notification.created_at, notification.id
-           LIMIT p_limit FOR UPDATE OF notification SKIP LOCKED
-         )
-         DELETE FROM notification USING candidates
-         WHERE notification.id = candidates.id;
-  GET DIAGNOSTICS deleted = ROW_COUNT;
-  RETURN deleted;
-END;
-$$;
-REVOKE EXECUTE ON FUNCTION fct_purge_expired_match_notifications(timestamptz, bigint) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_purge_expired_match_notifications(timestamptz, bigint) TO histae_maintenance;
+CREATE TABLE public.histae_migration (
+    version integer PRIMARY KEY,
+    checksum text NOT NULL,
+    applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+REVOKE ALL ON public.histae_migration FROM PUBLIC, histae_app, histae_outbox,
+    histae_maintenance, histae_phone_sync;
 
 -- Workers have no default privileges. Keep these grants aligned with their
 -- repository queries and leave account, credential and financial writes to the API.
-GRANT SELECT (job_name, run_id, started_at, last_succeeded_at),
+GRANT SELECT (job_name, run_id, started_at, last_succeeded_at, status, finished_at),
   INSERT (job_name, run_id, status, started_at),
   UPDATE (run_id, status, started_at, finished_at, last_succeeded_at, duration_ms,
-          processed_count, batch_count, work_remaining, last_error_code, updated_at)
+          processed_count, failed_count, batch_count, work_remaining, last_error_code, updated_at)
   ON maintenance_job_status TO histae_outbox, histae_maintenance;
 
 GRANT SELECT (user_id, deleted_at, is_banned) ON user_account TO histae_outbox, histae_maintenance;
@@ -2239,55 +1541,18 @@ GRANT INSERT (id, notification_id, device_id, session_id) ON notification_push_d
 GRANT SELECT (id) ON outbox_event TO histae_maintenance;
 GRANT SELECT (user_id, idempotency_key, expires_at), DELETE ON photo_upload_request TO histae_maintenance;
 
--- Scheduling may only queue due subscriptions and move their reconciliation date.
-CREATE FUNCTION fct_schedule_store_reconciliation()
-RETURNS bigint LANGUAGE sql SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
-AS $$
-  WITH due AS MATERIALIZED (
-    SELECT id FROM billing_store_subscription
-    WHERE user_id IS NOT NULL AND NOT superseded AND next_check_at <= clock_timestamp()
-      AND (expires_at > clock_timestamp() - INTERVAL '60 days' OR NOT acknowledged)
-    ORDER BY next_check_at, id LIMIT 100 FOR UPDATE SKIP LOCKED
-  ), queued AS (
-    INSERT INTO outbox_event (id, event_type, aggregate_id, payload)
-    SELECT uuidv7(), 'billing.store.reconcile', id, '{}'::jsonb FROM due
-    ON CONFLICT (event_type, aggregate_id) DO UPDATE
-      SET status = 'pending', attempts = 0, available_at = clock_timestamp(),
-          processed_at = NULL, last_error_code = NULL
-      WHERE outbox_event.status = 'completed'
-  ), rescheduled AS (
-    UPDATE billing_store_subscription s SET next_check_at = clock_timestamp() + INTERVAL '6 hours'
-    FROM due WHERE s.id = due.id RETURNING s.id
-  )
-  SELECT count(*) FROM rescheduled
-$$;
-REVOKE EXECUTE ON FUNCTION fct_schedule_store_reconciliation() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION fct_schedule_store_reconciliation() TO histae_maintenance;
+-- @views
 
-CREATE FUNCTION fct_require_worker_outbox_event_type() RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  IF (current_user = 'histae_maintenance' AND new.event_type <> 'notification.push')
-    OR (current_user = 'histae_outbox' AND new.event_type NOT IN ('photo.delete', 'billing.store.acknowledge')) THEN
-    RAISE insufficient_privilege USING MESSAGE = 'outbox event type is reserved for another workload';
-  END IF;
-  RETURN new;
-END;
-$$;
-CREATE TRIGGER trg_worker_outbox_event_type BEFORE INSERT ON outbox_event
-FOR EACH ROW EXECUTE FUNCTION fct_require_worker_outbox_event_type();
+CREATE VIEW effective_user_subscription AS
+SELECT * FROM effective_subscription_at(NULL, statement_timestamp());
 
-CREATE FUNCTION fct_require_worker_notification_type() RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  IF current_user = 'histae_maintenance' AND new.type NOT IN ('match_expiring', 'first_period_ending') THEN
-    RAISE insufficient_privilege USING MESSAGE = 'notification type is reserved for another workload';
-  END IF;
-  RETURN new;
-END;
-$$;
-CREATE TRIGGER trg_worker_notification_type BEFORE INSERT ON notification
-FOR EACH ROW EXECUTE FUNCTION fct_require_worker_notification_type();
+-- Consent filtering stays inside the lateral candidate scan, before LIMIT.
+CREATE VIEW public.discovery_mandatory_consent WITH (security_invoker=true) AS
+  SELECT terms.user_id FROM public.user_consent terms
+  JOIN public.user_consent notice USING(user_id)
+  WHERE terms.consent_type='terms_of_service_acceptance' AND terms.granted AND terms.withdrawn_at IS NULL
+    AND terms.document_version=(SELECT public.fct_legal_version('terms_of_service_acceptance'))
+    AND notice.consent_type='privacy_notice_acknowledgement' AND notice.granted AND notice.withdrawn_at IS NULL
+    AND notice.document_version=(SELECT public.fct_legal_version('privacy_notice_acknowledgement'));
+REVOKE ALL ON public.discovery_mandatory_consent FROM PUBLIC,histae_app,histae_outbox,histae_maintenance,histae_phone_sync;
+GRANT SELECT ON public.discovery_mandatory_consent TO histae_app;

@@ -2,12 +2,31 @@
 
 ## Ce que le migrateur vérifie
 
-Le verrou consultatif de session 86302003 couvre la détection, les réparations,
-les migrations et leur validation. L’historique `public.histae_migration` est
-réservé au migrateur. Chaque ligne contient la version, le SHA-256 du SQL
-embarqué et la date d’application. Le registre accepte uniquement un préfixe
-ordonné du manifeste compilé. Une version future, un trou, une empreinte
-modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
+Le verrou consultatif de session 86302003 couvre la détection, les réparations et la validation.
+Le registre `public.histae_migration` contient la version, le SHA-256 du SQL et la date d’application.
+
+- Sur base vide, le migrateur installe le [socle consolidé](database.md) avec
+  `histae.seed_fake_users=off`. Il vérifie les empreintes des colonnes, contraintes, index,
+  fonctions `fct_*`, triggers et vues, les extensions, les plans et les privilèges sensibles.
+  Il inscrit une ligne de version 16 avec l’empreinte du SQL assemblé dans la même transaction.
+- Sur base 016, il accepte cette ligne ou les 15 empreintes originales (1 puis 3 à 16).
+  Il ne rejoue aucun script et conserve les dates. Toute autre séquence, une empreinte modifiée
+  ou l’absence de registre sur une base peuplée bloquent la migration avant réparation des index.
+- Sur une ancienne installation, utiliser d’abord le migrateur et les guides de la révision
+  `40423d8` sur une copie isolée pour atteindre 016. Conserver les clés, les rôles et, avant
+  007, le [catalogue historique](legal-catalog.md#sauvegardes-antérieures-à-007).
+  Vérifier la copie et sa sauvegarde avant de passer au migrateur consolidé.
+  Un ancien migrateur ne reconnaît pas le registre à une ligne des installations neuves.
+
+Les index concurrents sont indépendants du rollback SQL. Une réparation peut subsister si le
+contrôle final échoue. Les empreintes du registre ne détectent pas toutes les modifications
+manuelles du schéma. Ne jamais forcer de ligne dans le registre.
+
+## Historique du socle 016
+
+Les noms ci-dessous désignent les fichiers de la révision `40423d8`. Pour toute évolution
+ultérieure, ajouter une migration distincte et tester les deux formes du registre.
+Le bootstrap administratif et le script de suppression restent hors du socle.
 
 | Version | Effet |
 |---|---|
@@ -23,59 +42,16 @@ modifiée ou une table d’historique vide bloquent le démarrage du migrateur.
 | 11 | Registre des traductions archivées pour les quatre documents de consentement. |
 | 12 | [Migration des textes juridiques](legal-content-012.md), éditions immuables et brouillons. |
 | 13 | [Fiches et historiques par document](legal-catalog.md), fonctions de lecture administratives. |
-| 14 | [Maintenance](../../db/014_maintenance.sql), échecs partiels et planification par boutique. |
-| 15 | [Rétention et photos](../../db/015_retention_and_uploads.sql), verrouillage des décisions expirées et reprise des envois après erreur de stockage. |
-| 16 | [Verrous de rétention](../../db/016_retention_locks.sql) pour les abonnements et les marqueurs de bannissement. |
-
-Ne plus éditer ces migrations une fois déployées. Ajouter les futures versions
-au manifeste, avec leur contrôle final et un test de reprise. Les scripts 000
-et de suppression ne font jamais partie des migrations de l’application.
-
-- Base vide avec rôles installés via 000, le migrateur installe 001 et 002
-  avec `histae.seed_fake_users=off`, contrôle le catalogue puis ajoute les
-  évolutions dans la même transaction.
-- Base historique sans registre, le migrateur vérifie les objets connus.
-  Il répare séparément certains index par `CONCURRENTLY`, puis complète
-  la variante historique sans rétention de localisation. Il compare le
-  catalogue à celui de PostgreSQL 18 de référence, avec les colonnes,
-  contraintes, index, fonctions `fct_*`, triggers et vues. Il contrôle
-  quatre extensions, les deux plans et huit fonctionnalités, les rôles
-  d’exécution et des privilèges sensibles. Ce contrôle ne compare pas chaque
-  ligne de traduction ni l’intégralité des ACL. Aucun rejeu du catalogue.
-  PostgreSQL 18 peut regrouper autrement les conditions `AND` après
-  `pg_dump` et `pg_restore`. Deux empreintes complètes supplémentaires sont
-  reconnues pour la contrainte de longueur de l’identifiant WebAuthn et le
-  prédicat de latitude de l’index géographique de découverte. Les autres
-  définitions restent contrôlées et les sommes des migrations restent strictes.
-- Base avec registre, les migrations connues sont ignorées après contrôle
-  de leurs empreintes. Des contrôles de présence et de privilèges complètent
-  la vérification à l’ouverture des connexions applicatives. Les sommes de
-  contrôle des migrations ne détectent pas toute modification manuelle ultérieure.
-
-Les index concurrents sont indépendants du rollback SQL. Une réparation
-peut subsister si le contrôle final refuse la base. Un index invalide connu
-est reconstruit au prochain lancement. Un écart hors de cette liste doit
-faire l’objet d’une analyse sur copie. Ne pas forcer de ligne dans le registre.
-
-## Passage de 008 à 009
-
-Pour une base en 008, aucune capture de catalogue ni nouvelle variable n’est nécessaire. Conserver la clé de hachage téléphonique. Vérifier les modes et les preuves avant et après la migration. Déployer l’API avant le dashboard et mettre à jour le [contrat des sessions](../api/admin-permissions.md). Les enrôlements supplémentaires déjà commencés sans identifiant de session doivent être relancés.
-
-Pour répéter le passage sur une archive synthétique avec un mélange de modes strict et compatible, fournir au script l’image contenant le migrateur 008 après les deux images cibles. Les trois valeurs sont des identifiants locaux d’images.
-
-```bash
-sudo bash scripts/verify-migration-copy.sh --fixture-v8 "$PG" "$API" "$API_008"
-```
+| 14 | [Maintenance](../../db/003_function_postgres.sql), échecs partiels et planification par boutique. |
+| 15 | [Rétention et photos](../../db/003_function_postgres.sql), verrouillage des décisions expirées et reprise des envois après erreur de stockage. |
+| 16 | [Verrous de rétention](../../db/003_function_postgres.sql) pour les abonnements et les marqueurs de bannissement. |
 
 ## Répétition locale sur une sauvegarde existante
 
 Utiliser une machine de test autorisée, avec Docker local sur disque chiffré.
 Prévoir la place pour la base décompressée, ses index et son journal WAL.
-Avant 007, placer à côté de l’archive le [fichier compagnon](legal-catalog.md)
-du catalogue de l’ancienne API. Pour `avant-migration.dump`, utiliser
-`avant-migration.dump.legal.json`. Le catalogue doit correspondre à la sauvegarde.
-Choisir une archive de confiance `pg_dump -Fc` complète, avec propriétaires et
-droits, sans registre ou avec une version comprise entre 004 et 016. Conserver cette archive hors du dépôt et du
+Choisir une archive de confiance `pg_dump -Fc` complète en version 016, avec propriétaires,
+droits et registre. Conserver cette archive hors du dépôt et du
 contexte de build. Ne pas copier le fichier `.env` de production.
 Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
 `PHONE_HASH_KEY` d’origine via le coffre de sauvegarde sur une machine
@@ -105,7 +81,7 @@ applicatif n’est lancé. Le premier essai génère une archive fictive contena
 un accord historique. Le second lit l’archive indiquée, sans la modifier.
 
 La restauration transactionnelle conserve les propriétaires et ACL. Le script
-contrôle le niveau du registre quand il existe, vérifie le propriétaire de `user_account`,
+contrôle le niveau du registre, vérifie le propriétaire de `user_account`,
 compare les comptages des tables historiques avant et après chacun des deux
 passages, puis contrôle versions, empreintes, dates du registre, triggers et
 absence de preuve explicite fabriquée. Si le contrôle des numéros ne comportait
@@ -113,16 +89,12 @@ aucune empreinte, la seule variation attendue est son initialisation à une
 ligne avec une clé aléatoire sur la copie jetable. Les comptages ne comparent pas chaque
 valeur métier. Le test ne valide ni le stockage objet ni les accès TLS réels.
 Le script compare l’empreinte de tous les événements de consentement dans l’ordre,
-y compris les retraits. Avant 003, il tient compte de l’ajout de la colonne
-`document_confirmed` avec la valeur `false`. Sur une archive versionnée, il vérifie
-aussi les anciennes lignes du registre, les publications et le nombre de révisions. Pour simuler
-l’évolution depuis 006, 005 ou 004, fournir également l’identifiant complet d’une image
-locale de confiance contenant le migrateur source, dans `API_V6`, `API_V5` ou `API_V4` selon le cas.
+y compris les retraits. Il vérifie les anciennes lignes du registre, les publications et le
+nombre de révisions. Pour tester une archive issue de l’ancien migrateur 016, fournir en
+dernier l’identifiant local de l’image construite à partir de `40423d8`.
 
 ```bash
-sudo bash scripts/verify-migration-copy.sh --fixture-v6 "$PG" "$API" "$API_V6"
-sudo bash scripts/verify-migration-copy.sh --fixture-v5 "$PG" "$API" "$API_V5"
-sudo bash scripts/verify-migration-copy.sh --fixture-v4 "$PG" "$API" "$API_V4"
+sudo bash scripts/verify-migration-copy.sh --fixture-v16 "$PG" "$API" "$API_016"
 ```
 
 Le conteneur temporaire et son volume anonyme sont supprimés à la sortie.
@@ -140,14 +112,14 @@ une sauvegarde réelle.
 2. Sauvegarder la base avec propriétaires et droits, les objets privés et les clés associées. Chiffrer hors hôte et consigner les sommes de contrôle. Voir [sauvegarde et restauration](database.md#sauvegarde-et-restauration).
 3. Vérifier les sommes et le catalogue par `pg_restore --list`, puis tester une restauration complète avec le script ci-dessus. La liste seule ne prouve pas la restaurabilité.
 4. Restaurer en staging avec les rôles d’origine et les mêmes extensions. Bloquer les sorties vers les fournisseurs, désactiver les tâches et utiliser des comptes de recette.
-5. Uniquement pour une base antérieure à 007, capturer les éditions avec le [catalogue historique](legal-catalog.md#sauvegardes-antérieures-à-007). Suspendre les écritures, l’ancienne API, les workers et tâches planifiées. En production, prendre une sauvegarde finale après cette suspension. Exécuter le migrateur cible sous `histae_migrate` avec la capture pour le premier passage en 007, puis une seconde fois en staging. Mesurer attente des verrous et durée.
-6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Attendre les versions 1 et 3 à 13, les mêmes empreintes historiques, puis un registre identique au second passage. `processed_count=1` indique une installation initiale, 0 une adoption ou une mise à niveau.
+5. Suspendre les écritures, l’ancienne API, les workers et les tâches planifiées. Prendre une sauvegarde finale. Lancer le migrateur cible sous `histae_migrate`, puis une seconde fois en staging.
+6. Contrôler le registre et les triggers avec les requêtes ci-dessous. Le registre doit rester identique aux deux passages. `processed_count=1` indique une installation initiale, 0 une base existante.
 7. Comparer les comptages, les preuves témoins et les droits des rôles. Contrôler également les objets référencés. Ne jamais lancer les tests destructifs de schéma sur cette copie ni sur la base de production.
 8. Vérifier la reprise des quatre éditions et des modes stricts. Comparer les versions et traductions réellement proposées par chaque instance. Ne pas supposer que les lignes préexistantes, potentiellement créées par un premier accord en 003, ont été approuvées.
 9. Démarrer l’API cible sans trafic public, puis son worker compatible. Garder les tâches et sorties réelles coupées en staging. Une ancienne version pourrait mal interpréter les invalidations.
 10. En staging, tester sur comptes fictifs les contrats de consentement valide, conflit 409, retrait, pagination, reconnexion SSE et relecture des droits. En production, limiter le contrôle à des lectures autorisées et aux sondes.
 11. Contrôler `/health/live`, `/health/ready`, les métriques du relais Valkey, les délais de file et les échecs définitifs. Réouvrir le trafic et reprendre les tâches seulement si les contrôles sont conformes.
-12. Arrêter en cas d’écart de schéma, empreinte, droits, preuves, éditions, délai excessif ou échec de sonde. Garder le trafic fermé. Comparer le catalogue historique à `db/baseline_catalog.sql` avant 003 sur une copie avec `SET search_path=public,pg_catalog`. Ne jamais forcer le registre.
+12. Arrêter en cas d’écart de schéma, empreinte, droits, preuves, éditions, délai excessif ou échec de sonde. Garder le trafic fermé. Ne jamais forcer le registre.
 13. Avant commit, corriger la cause et relancer après inspection des index. Après commit, privilégier un correctif en avant. Si une restauration s’impose, conserver l’état en échec, restaurer sur une cible séparée et réconcilier achats, effacements et objets depuis la sauvegarde. Répéter les contrôles avant bascule. Aucun retour arrière automatique.
 
 ```sql
@@ -195,13 +167,7 @@ Les publications importées de 006 peuvent avoir une référence nulle.
 
 ## Adoption des versions 010 et 011
 
-Pour tester depuis 009 avec un profil historique dont le sexe est absent, reprendre les identifiants locaux des images PostgreSQL et API cible du guide ci-dessus. Fournir en dernier l’image contenant le migrateur 009. La copie de test vérifie les valeurs, le verrouillage, la révision, les preuves et la stabilité au second passage.
-
-```bash
-sudo bash scripts/verify-migration-copy.sh --fixture-v9 "$PG" "$API" "$API_009"
-```
-
-Utiliser le migrateur normal sur une copie de la sauvegarde. La version 010 verrouille
+Ces changements relèvent du migrateur historique de la révision `40423d8`. La version 010 verrouille
 par prudence les profils historiques (y compris les champs sexe nuls) et ajoute une
 révision d’identité opaque. Les nouveaux profils dont le sexe est absent restent
 éligibles à une première saisie. La version 011 installe le registre des traductions

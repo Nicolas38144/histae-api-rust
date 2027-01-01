@@ -1,11 +1,22 @@
 # Feuille de route — API Rust
 
-Point du 31 décembre 2026. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
+Point du 1er janvier 2027. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
 Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
 Le second lot est intégré dans `dbacdff`, la simplification de la supervision dans `b4e5223`,
 les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2347`
 et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
+
+## Consolidation PostgreSQL — 1er janvier 2027
+
+- [x] [Socle 016](docs/database/database.md) regroupé par type d’objet. Le [migrateur](src/infra/migrations.rs)
+  conserve les empreintes historiques et inscrit une seule ligne sur base neuve.
+- [x] [Catalogue juridique initial](db/005_legal_seed.json) renuméroté en 005 sans changement
+  de contenu. Langues et identifiants vérifiés avec la configuration locale du site sous Debian 13.
+- [x] Sur Debian 13, PostgreSQL 18.7 et PostGIS 3.7.0 isolés, les exports `pg_dump --schema-only`
+  avec la même clé de restriction sont identiques avant et après consolidation. Restauration
+  des deux formats de registre et deuxième passage vérifiés. Les rôles applicatifs et les suites
+  `outbox_postgres` et `postgres_compatibility` passent. Aucun accès à la production.
 
 ## Audit correctif STAT-38 à STAT-41 — 31 décembre 2026 (UTC)
 
@@ -14,7 +25,7 @@ les permissions, les durées de conservation et les formats JSON restent inchang
 
 ### STAT-38 — Conserver un abonnement renouvelé pendant la purge
 
-- [x] La [migration 016](db/016_retention_locks.sql#L217) verrouille les abonnements
+- [x] La [migration 016](db/003_function_postgres.sql) verrouille les abonnements
   éligibles dans l’ordre du lot avec `FOR UPDATE SKIP LOCKED`. La suppression vérifie
   à nouveau les deux conditions, expiration depuis au moins 400 jours et prochaine
   vérification échue. La purge ne supprime plus un renouvellement validé entre la
@@ -22,9 +33,9 @@ les permissions, les durées de conservation et les formats JSON restent inchang
 
 ### STAT-39 — Préserver un marqueur de bannissement prolongé
 
-- [x] La [même migration](db/016_retention_locks.sql#L104) écarte les marqueurs en cours
+- [x] La [même migration](db/003_function_postgres.sql) écarte les marqueurs en cours
   de modification et vérifie leur échéance au moment de la suppression. La prolongation
-  de trois ans inscrite par [l’anonymisation](db/001_schema_postgres.sql#L1306) est conservée.
+  de trois ans inscrite par [l’anonymisation](db/003_function_postgres.sql#L106) est conservée.
 - [x] Les [tests de rétention](tests/store_billing_postgres.rs) couvrent les deux purges.
   Les témoins expirés disparaissent dès la première passe. Après validation, le droit
   Premium et le marqueur restent présents. Après annulation, la passe suivante supprime
@@ -232,7 +243,7 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 | Constat | Correction | Vérification locale |
 | --- | --- | --- |
 | STAT-21 | La [purge de l’outbox](src/outbox/pg.rs) ignore les lignes verrouillées et revérifie statut et échéance. | Remise en file concurrente préservée, témoin ancien supprimé. |
-| STAT-22 | La [rétention](db/015_retention_and_uploads.sql) protège les décisions de découverte renouvelées. | Renouvellement sur une seconde connexion, validité de 30 jours puis purge après expiration. |
+| STAT-22 | La [rétention](db/003_function_postgres.sql) protège les décisions de découverte renouvelées. | Renouvellement sur une seconde connexion, validité de 30 jours puis purge après expiration. |
 | STAT-23 | Un [échec de stockage](src/media/service.rs) libère la réservation et conserve l’empreinte de la demande. | Refus avant écriture, réponse perdue après écriture, autre contenu refusé et reprise avec la même clé. |
 | STAT-24 | Le [worker](src/app/outbox.rs) filtre les tâches des boutiques désactivées avant de réserver le lot. | Onze passages sans perte d’essai, progression de l’autre boutique puis reprise. |
 | STAT-25 | Le [compteur de tentatives](src/outbox/worker.rs) avance au démarrage du traitement. | Reprise d’un bail expiré avant traitement, ancien propriétaire refusé, renouvellement sans surcoût. |
@@ -256,7 +267,7 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 | --- | --- | --- |
 | STAT-11 | L’administration et Prometheus partagent [quatre tâches et leurs délais](src/operations/maintenance.rs). | Export limité aux quatre tâches actives. Les achats Apple et Google gardent leurs propres métriques. |
 | STAT-12 | [La maintenance](src/app/maintenance.rs) attend tous les traitements indépendants et signale l’échec de la planification. | Droit SQL retiré sur une base jetable, succès des matchs, des photos et de la rétention, puis reprise après restitution du droit. |
-| STAT-13 | [La planification](db/014_maintenance.sql) filtre les boutiques activées et décale uniquement les échéances des événements réellement remis en file. | Abonnement Apple exclu quand seul Google est actif, événement en attente préservé, événement terminé réutilisé. |
+| STAT-13 | [La planification](db/003_function_postgres.sql) filtre les boutiques activées et décale uniquement les échéances des événements réellement remis en file. | Abonnement Apple exclu quand seul Google est actif, événement en attente préservé, événement terminé réutilisé. |
 | STAT-14 | [Découverte DNS](docs/operations/observability.md) de chaque réplique conteneurisée et alerte si toutes les cibles disparaissent. | Trois adresses sur le réseau privé, dépendances distinguées par instance, files partagées comptées une seule fois dans Grafana. |
 | STAT-15 | [Nettoyage photo](src/media/maintenance.rs) partiel en échec avec travail restant, dernier succès conservé et compteurs séparés. | Suppression simulée en échec et contrôle du statut SQL, du code `maintenance_partial_failure` et des compteurs. |
 | STAT-16 | Les écritures concurrentes du [suivi des passes](src/operations/maintenance.rs) protègent le résultat du traitement effectif contre un abandon concurrent. | [Chevauchement des passes](tests/maintenance_outbox_postgres.rs) et inversion de l’ordre des écritures de démarrage. |

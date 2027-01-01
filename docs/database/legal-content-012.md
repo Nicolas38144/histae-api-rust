@@ -1,10 +1,11 @@
 # Migrer les textes juridiques de 011 vers 012
 
-> **Point de départ requis** — cette procédure concerne une base 011. Le migrateur actuel poursuit
-> jusqu’à 016. Sur une base 012 ou plus récente, suivre le [parcours normal](legal-catalog.md#base-déjà-migrée).
+> **Reprise historique** — cette procédure concerne une base 011 et les scripts de la révision
+> `40423d8`. Utiliser cette révision pour atteindre 016 avant le [parcours normal](legal-catalog.md#base-déjà-migrée).
 > Pour une installation vide, suivre le [premier démarrage](../deployment/integration.md#première-installation).
 
-La migration importe depuis `db/012_legal_seed.json` les six éditions initiales en français,
+La migration importe les six éditions initiales, désormais conservées dans
+[`db/005_legal_seed.json`](../../db/005_legal_seed.json), en français,
 anglais, espagnol et italien. PostgreSQL conserve les brouillons séparément
 des éditions immuables. Les quatre documents de consentement gardent leur
 version active et leur mode. Les deux politiques informatives ont leur propre

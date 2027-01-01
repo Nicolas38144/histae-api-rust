@@ -90,7 +90,7 @@ jobs:
             .[0] as $site | .[1] as $documents |
             ($site.legalDocuments | keys) == ($documents | map(.slug) | sort) and
             all($documents[]; (.translations | keys) == ($site.locales | keys))
-          ' ../histae-site/config/site.json db/012_legal_seed.json
+          ' ../histae-site/config/site.json db/005_legal_seed.json
 
       - name: Cache Cargo
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

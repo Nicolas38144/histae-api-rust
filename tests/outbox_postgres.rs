@@ -175,14 +175,14 @@ async fn assert_repeated_initialization_preserves_schema(
     );
     let mut connection = database.acquire().await?;
     let digest: String =
-        sqlx::query_scalar("SELECT checksum FROM histae_migration WHERE version=3")
+        sqlx::query_scalar("SELECT checksum FROM histae_migration WHERE version=16")
             .fetch_one(&mut *connection)
             .await?;
-    sqlx::query("UPDATE histae_migration SET checksum='invalid' WHERE version=3")
+    sqlx::query("UPDATE histae_migration SET checksum='invalid' WHERE version=16")
         .execute(&mut *connection)
         .await?;
     assert!(migrations::apply(config).await.is_err());
-    sqlx::query("UPDATE histae_migration SET checksum=$1 WHERE version=3")
+    sqlx::query("UPDATE histae_migration SET checksum=$1 WHERE version=16")
         .bind(digest)
         .execute(&mut *connection)
         .await?;
@@ -454,7 +454,7 @@ async fn assert_failed_initialization_rolls_back(
     sqlx::query("DROP TABLE unexpected")
         .execute(&mut connection)
         .await?;
-    // Force an error in migration 003, after the base schema and ledger were created.
+    // Force a collision after the first tables have been created.
     sqlx::query("CREATE TYPE legal_publication AS ENUM ('collision')")
         .execute(&mut connection)
         .await?;

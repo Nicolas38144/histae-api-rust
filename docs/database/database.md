@@ -7,13 +7,23 @@
 | Fichier | Usage |
 | --- | --- |
 | [000_bootstrap_postgres.sql](../../db/000_bootstrap_postgres.sql) | Rôles, extensions et permissions administratives |
-| [001_schema_postgres.sql](../../db/001_schema_postgres.sql) | Schéma de référence, avec contraintes, index et triggers |
-| [002_insert_postgres.sql](../../db/002_insert_postgres.sql) | Catalogue initial et données de démonstration sur demande explicite |
+| [001_schema_postgres.sql](../../db/001_schema_postgres.sql) | Tables, contraintes, index, vues et droits sur les relations |
+| [002_trigger_postgres.sql](../../db/002_trigger_postgres.sql) | Déclencheurs sur les tables |
+| [003_function_postgres.sql](../../db/003_function_postgres.sql) | Fonctions SQL et PL/pgSQL, y compris les fonctions de trigger et leurs droits |
+| [004_insert_postgres.sql](../../db/004_insert_postgres.sql) | Données initiales et données de démonstration facultatives |
+| [005_legal_seed.json](../../db/005_legal_seed.json) | Six éditions juridiques en quatre langues intégrées à 004 par le migrateur |
+| [baseline_catalog.sql](../../db/baseline_catalog.sql) | Requête de contrôle des empreintes du schéma neuf avant validation de la transaction |
 | [migrations.rs](../../src/infra/migrations.rs) | Initialisation ou contrôle du schéma PostgreSQL |
 | [query_indexes.rs](../../src/infra/query_indexes.rs) | Réparation des index manquants ou invalides |
 | [drop_postgres.sql](../../db/drop_postgres.sql) | Suppression manuelle du schéma de test |
 
-Les évolutions 003 à 016 sont ordonnées par le migrateur. Pour les textes et les décisions,
+Les numéros des fichiers regroupent les objets par type. Utiliser `db-migrate` pour respecter
+les dépendances entre eux. Il installe les validateurs de 003 avant les tables de 001, puis
+les autres fonctions, les vues qui les utilisent, les triggers et les données. Les repères
+`-- @application` et `-- @views` séparent ces étapes. Les clés étrangères circulaires de
+`legal_document` vers `legal_edition` sont ajoutées dès que les deux tables existent.
+
+Pour les textes et les décisions,
 les [tables juridiques](database-usage.md) et le [guide du catalogue](legal-catalog.md) détaillent le
 rôle des éditions, des preuves et des historiques. Sur une installation existante, contrôler le registre
 avant de choisir la [procédure de reprise](adoption.md).
@@ -38,24 +48,19 @@ les compteurs et les index qui séparent les parcours OTP.
 `CONCURRENTLY`. Un verrou consultatif sérialise ses exécutions. Un redéploiement conserve les données
 et le catalogue de la base.
 
-Suivre la [procédure d’adoption](adoption.md) avant déploiement. Le registre
-`public.histae_migration` couvre le socle 001 + 002 et les évolutions 003 à 016.
-Suivre le [guide du catalogue juridique](legal-catalog.md) pour préserver les éditions et les consentements existants.
-Toute base historique inconnue nécessite un diagnostic sur copie avant migration.
+Le registre `public.histae_migration` reste en 016. Le migrateur accepte soit les 15 lignes
+historiques (1 puis 3 à 16), soit la ligne unique 16 des installations neuves. Il contrôle
+les empreintes sans modifier le registre. Pour une base sans registre ou antérieure à 016,
+utiliser d’abord le [migrateur historique sur copie](adoption.md). Ne jamais exécuter les
+fichiers consolidés sur une base peuplée.
 
-Suspendre la maintenance et attendre la fin de la passe en cours. Sur un ancien volume
-de développement, [réactiver le rôle de maintenance](postgres-roles.md#réappliquer-les-droits-sur-un-volume-existant)
-si nécessaire. Laisser `db-migrate` appliquer les migrations manquantes jusqu’à 016
-avant de démarrer la nouvelle API et ses workers. Reprendre la planification avec
-le nouveau binaire et synchroniser les règles Prometheus et les tableaux Grafana.
-
-- La [migration 014](../../db/014_maintenance.sql) ajoute `failed_count` aux statuts et
+- La [migration 014](../../db/003_function_postgres.sql) ajoute `failed_count` aux statuts et
   remplace la fonction de planification sans argument par une fonction à deux booléens.
   Parmi les rôles d’exécution, seul `histae_maintenance` peut l’appeler.
-- La [migration 015](../../db/015_retention_and_uploads.sql) protège les décisions de découverte
+- La [migration 015](../../db/003_function_postgres.sql) protège les décisions de découverte
   renouvelées pendant une purge et autorise l’état `retryable` après un échec du stockage.
   Les photos publiées et les durées de rétention restent inchangées.
-- La [migration 016](../../db/016_retention_locks.sql) protège les abonnements et les
+- La [migration 016](../../db/003_function_postgres.sql) protège les abonnements et les
   marqueurs de bannissement renouvelés pendant une purge. La maintenance ignore les lignes
   verrouillées et réévalue leur échéance lors d’une passe ultérieure. Les seuils de rétention,
   les permissions et le format des compteurs restent identiques.

@@ -48,7 +48,7 @@ def main():
     parser.add_argument("--native-maintenance", type=Path, help="Smoke the maintenance binary with its restricted PostgreSQL login")
     parser.add_argument("--native-phone-sync", type=Path, help="Optional live public-feed smoke after isolated tests; never sends SMS")
     parser.add_argument("--verify-discovery-location-upgrade", action="store_true",
-                        help="Verify the additive location upgrade and its spatial index on the disposable database")
+                        help="Verify location preservation and spatial index repair on the disposable database")
     parser.add_argument("--sudo-docker", action="store_true", help="Use sudo for Docker only, keep Cargo unprivileged")
     args = parser.parse_args()
     docker_command = ["sudo", "docker"] if args.sudo_docker else ["docker"]
@@ -158,13 +158,8 @@ def main():
                     failure_message="Isolated migration owner SQL failed",
                 )
 
-            if not args.verify_discovery_location_upgrade:
-                migrate()
-            else:
-                # Install the historical schema before introducing the ledger.
-                owner_sql("BEGIN; SET LOCAL histae.seed_fake_users='off';\n"
-                             + (ROOT / "db/001_schema_postgres.sql").read_text()
-                             + (ROOT / "db/002_insert_postgres.sql").read_text() + "\nCOMMIT;")
+            migrate()
+            if args.verify_discovery_location_upgrade:
                 user = uuid.uuid4()
                 owner_sql(f"""
                     INSERT INTO user_account(user_id,phone_number_hash,phone_number_encrypted)
@@ -173,7 +168,6 @@ def main():
                         VALUES('{user}',25.025,2.4,false,clock_timestamp()-interval '2 hours',
                                                        clock_timestamp()-interval '4 hours');
                     DROP INDEX idx_user_presence_discovery_geography;
-                    DROP FUNCTION fct_run_privacy_retention(timestamptz,bigint,integer,integer);
                 """)
                 snapshot = ("SELECT row_to_json(p) FROM user_presence p "
                             f"WHERE user_id='{user}'")

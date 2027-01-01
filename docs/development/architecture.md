@@ -133,7 +133,7 @@ Le [catalogue](../database/legal-catalog.md) relie trois usages de la même base
   historique peut différer de la version de contenu. `user_consent` conserve la preuve liée
   à la décision. Les deux politiques informatives ont leur propre version courante.
 - **Administrer** — `legal_draft` conserve les brouillons privés. Les fonctions de la
-  [migration 013](../../db/013_legal_dashboard.sql) renvoient la synthèse des fiches et
+  [migration 013](../../db/003_function_postgres.sql) renvoient la synthèse des fiches et
   l’historique filtré par document. Elles vérifient le rôle du superadmin.
 
 Le catalogue public ne lit aucune preuve. Le GET authentifié rapproche les dernières décisions

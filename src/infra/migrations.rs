@@ -7,8 +7,97 @@ use super::postgres::{
 };
 
 const MIGRATION_LOCK: i64 = 86_302_003;
-const SCHEMA: &str = include_str!("../../db/001_schema_postgres.sql");
-const SEED: &str = include_str!("../../db/002_insert_postgres.sql");
+const BASELINE_VERSION: i32 = 16;
+
+// Original SHA-256 values from the complete pre-consolidation ledger. Version 1
+// included the seed, so there was never a separate row for version 2.
+const LEGACY_HISTORY: &[(i32, &str)] = &[
+    (
+        1,
+        "4a365e4664fb2a9c165a6c0910eb795051551274ece6d86c9a76740de6404220",
+    ),
+    (
+        3,
+        "ed6956958f07710a616abd146ed514863d6b9c033275434eda3761cc33605a20",
+    ),
+    (
+        4,
+        "daff16c0d54fa1848b7eb7ce1981c2be74d6f46975a6bd4f1aa72c69f3a4cc43",
+    ),
+    (
+        5,
+        "c5b1a5b2f364ce1c2dc183fd6052b92fdba334e45e987eed570ba9a77f024d09",
+    ),
+    (
+        6,
+        "78b054b6c9c7ecb06d39c2336a962b1669083da82cc8cfb2bc368d4045d311cd",
+    ),
+    (
+        7,
+        "a8070d8ca2d4d82f90faa6ed0081c5f4402d927db8e94fa8f57f49cbbdbf1cff",
+    ),
+    (
+        8,
+        "1c4632ab350091076784b82794611a427cb307af570b9e8322aa874a6c64bee9",
+    ),
+    (
+        9,
+        "1b77a337af32f9cd88c6b9f2e7e40ddecf7b154d0d6382d1d48d8d0559e86deb",
+    ),
+    (
+        10,
+        "dec7023165e4f457dffe1750e01b9c062bbef028a3ab91aa39815d1bd350b7dd",
+    ),
+    (
+        11,
+        "9d4992dfa2a92a67caa79485a86358d383c91835773de363f463ce490d50cc72",
+    ),
+    (
+        12,
+        "0ea1c479dd593c991a6a6fd92cdee384c9415909b68aabbeb6a53a7c7018de3f",
+    ),
+    (
+        13,
+        "86e17dc27dc9fcebb2bdedf74729dc5b41631838337879245f3be7e6427abe5a",
+    ),
+    (
+        14,
+        "ef330dd48f3680da74cd6b5697b22f6b1beff5fdb36df9996279ba92e9ee6ca2",
+    ),
+    (
+        15,
+        "3b1492717efa899a258e873300762b3c52078819972dc1755774ea579f3eb0ca",
+    ),
+    (
+        16,
+        "072879fb236ba80170f25272da3b41496e8b079225def86ea0fb7422b67e1f31",
+    ),
+];
+
+static BASELINE: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+    // CHECK constraints need the immutable validators. SQL functions need the
+    // tables, and two views and all triggers need the application functions.
+    let (validators, functions) =
+        include_str!("../../db/003_function_postgres.sql").split_once("-- @application")?;
+    let (tables, views) =
+        include_str!("../../db/001_schema_postgres.sql").split_once("-- @views")?;
+    let triggers = include_str!("../../db/002_trigger_postgres.sql");
+    let seed = include_str!("../../db/004_insert_postgres.sql").replace(
+        "__LEGAL_SEED__",
+        include_str!("../../db/005_legal_seed.json"),
+    );
+    Some([validators, tables, functions, views, triggers, &seed].join("\n"))
+});
+
+fn valid_history(applied: &[(i32, String)], baseline: &str) -> bool {
+    if let [(BASELINE_VERSION, checksum)] = applied {
+        return checksum == &super::crypto::sha256_hex(baseline.as_bytes());
+    }
+    applied
+        .iter()
+        .map(|(v, hash)| (*v, hash.as_str()))
+        .eq(LEGACY_HISTORY.iter().copied())
+}
 
 pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
     apply_with_catalog(config, None).await
@@ -47,6 +136,9 @@ async fn apply_locked(
         .execute("SET search_path=public,pg_catalog")
         .await
         .map_err(map_sqlx_error)?;
+    let baseline = BASELINE
+        .as_deref()
+        .ok_or(DatabaseError::SchemaObjectsMissing)?;
     let populated: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = current_schema()
@@ -61,70 +153,25 @@ async fn apply_locked(
 
     if populated {
         verify_schema_compatibility_on(connection).await?;
-    }
-    let history: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
-            .fetch_one(&mut *connection)
-            .await
-            .map_err(map_sqlx_error)?;
-    // Keep the exact bytes used for migration checksums, including the baseline newline.
-    static BASELINE: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| format!("{SCHEMA}\n{SEED}"));
-    static LEGAL_CONTENT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        include_str!("../../db/012_legal_content.sql").replace(
-            "__LEGAL_SEED__",
-            include_str!("../../db/012_legal_seed.json"),
-        )
-    });
-    let versions = [
-        (1_i32, BASELINE.as_str()),
-        (3, include_str!("../../db/003_consent_proof.sql")),
-        (4, include_str!("../../db/004_realtime.sql")),
-        (5, include_str!("../../db/005_consistency.sql")),
-        (6, include_str!("../../db/006_legal_versions.sql")),
-        (7, include_str!("../../db/007_legal_catalog.sql")),
-        (8, include_str!("../../db/008_legal_review_reference.sql")),
-        (9, include_str!("../../db/009_authorization.sql")),
-        (10, include_str!("../../db/010_profile_lock.sql")),
-        (11, include_str!("../../db/011_legal_archive.sql")),
-        (12, LEGAL_CONTENT.as_str()),
-        (13, include_str!("../../db/013_legal_dashboard.sql")),
-        (14, include_str!("../../db/014_maintenance.sql")),
-        (15, include_str!("../../db/015_retention_and_uploads.sql")),
-        (16, include_str!("../../db/016_retention_locks.sql")),
-    ];
-    let applied = if history {
-        sqlx::query_as::<_, (i32, String)>(
+        let history: bool =
+            sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
+                .fetch_one(&mut *connection)
+                .await
+                .map_err(map_sqlx_error)?;
+        if !history {
+            return Err(DatabaseError::SchemaObjectsMissing);
+        }
+        let applied = sqlx::query_as::<_, (i32, String)>(
             "SELECT version,checksum FROM public.histae_migration ORDER BY version",
         )
         .fetch_all(&mut *connection)
         .await
-        .map_err(map_sqlx_error)?
-    } else {
-        Vec::new()
-    };
-    if (history && applied.is_empty())
-        || applied.len() > versions.len()
-        || applied
-            .iter()
-            .zip(&versions)
-            .any(|((version, digest), (expected, sql))| {
-                version != expected || digest != &super::crypto::sha256_hex(sql.as_bytes())
-            })
-    {
-        tracing::error!(target: "histae", event_code = "migration_history_mismatch");
-        return Err(DatabaseError::SchemaObjectsMissing);
-    }
-    if populated && !history {
-        // Reject unknown base objects before making non-transactional index
-        // repairs. Preview the supported retention upgrade without persisting it.
-        let mut preview = connection.begin().await.map_err(map_sqlx_error)?;
-        prepare_legacy_retention(&mut preview).await?;
-        verify_baseline(&mut preview, false).await?;
-        preview.rollback().await.map_err(map_sqlx_error)?;
-    }
-    if populated {
-        // Repair concurrent builds independently of the transactional ledger.
+        .map_err(map_sqlx_error)?;
+        if !valid_history(&applied, baseline) {
+            tracing::error!(target: "histae", event_code = "migration_history_mismatch");
+            return Err(DatabaseError::SchemaObjectsMissing);
+        }
+        // Repair concurrent builds only after validating the complete ledger.
         super::query_indexes::apply(connection).await?;
     }
     let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
@@ -132,45 +179,20 @@ async fn apply_locked(
         tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
             .await
             .map_err(map_sqlx_error)?;
-        tx.execute(sqlx::raw_sql(SCHEMA))
-            .await
-            .map_err(map_sqlx_error)?;
-        tx.execute(sqlx::raw_sql(SEED))
-            .await
-            .map_err(map_sqlx_error)?;
-    } else if !history {
-        prepare_legacy_retention(&mut tx).await?;
-    }
-    if !history {
-        verify_baseline(&mut tx, true).await?;
-        tx.execute(sqlx::raw_sql(
-            "CREATE TABLE public.histae_migration (
-          version integer PRIMARY KEY, checksum text NOT NULL,
-          applied_at timestamptz NOT NULL DEFAULT clock_timestamp());
-          REVOKE ALL ON public.histae_migration FROM PUBLIC, histae_app, histae_outbox,
-              histae_maintenance,histae_phone_sync;",
-        ))
-        .await
-        .map_err(map_sqlx_error)?;
-    }
-    for (version, sql) in versions.iter().skip(applied.len()) {
-        if *version == 7
-            && let Some(data) = catalog
-        {
+        if let Some(data) = catalog {
             sqlx::query("SELECT set_config('histae.legal_import', $1, true)")
                 .bind(data)
                 .execute(&mut *tx)
                 .await
                 .map_err(map_sqlx_error)?;
         }
-        if *version != 1 {
-            tx.execute(sqlx::raw_sql(*sql))
-                .await
-                .map_err(map_sqlx_error)?;
-        }
+        tx.execute(sqlx::raw_sql(baseline))
+            .await
+            .map_err(map_sqlx_error)?;
+        verify_baseline(&mut tx).await?;
         sqlx::query("INSERT INTO public.histae_migration(version,checksum) VALUES($1,$2)")
-            .bind(version)
-            .bind(super::crypto::sha256_hex(sql.as_bytes()))
+            .bind(BASELINE_VERSION)
+            .bind(super::crypto::sha256_hex(baseline.as_bytes()))
             .execute(&mut *tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -181,50 +203,31 @@ async fn apply_locked(
     Ok(u32::from(!populated))
 }
 
-async fn prepare_legacy_retention(
-    connection: &mut sqlx::PgConnection,
-) -> Result<(), DatabaseError> {
-    let installed: bool = sqlx::query_scalar("SELECT to_regprocedure('public.fct_run_privacy_retention(timestamptz,bigint,integer,integer)') IS NOT NULL")
-            .fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
-    if !installed {
-        connection
-            .execute(sqlx::raw_sql(include_str!(
-                "../../db/legacy_location_retention.sql"
-            )))
-            .await
-            .map_err(map_sqlx_error)?;
-    }
-    Ok(())
-}
-
-async fn verify_baseline(
-    connection: &mut sqlx::PgConnection,
-    include_indexes: bool,
-) -> Result<(), DatabaseError> {
+async fn verify_baseline(connection: &mut sqlx::PgConnection) -> Result<(), DatabaseError> {
     const EXPECTED: &[(&str, &str)] = &[
         (
             "columns",
-            "05799c1a1fe5a7245a8958fbe836f47be8abae8615a5e110a2b6b96cf21cb09f",
+            "d930b275162b95f67d181018051107bbdca7e535872fcf1692444e402d9ffad3",
         ),
         (
             "constraints",
-            "240779581b2c1798b1df648b7151c0a1e649a61f68eb504f226da738e291f5a5",
+            "2974816d044a72d86f5f2d763ac76fcd5463893b93f1e0804d44c78d545053c9",
         ),
         (
             "functions",
-            "fc6f645594ca0d162360353c9d34f8d0e2cf69b379d25329c33b1f76618021c4",
+            "d50a0f6b8ad7d09baf8682124ac5ab86e92ebfac5de16800a553d1a132af30c0",
         ),
         (
             "indexes",
-            "a728f3d80137a66841fa617ffc417bdeb2903d7209181b7271d3f1645a6c259d",
+            "53417815183d4557da438666bff46e9f3599c63daf0955d843166f8159ab7a12",
         ),
         (
             "triggers",
-            "49b88673726ab051060b3798e7784e9755729c886c03af4cee09081fd16bda1e",
+            "bb0cb1944a04785d41c17dfb42685bb04fcbc703f84fd5a506674ac820c1ae81",
         ),
         (
             "views",
-            "1d0722f42a464d12b78bd13b4384a7f14f403a635458004e7fd2bccc3e6e144c",
+            "efca70a512dfd4fd8b3ea73cf983acd2bcabf150f6248cbd7eb297e471b9ec45",
         ),
     ];
     connection
@@ -237,23 +240,7 @@ async fn verify_baseline(
             .await
             .map_err(map_sqlx_error)?;
     for &(kind, digest) in EXPECTED {
-        if kind == "indexes" && !include_indexes {
-            continue;
-        }
-        // PostgreSQL 18 flattens the leading BETWEEN into two AND terms
-        // during pg_dump/pg_restore. Only accept the two verified whole-group
-        // fingerprints, never a partial match or a rewritten SQL expression.
-        let restored = match kind {
-            // admin_webauthn_credential credential_id length check.
-            "constraints" => "55816a6a7db59e926e4fbaabee4640b7ef0d4a4b926c5f605288d8cf38487848",
-            // idx_user_presence_discovery_geography latitude predicate.
-            "indexes" => "7aedd95c6f35d15046106f2956e31a8a2a81163348a5e9c02fca7d5d4ac3d2de",
-            _ => digest,
-        };
-        if !actual
-            .iter()
-            .any(|(k, d)| k == kind && (d == digest || d == restored))
-        {
+        if !actual.iter().any(|(k, d)| k == kind && d == digest) {
             tracing::error!(target: "histae", event_code = "migration_baseline_mismatch", category = kind);
             return Err(DatabaseError::SchemaObjectsMissing);
         }
@@ -346,4 +333,28 @@ pub(super) async fn verify_current_schema(
         return Err(DatabaseError::SchemaObjectsMissing);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_ledgers_are_accepted() {
+        let baseline = BASELINE.as_deref().expect("embedded SQL sections");
+        let valid_history = |rows: &[(i32, String)]| super::valid_history(rows, baseline);
+        let mut history: Vec<_> = LEGACY_HISTORY
+            .iter()
+            .map(|&(v, h)| (v, h.to_owned()))
+            .collect();
+        assert!(valid_history(&history));
+        assert!(!valid_history(&[]));
+        assert!(!valid_history(&history[..history.len() - 1]));
+        assert!(!valid_history(&history[history.len() - 1..]));
+        history[0].1.clear();
+        assert!(!valid_history(&history));
+        let digest = super::super::crypto::sha256_hex(baseline.as_bytes());
+        assert!(valid_history(&[(BASELINE_VERSION, digest.clone())]));
+        assert!(!valid_history(&[(BASELINE_VERSION + 1, digest)]));
+    }
 }

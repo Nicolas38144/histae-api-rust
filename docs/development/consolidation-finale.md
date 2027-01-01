@@ -73,13 +73,13 @@ Fichiers Flutter `registration_controller.dart`, `registration_page.dart`, `regi
 
 ### LEGAL-01 — éditions authentifiables
 
-PostgreSQL conserve les six documents en quatre langues et leurs éditions immuables. Chaque traduction a une URL de type `/{locale}/legal/{document}/{version}/`. La migration 012 fournit les textes initiaux. Le reverse proxy vérifie les URL versionnées auprès de l’API puis sert le lecteur générique. Ce dernier contrôle la langue, le document, la version demandée et le SHA-256 du Markdown UTF-8. En cas d’échec, il propose de réessayer. Les pages juridiques sont exclues du sitemap et portent la directive noindex.
+PostgreSQL conserve les six documents en quatre langues et leurs éditions immuables. Chaque traduction a une URL de type `/{locale}/legal/{document}/{version}/`. Le [catalogue initial](../../db/005_legal_seed.json) fournit les textes introduits par la migration 012. Le reverse proxy vérifie les URL versionnées auprès de l’API puis sert le lecteur générique. Ce dernier contrôle la langue, le document, la version demandée et le SHA-256 du Markdown UTF-8. En cas d’échec, il propose de réessayer. Les pages juridiques sont exclues du sitemap et portent la directive noindex.
 
 La migration 011 crée `legal_translation`, registre en lecture seule pour le rôle applicatif. Elle fixe le chemin par type, version et langue et protège les lignes existantes. La fonction de publication requiert quatre traductions après les contrôles de session, d'autorisation, de concurrence et d'ancienne version. Les modes `require_explicit` existants restent identiques. Les références administratives et les preuves historiques sont conservées.
 
 Le dashboard affiche les candidats, les quatre URL et leurs empreintes, et exige la confirmation explicite existante avant publication. Flutter vérifie l’empreinte des éditions archivées et affiche le Markdown dans l’application. Les anciennes éditions sans empreinte s’ouvrent dans le navigateur.
 
-Site `components/legal-reader.tsx`, `app/[lang]/legal/[document]/page.tsx` et reverse proxy `Caddyfile`. API `db/011_legal_archive.sql`, `db/012_legal_seed.json`, `src/profiles/{legal,publication,pg,store,domain,service}.rs`. Dashboard `src/pages/LegalDocuments.tsx`, `src/api/legal-documents.ts`, traductions et tests. Flutter `consent_state.dart` et `legal_repository.dart`.
+Site `components/legal-reader.tsx`, `app/[lang]/legal/[document]/page.tsx` et reverse proxy `Caddyfile`. API `db/011_legal_archive.sql`, `db/005_legal_seed.json`, `src/profiles/{legal,publication,pg,store,domain,service}.rs`. Dashboard `src/pages/LegalDocuments.tsx`, `src/api/legal-documents.ts`, traductions et tests. Flutter `consent_state.dart` et `legal_repository.dart`.
 
 Le test PostgreSQL relit les 24 traductions initiales via le routeur HTTP et vérifie le refus d’une édition inconnue. Les tests Playwright couvrent les 24 lecteurs, le changement de langue, la reprise après indisponibilité et les erreurs de version et d’empreinte.
 
@@ -111,7 +111,7 @@ Les tests de profil utilisent les exemples synthétiques de `tests/contract/shar
 
 Les fixtures Rust existantes couvrent déjà PostgreSQL isolé, les transactions de publication, les swipes, les protections d'accès, les révocations et la reprise SSE. La suite `outbox_postgres/legal.rs` a été étendue aux éditions archivées synthétiques, à un catalogue incomplet, au HTTP 204 sur un vrai routeur Axum raccordé à la base de test, à la publication concurrente, à une écriture devenue interdite puis à une confirmation explicite HTTP du nouveau document. `profiles_postgres/identity.rs` inclut la première saisie concurrente et le verrou après retrait.
 
-`tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les identifiants de documents et les langues entre le site et le catalogue initial de la migration 012, les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
+`tests/migration_archive_smoke.mjs` contrôle 010/011 dans un moteur PostgreSQL en mémoire avec tables synthétiques. Ce contrôle a réussi. Les vérifications croisées exécutées comparent les identifiants de documents et les langues entre le site et le [catalogue initial](../../db/005_legal_seed.json), les trois copies des fixtures, les parseurs, les URL de l'export et les scénarios client.
 
 La recette de bout en bout requise au paragraphe 11 de la mission reste partielle. L'API Rust complète, PostgreSQL/PostGIS, les dépendances (Valkey, stockage, notifications et services auxiliaires) et les clients réels ensemble doivent être démarrés sur une pile de recette synthétique. Les tests de concurrence PostgreSQL ont été exécutés séparément le 20 décembre.
 

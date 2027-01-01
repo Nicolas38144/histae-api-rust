@@ -1,6 +1,10 @@
+INSERT INTO sms_send_control(singleton) VALUES (true) ON CONFLICT DO NOTHING;
+
+INSERT INTO phone_blocklist_source(source) VALUES ('castle'),('ip1') ON CONFLICT DO NOTHING;
+
 -- =========================================
 -- INITIAL SUBSCRIPTION PLAN CATALOG
--- Run after schema_postgres.sql.
+-- Run after schema, functions and triggers.
 -- =========================================
 INSERT INTO subscription_plan (
   code, display_name, monthly_price_cents, annual_price_cents, currency, weekly_continuation_limit
@@ -560,3 +564,96 @@ INSERT INTO subscription_plan_feature_translation(plan_code,feature_code,languag
 INSERT INTO subscription_plan_feature_translation(plan_code,feature_code,language,display_name,description) SELECT plan_code,feature_code,'es','Sin publicidad','Premium no solicita vídeos recompensados.' FROM subscription_plan_feature WHERE plan_code='premium' AND feature_code='no_ads' ON CONFLICT DO NOTHING;
 INSERT INTO subscription_plan_feature_translation(plan_code,feature_code,language,display_name,description) SELECT plan_code,feature_code,'it','Senza pubblicità','Premium non richiede video con ricompensa.' FROM subscription_plan_feature WHERE plan_code='premium' AND feature_code='no_ads' ON CONFLICT DO NOTHING;
 -- END catalog translations
+
+-- Optional import into an empty catalogue. Pre-009 snapshots used compatibility mode.
+DO $$
+DECLARE
+  snapshot jsonb := nullif(current_setting('histae.legal_import', true), '')::jsonb;
+  item record;
+BEGIN
+  IF snapshot IS NOT NULL THEN
+    IF jsonb_typeof(snapshot->'documents') IS DISTINCT FROM 'array' OR EXISTS (
+        SELECT FROM jsonb_array_elements(snapshot->'documents') d
+        WHERE NOT d ? 'document_date' OR jsonb_typeof(d->'required_document_version') IS DISTINCT FROM 'string'
+          OR jsonb_typeof(d->'document_date') NOT IN ('null','string')) THEN
+      RAISE EXCEPTION 'Invalid legal document metadata';
+    END IF;
+    FOR item IN SELECT * FROM jsonb_to_recordset(snapshot->'documents')
+        AS d(consent_type text,required_document_version text,document_date text)
+    LOOP
+      IF item.required_document_version IS NULL
+         OR item.required_document_version COLLATE "C" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+         OR (item.document_date IS NOT NULL AND (item.document_date !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+             OR item.document_date::date::text <> item.document_date)) THEN
+        RAISE EXCEPTION 'Invalid legal snapshot';
+      END IF;
+      INSERT INTO public.legal_publication(consent_type,document_version,document_date,review_reference,require_explicit)
+      VALUES (item.consent_type,item.required_document_version,item.document_date::date,
+              nullif(btrim(snapshot->>'review_reference'),''),false);
+    END LOOP;
+    IF (SELECT count(*) FROM public.legal_publication) <> 4 THEN
+      RAISE EXCEPTION 'Incomplete legal snapshot';
+    END IF;
+  END IF;
+END
+$$;
+
+INSERT INTO public.legal_publication_history(consent_type,document_version)
+SELECT consent_type,document_version FROM public.user_consent
+UNION SELECT consent_type,document_version FROM public.legal_publication
+ON CONFLICT DO NOTHING;
+
+INSERT INTO public.legal_translation VALUES
+    ('terms_of_service_acceptance', 'ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876', 'fr', 'https://www.histae.com/fr/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/', 'a61a9bfff4bada763f74799c12624c15d21e241343d91e70bf722fda6651bb1a'),
+    ('terms_of_service_acceptance', 'ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876', 'en', 'https://www.histae.com/en/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/', '88b54cc982e6118c63987eb64dd75b8097f21acbb83e1251a82704346d428379'),
+    ('terms_of_service_acceptance', 'ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876', 'es', 'https://www.histae.com/es/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/', 'f0c1be2a17faffc68f36a786bda33f22d61ed6bf06f254b676a0579cb670c4a8'),
+    ('terms_of_service_acceptance', 'ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876', 'it', 'https://www.histae.com/it/legal/terms-of-use/ed-932e2fc8f914219d92ff19e3b3d37ad93a16b876/', '92adb5d810cefe4e0ed71a0eedf13c263976ceb9c249f195ff4362c4a1724117'),
+    ('privacy_notice_acknowledgement', 'ed-884966109fd0a33d732842622a37d189c094a28f', 'fr', 'https://www.histae.com/fr/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/', '833dde3aadb4e79ed99aadbc01c2bfd619cbfb39bdf39fd2f18ad957a0136121'),
+    ('privacy_notice_acknowledgement', 'ed-884966109fd0a33d732842622a37d189c094a28f', 'en', 'https://www.histae.com/en/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/', '0370279ff8f6048130a122ff01113a026f42430fcf75e41d549fbbc41002408d'),
+    ('privacy_notice_acknowledgement', 'ed-884966109fd0a33d732842622a37d189c094a28f', 'es', 'https://www.histae.com/es/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/', '77a5a2b9fa1b421d01cbe901ff220a921033a8d18b13d373f5bb2383541c27aa'),
+    ('privacy_notice_acknowledgement', 'ed-884966109fd0a33d732842622a37d189c094a28f', 'it', 'https://www.histae.com/it/legal/privacy-policy/ed-884966109fd0a33d732842622a37d189c094a28f/', '608866a1e22a3ef2023aac4e259a33465bb027269a63495e04e7b854649e0d4e'),
+    ('sensitive_data_consent', 'ed-3da27a6240285fbd76f5dacad136aab4f8bd1535', 'fr', 'https://www.histae.com/fr/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/', '34aee4f88a103eb6424921b8421c9aa446c121244e220bc9ace7115e0fd9b087'),
+    ('sensitive_data_consent', 'ed-3da27a6240285fbd76f5dacad136aab4f8bd1535', 'en', 'https://www.histae.com/en/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/', '8399d79ef5beca1e4ffdc53949c02a31138c020f6ca099526ca555264d1dd867'),
+    ('sensitive_data_consent', 'ed-3da27a6240285fbd76f5dacad136aab4f8bd1535', 'es', 'https://www.histae.com/es/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/', 'a272b1942224d1955a3cf9d321e8daf1b42f0cd973e9ac14c56c76ef3f15c028'),
+    ('sensitive_data_consent', 'ed-3da27a6240285fbd76f5dacad136aab4f8bd1535', 'it', 'https://www.histae.com/it/legal/sensitive-data-consent/ed-3da27a6240285fbd76f5dacad136aab4f8bd1535/', 'c774bf1c2c7916d3f298745afdb2f9f7f2ab5a2b0c3d35f3adb407d70dac6526'),
+    ('location_consent', 'ed-6224d2733919d46d984f8eeecab06f7f7736b2ac', 'fr', 'https://www.histae.com/fr/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/', '8b3ff67183c033f848cc94667f836edcaa42644960f29417af0fefaf46d50307'),
+    ('location_consent', 'ed-6224d2733919d46d984f8eeecab06f7f7736b2ac', 'en', 'https://www.histae.com/en/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/', 'fa780c2d1384937939bb530152613104164842d5f056e80844c26e79f64866b6'),
+    ('location_consent', 'ed-6224d2733919d46d984f8eeecab06f7f7736b2ac', 'es', 'https://www.histae.com/es/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/', 'f4552af5cdff5c9d65c120d2750e1fef3a303d2edec458f6fbb8aa6af57253d0'),
+    ('location_consent', 'ed-6224d2733919d46d984f8eeecab06f7f7736b2ac', 'it', 'https://www.histae.com/it/legal/location-consent/ed-6224d2733919d46d984f8eeecab06f7f7736b2ac/', '554f3c5a3d255778a93d1957c821ef1f1ff700640c346cdd0448e1fe47e771e9');
+
+-- Reject a collision rather than attaching a new digest to a historical edition.
+DO $$
+BEGIN
+    IF EXISTS (SELECT FROM public.legal_translation t
+        JOIN public.legal_publication_history h USING(consent_type,document_version)) THEN
+        RAISE EXCEPTION 'archive version already in use';
+    END IF;
+END;
+$$;
+
+DO $import$
+DECLARE item jsonb;
+BEGIN
+  FOR item IN SELECT * FROM jsonb_array_elements($seed$__LEGAL_SEED__$seed$::jsonb) LOOP
+    -- Les deux clés étrangères sont vérifiées à la fin de la même instruction.
+    WITH document AS (
+      INSERT INTO public.legal_document(slug,consent_type,initial_version,policy_version)
+      VALUES (item->>'slug',item->>'consent_type',item->>'version',
+              CASE WHEN item->>'consent_type' IS NULL THEN item->>'version' END)
+      RETURNING slug,initial_version
+    )
+    INSERT INTO public.legal_edition(slug,version,translations)
+      SELECT slug,initial_version,item->'translations' FROM document;
+  END LOOP;
+  IF (SELECT count(*) FROM public.legal_edition)<>6 OR EXISTS (
+    SELECT FROM public.legal_translation t
+    LEFT JOIN public.legal_document d USING(consent_type)
+    LEFT JOIN public.legal_edition e ON e.slug=d.slug AND e.version=t.document_version
+    WHERE e.slug IS NULL OR t.document_sha256 IS DISTINCT FROM
+      encode(sha256(convert_to(e.translations->>t.document_language,'UTF8')),'hex')
+  ) OR (SELECT count(*) FROM public.legal_translation)<>16 OR EXISTS (
+    SELECT FROM public.legal_publication p JOIN public.legal_document d USING(consent_type)
+    WHERE left(p.document_version,3)='ed-' AND p.document_version<>d.initial_version
+  ) THEN RAISE EXCEPTION 'Missing or mismatched historical legal content'; END IF;
+END
+$import$;

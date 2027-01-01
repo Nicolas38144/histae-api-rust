@@ -18,20 +18,11 @@ try {
     CREATE ROLE histae_outbox;
     CREATE ROLE histae_maintenance;
     CREATE ROLE histae_phone_sync;
-    CREATE TABLE user_profile (user_id integer PRIMARY KEY, firstname text, birthdate date, sex text, bio text);
-    INSERT INTO user_profile VALUES
-      (1,'Fixture A','1995-01-01',NULL,'bio'),(2,'Fixture B','1994-01-01','male','bio');
-    CREATE TABLE legal_publication_history (
-      consent_type text, document_version text, previous_version text, document_date date,
-      published_by uuid, published_at timestamptz, review_reference text,
-      PRIMARY KEY(consent_type,document_version)
+    CREATE TABLE user_profile (
+      user_id integer PRIMARY KEY, firstname text, birthdate date, sex text, bio text,
+      sex_locked boolean NOT NULL DEFAULT false, identity_revision uuid NOT NULL DEFAULT gen_random_uuid()
     );
-    CREATE TABLE legal_publication (
-      consent_type text PRIMARY KEY, document_version text, document_date date,
-      review_reference text, require_explicit boolean NOT NULL DEFAULT true
-    );
-    INSERT INTO legal_publication VALUES('terms_of_service_acceptance','legacy',NULL,'existing',false);
-    CREATE TABLE user_consent(consent_type text,document_version text);
+    CREATE TABLE user_consent(user_id uuid,consent_type text,document_version text,granted boolean,withdrawn_at timestamptz);
     CREATE TABLE user_account(user_id uuid PRIMARY KEY, role text,is_banned boolean,deleted_at timestamptz);
     CREATE TABLE admin_webauthn_credential(id uuid PRIMARY KEY,user_id uuid,revoked_at timestamptz);
     CREATE TABLE admin_session (
@@ -40,7 +31,24 @@ try {
     );
   `);
 
-  await exec(migrations('010_profile_lock.sql'));
+  // Load the profile and legal objects without the unrelated PostGIS schema.
+  const schema = migrations('001_schema_postgres.sql');
+  const triggers = migrations('002_trigger_postgres.sql');
+  const functions = migrations('003_function_postgres.sql');
+  const seedSql = migrations('004_insert_postgres.sql');
+  await exec(functions.split('-- @application')[0]);
+  await exec(schema.slice(schema.indexOf('CREATE TABLE public.legal_publication ('),
+    schema.indexOf('CREATE TABLE public.histae_migration (')).replaceAll('DEFAULT uuidv7()', 'DEFAULT gen_random_uuid()'));
+  await exec(functions.slice(functions.indexOf('CREATE FUNCTION public.fct_keep_sex_lock')));
+  await exec(triggers.slice(triggers.indexOf('CREATE TRIGGER trg_keep_sex_lock')));
+  await exec(seedSql.slice(seedSql.indexOf('INSERT INTO public.legal_translation VALUES'))
+    .replace('__LEGAL_SEED__', () => migrations('005_legal_seed.json')));
+  await exec(`
+    INSERT INTO user_profile(user_id,firstname,birthdate,sex,bio,sex_locked) VALUES
+      (1,'Fixture A','1995-01-01',NULL,'bio',true),(2,'Fixture B','1994-01-01','male','bio',false);
+    INSERT INTO legal_publication(consent_type,document_version,review_reference,require_explicit)
+      VALUES('terms_of_service_acceptance','legacy','existing',false);
+  `);
   assert.equal((await one('SELECT bool_and(sex_locked) AS ok FROM user_profile')).ok, true);
   await exec("INSERT INTO user_profile(user_id,firstname,birthdate,bio) VALUES (3,'Fixture C','1995-01-01','x')");
   const revision = () => one('SELECT sex_locked,identity_revision FROM user_profile WHERE user_id=3');
@@ -57,7 +65,6 @@ try {
   assert.equal((await database.query("UPDATE user_profile SET sex='male' WHERE user_id=3 AND NOT sex_locked")).affectedRows, 0);
   console.log('010: legacy locked, new first entry, durable lock, revision and bio separation verified');
 
-  await exec(migrations('011_legal_archive.sql'));
   assert.equal((await one('SELECT count(*)::int AS c FROM legal_translation')).c, 16);
   const strict = () => one("SELECT require_explicit FROM legal_publication WHERE consent_type='terms_of_service_acceptance'");
   assert.equal((await strict()).require_explicit, false);
@@ -81,13 +88,6 @@ try {
   assert.equal((await strict()).require_explicit, false);
   console.log('011: archive insert/read-only/immutability, unknown edition, publication conflict and explicit mode verified');
 
-  const auth = migrations('009_authorization.sql');
-  // PGlite versions before PostgreSQL 18 do not provide uuidv7().
-  await exec(auth.slice(auth.indexOf('CREATE FUNCTION public.fct_admin_guard'), auth.indexOf('CREATE FUNCTION public.fct_legal_history'))
-    .replaceAll('DEFAULT uuidv7()', 'DEFAULT gen_random_uuid()'));
-  await exec('CREATE TABLE legal_review_reference_history(id uuid, consent_type text)');
-  await exec(migrations('012_legal_content.sql').replace('__LEGAL_SEED__', () => migrations('012_legal_seed.json')));
-  await exec(migrations('013_legal_dashboard.sql'));
   const identity = [actor, session, credential];
   const cards = async () => (await database.query('SELECT item FROM fct_legal_overview($1,$2,$3)', identity)).rows.map(r => r.item);
   const history = async (slug, section, cursor = null) =>

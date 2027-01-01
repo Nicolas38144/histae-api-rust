@@ -19,7 +19,7 @@ l’événement en attente après validation.
 ### STAT-22 — Conserver une décision de découverte renouvelée
 
 La paire de comptes reste identique lors d’un renouvellement. La
-[migration 015](../../db/015_retention_and_uploads.sql) protège les décisions
+[migration 015](../../db/003_function_postgres.sql) protège les décisions
 expirées par verrou et contrôle leur échéance au moment de la suppression.
 Le [test de découverte](../../tests/discovery_postgres.rs) renouvelle une décision
 dans une transaction encore ouverte pendant la purge. La décision conserve ses

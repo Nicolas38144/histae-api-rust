@@ -13,15 +13,16 @@ désigne une édition précise. Le site conserve les anciennes URL et propose
 de réessayer si l’API est indisponible ou si l’empreinte est incorrecte.
 Une édition inconnue renvoie 404.
 
-Le fichier `db/012_legal_seed.json` fait partie de la migration 012. Le conserver
+Le fichier `db/005_legal_seed.json` reste la source des six éditions initiales. Le conserver
 intact pour les installations et les contrôles d’intégrité. Le site ne contient
 aucun texte de secours. Pour restaurer les publications, les brouillons et les
 preuves de consentement, utiliser une sauvegarde de la base.
 
 ## Base déjà migrée
 
-- À partir de 012, suivre les [précautions pour la maintenance en 014](database.md) et
-  utiliser le migrateur normal. La [migration 013](../../db/013_legal_dashboard.sql)
+- En 016, utiliser le [migrateur consolidé](adoption.md) qui vérifie le registre existant.
+  Pour une version antérieure, atteindre 016 avec le migrateur de la révision `40423d8`.
+  La [migration 013](../../db/003_function_postgres.sql)
   ajoute deux fonctions de lecture réservées au superadmin. Elle conserve publications,
   brouillons et preuves. Déployer l’API avant le dashboard. Le champ `overview` contient
   les six fiches sans les textes privés. Un brouillon peut être absent (`none`), enregistré
@@ -34,7 +35,7 @@ preuves de consentement, utiliser une sauvegarde de la base.
   plus récente.
 - En 011, suivre [la procédure de reprise et de contrôle des preuves](legal-content-012.md).
 - Pour une sauvegarde plus ancienne, voir la [répétition sur copie](adoption.md).
-  Seules les bases antérieures à 007 ont besoin d’un fichier compagnon.
+  Les sauvegardes antérieures à 007 exigent aussi le catalogue historique.
 
 ## Installation vierge et publications suivantes
 
@@ -68,10 +69,9 @@ Une restauration ne doit déclencher aucune nouvelle publication.
 ## Sauvegardes antérieures à 007
 
 Pour `archive.dump`, conserver le fichier privé `archive.dump.legal.json` qui
-contient le catalogue effectif au moment de la sauvegarde. Le migrateur
-accepte cet instantané sur son entrée standard avec `--legal-import`.
-Le [test de restauration](adoption.md#répétition-locale-sur-une-sauvegarde-existante)
-le lit automatiquement pour les anciennes versions.
+contient le catalogue effectif au moment de la sauvegarde. Utiliser le migrateur de
+la révision `40423d8` avec `--legal-import` pour atteindre la version 016. Le migrateur
+consolidé ne lit cet instantané que pour initialiser un catalogue vide.
 
 Si une ancienne installation 005 ou 006 doit encore être exportée, récupérer
 les instructions et l’outil de capture correspondant à cette génération

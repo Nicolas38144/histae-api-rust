@@ -21,7 +21,7 @@ Commencer par le [guide local](docs/development/development.md) et l’[architec
 
 - Pour une route, synchroniser le [contrat HTTP](docs/api/http-contract.md), les [collections Postman FR et EN](postman/README.md) et [l’inventaire](tests/route_inventory.rs). Revoir le nombre attendu de routes. Pour l’administration, actualiser aussi la [matrice des droits](docs/api/admin-permissions.md).
 - Couvrir les statuts, erreurs, permissions et corps JSON avec le test de domaine. Préserver les clients mobiles déjà distribués. Pour un changement partagé, consulter le [guide d’intégration](docs/deployment/integration.md).
-- Aligner [les exemples de profils](tests/contract/shared-profiles.json) avec `tests-contract.json` de l’app et du dashboard. Le [workflow interprojets](.github/workflows/release-contracts.yml) compare aussi les langues et slugs du site à [la migration 012](db/012_legal_seed.json).
+- Aligner [les exemples de profils](tests/contract/shared-profiles.json) avec `tests-contract.json` de l’app et du dashboard. Le [workflow interprojets](.github/workflows/release-contracts.yml) compare aussi les langues et slugs du site au [catalogue juridique initial](db/005_legal_seed.json).
 
 ## Vérifier
 

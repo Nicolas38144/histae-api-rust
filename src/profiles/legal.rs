@@ -90,8 +90,8 @@ mod tests {
     #[test]
     fn archived_consent_urls_and_digests_match_the_imported_texts() {
         let documents: Vec<SeedDocument> =
-            serde_json::from_str(include_str!("../../db/012_legal_seed.json")).expect("legal seed");
-        let archive = include_str!("../../db/011_legal_archive.sql");
+            serde_json::from_str(include_str!("../../db/005_legal_seed.json")).expect("legal seed");
+        let archive = include_str!("../../db/004_insert_postgres.sql");
         let mut urls = HashSet::new();
         assert_eq!(documents.len(), 6);
         for kind in ConsentType::ALL {

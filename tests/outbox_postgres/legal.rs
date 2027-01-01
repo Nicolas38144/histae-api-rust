@@ -307,7 +307,7 @@ async fn verify_initial_editions(db: &Database) -> Result<()> {
 
     // Keep anonymous reads separate from the editor fixture's rate limit.
     let app = router(db, legal());
-    let editions: Vec<Value> = serde_json::from_str(include_str!("../../db/012_legal_seed.json"))?;
+    let editions: Vec<Value> = serde_json::from_str(include_str!("../../db/005_legal_seed.json"))?;
     assert_eq!(editions.len(), 6);
     for edition in editions {
         let slug = edition["slug"].as_str().unwrap();

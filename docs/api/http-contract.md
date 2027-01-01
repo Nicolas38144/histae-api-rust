@@ -773,7 +773,7 @@ Une édition absente renvoie 404. La liste de consentement reste disponible via
 `GET /api/legal/documents` et conserve les identifiants historiques.
 
 Pour le superadmin, `GET /api/admin/legal/documents` fournit `documents` pour les quatre
-règles de consentement et `overview` pour les six fiches de la [migration 013](../../db/013_legal_dashboard.sql).
+règles de consentement et `overview` pour les six fiches de la [migration 013](../../db/003_function_postgres.sql).
 
 | Champ de la fiche | Interprétation |
 | --- | --- |

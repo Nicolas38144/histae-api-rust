@@ -15,7 +15,7 @@ Cette commande vérifie dans le dépôt API les routes Axum, la documentation HT
 [collections Postman](../postman/README.md) et les réponses des routes de profil.
 Le [workflow de livraison](../.github/workflows/release-contracts.yml) compare aussi les exemples
 JSON partagés avec Flutter et le dashboard, ainsi que les documents et langues du site avec
-le catalogue initial de la migration 012.
+le [catalogue juridique initial](../db/005_legal_seed.json).
 
 ### Pages vides et rotation des clés
 
@@ -178,7 +178,7 @@ définitif de trois invalidations, la reprise SSE et la publication concurrente
 des éditions. Les erreurs de registre et de publication simulées sont attendues.
 Le lanceur ne publie l’édition de localisation fictive que pour la suite
 `localization_postgres`. Suivre [la répétition sur archive](../docs/database/adoption.md)
-pour les modes `--fixture` et `--fixture-v4`.
+pour les modes `--fixture` (socle consolidé) et `--fixture-v16` (registre historique complet).
 
 Pour les privilèges des rôles, suivre [Rôles PostgreSQL](../docs/database/postgres-roles.md#verifier-la-separation).
 
@@ -231,7 +231,7 @@ toutes les cibles, puis analyse tout le fichier `Cargo.lock` sans exclure d’av
 | Numéros publics et exceptions | `phone_blocklist_postgres` | [Politique SMS](../docs/features/phone-blocklist.md) |
 | Sessions et reprise de refresh | `mobile_auth_contract`, `mobile_identity` | [Reprise des sessions](../docs/features/refresh-recovery.md) |
 | Identité et permissions admin | `route_inventory`, `moderation_postgres`, `administration_reports_postgres`, `outbox_postgres` | [Matrice et session](../docs/api/admin-permissions.md) |
-| Publication légale | `profiles_contract`, `outbox_postgres` (deux instances HTTP, WebAuthn), `postgres_roles.sql`, `verify-migration-copy.sh --fixture-v5` | [Migration et publication](../docs/database/adoption.md) |
+| Publication légale | `profiles_contract`, `outbox_postgres` (deux instances HTTP, WebAuthn), `postgres_roles.sql`, `verify-migration-copy.sh --fixture-v16` | [Migration et publication](../docs/database/adoption.md) |
 | Profil, consentements et langues | `profiles_contract`, `profiles_postgres`, `localization_postgres` | [Internationalisation](../docs/api/internationalization.md) |
 | Feed, pause et exclusions | `discovery_contract`, `discovery_postgres` | [Contrat HTTP](../docs/api/http-contract.md#decouverte-matchs-et-messages) |
 | Matchs, messages et crédits | `matches_contract`, `matches_postgres`, `matches_inactivity_postgres` | [Continuations](../docs/features/continuation-and-rewards.md) |
@@ -255,7 +255,7 @@ python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/d
 cargo test --locked --test route_inventory --test profiles_contract --test discovery_contract
 ```
 
-La [procédure de restauration 008](../docs/database/adoption.md) vérifie séparément les preuves, les modes de compatibilité et le second passage du migrateur.
+La [procédure de restauration 016](../docs/database/adoption.md) vérifie séparément les preuves, les modes de compatibilité et le second passage du migrateur.
 
 ### Vérifier la pause de découverte
 
