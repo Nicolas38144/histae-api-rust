@@ -44,7 +44,6 @@ const INDEXES: &[(&str, &str, &str)] = index_statements![
         "user_account (banned_by) WHERE banned_by IS NOT NULL",
     ),
     ("idx_user_trait_trait_id", "user_trait (trait_id, user_id)"),
-    ("idx_user_photo_user_id", "user_photo (user_id, id)"),
     (
         "idx_photo_upload_request_photo_id",
         "photo_upload_request (photo_id) WHERE photo_id IS NOT NULL",

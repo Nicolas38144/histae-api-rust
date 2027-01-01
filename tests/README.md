@@ -255,7 +255,10 @@ python3 scripts/verify-continuation-postgres.py --native-migrator target/debug/d
 cargo test --locked --test route_inventory --test profiles_contract --test discovery_contract
 ```
 
-La [procédure de restauration 016](../docs/database/adoption.md) vérifie séparément les preuves, les modes de compatibilité et le second passage du migrateur.
+Le lanceur exécute [postgres_integrity.sql](postgres_integrity.sql) avec `histae_app` dans une transaction annulée.
+Il vérifie les participants, les propriétaires, la suppression d’une photo, l’anonymisation et les bornes des coordonnées.
+La [procédure de restauration](../docs/database/adoption.md) vérifie les deux formats 016 vers 017,
+les preuves, les modes de compatibilité et le second passage du migrateur.
 
 ### Vérifier la pause de découverte
 

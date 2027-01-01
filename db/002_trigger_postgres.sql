@@ -1,5 +1,14 @@
 -- Installer après les tables et les fonctions de 003.
 
+CREATE TRIGGER trg_keep_match_pair BEFORE UPDATE OF user1_id, user2_id ON match_init
+FOR EACH ROW WHEN (OLD.user1_id IS DISTINCT FROM NEW.user1_id OR OLD.user2_id IS DISTINCT FROM NEW.user2_id)
+EXECUTE FUNCTION fct_keep_match_pair();
+
+CREATE TRIGGER trg_live_message BEFORE INSERT OR UPDATE OF match_id, sender_id ON chat_message
+FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
+
+-- @end-017
+
 CREATE TRIGGER trg_enforce_user_age BEFORE INSERT OR UPDATE ON user_profile FOR EACH ROW EXECUTE FUNCTION fct_check_user_age();
 
 CREATE TRIGGER trg_erase_mobile_sessions AFTER UPDATE OF deleted_at ON user_account FOR EACH ROW WHEN ((new.deleted_at IS NOT NULL)) EXECUTE FUNCTION fct_erase_mobile_sessions();
@@ -21,8 +30,6 @@ CREATE TRIGGER trg_live_dsr BEFORE INSERT ON data_subject_request FOR EACH ROW E
 CREATE TRIGGER trg_live_match BEFORE INSERT ON match_init FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user1_id', 'user2_id');
 
 CREATE TRIGGER trg_live_match_state BEFORE INSERT OR UPDATE ON match_state FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
-
-CREATE TRIGGER trg_live_message BEFORE INSERT ON chat_message FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
 
 CREATE TRIGGER trg_live_moderation BEFORE INSERT OR UPDATE ON content_moderation_case FOR EACH ROW EXECUTE FUNCTION fct_require_live_account('user_id');
 

@@ -268,6 +268,7 @@ def main():
                     'export PGPASSWORD="$HISTAE_BOOTSTRAP_APP_PASSWORD"; exec psql -X -qAt -v ON_ERROR_STOP=1 -h 127.0.0.1 -U histae_app -d histae-dev',
                     input_text=statement)
 
+            query((ROOT / "tests/postgres_integrity.sql").read_text())
             runtime.update(POSTGRES_PORT=port, POSTGRES_USER="histae_app", POSTGRES_PASSWORD=app_password)
             environment = os.environ.copy()
             environment.update(runtime)

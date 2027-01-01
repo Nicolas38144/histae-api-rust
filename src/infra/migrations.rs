@@ -7,7 +7,8 @@ use super::postgres::{
 };
 
 const MIGRATION_LOCK: i64 = 86_302_003;
-const BASELINE_VERSION: i32 = 16;
+const CURRENT_VERSION: i32 = 17;
+const CONSOLIDATED_016: &str = "c8f1a6969423bd3f68445cc5d3f04d44382e5d93f71fd0bfe76ccdd85f28364d";
 
 // Original SHA-256 values from the complete pre-consolidation ledger. Version 1
 // included the seed, so there was never a separate row for version 2.
@@ -74,7 +75,12 @@ const LEGACY_HISTORY: &[(i32, &str)] = &[
     ),
 ];
 
-static BASELINE: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+struct Migration {
+    install: String,
+    upgrade: String,
+}
+
+static MIGRATION: std::sync::LazyLock<Option<Migration>> = std::sync::LazyLock::new(|| {
     // CHECK constraints need the immutable validators. SQL functions need the
     // tables, and two views and all triggers need the application functions.
     let (validators, functions) =
@@ -86,17 +92,44 @@ static BASELINE: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(
         "__LEGAL_SEED__",
         include_str!("../../db/005_legal_seed.json"),
     );
-    Some([validators, tables, functions, views, triggers, &seed].join("\n"))
+    // Share the changed trigger definitions with fresh installations.
+    let (guards, _) = functions.split_once("-- @end-017")?;
+    let (bindings, _) = triggers.split_once("-- @end-017")?;
+    Some(Migration {
+        install: [validators, tables, functions, views, triggers, &seed].join("\n"),
+        upgrade: [include_str!("../../db/017_integrity.sql"), guards, bindings].join("\n"),
+    })
 });
 
-fn valid_history(applied: &[(i32, String)], baseline: &str) -> bool {
-    if let [(BASELINE_VERSION, checksum)] = applied {
-        return checksum == &super::crypto::sha256_hex(baseline.as_bytes());
+fn is_version_16(rows: &[(i32, String)]) -> bool {
+    matches!(rows, [(16, hash)] if hash == CONSOLIDATED_016)
+        || rows
+            .iter()
+            .map(|(v, hash)| (*v, hash.as_str()))
+            .eq(LEGACY_HISTORY.iter().copied())
+}
+
+impl Migration {
+    // An existing database must have either a complete 016 prefix or a fresh
+    // 017 installation. A truncated upgrade must never look like an install.
+    fn pending(&self, rows: &[(i32, String)]) -> Result<Option<&str>, DatabaseError> {
+        if is_version_16(rows) {
+            return Ok(Some(&self.upgrade));
+        }
+        let sql = match rows {
+            [(CURRENT_VERSION, _)] => &self.install,
+            [prefix @ .., (CURRENT_VERSION, _)] if is_version_16(prefix) => &self.upgrade,
+            _ => return Err(DatabaseError::SchemaObjectsMissing),
+        };
+        if rows
+            .last()
+            .is_some_and(|(_, hash)| *hash == super::crypto::sha256_hex(sql.as_bytes()))
+        {
+            Ok(None)
+        } else {
+            Err(DatabaseError::SchemaObjectsMissing)
+        }
     }
-    applied
-        .iter()
-        .map(|(v, hash)| (*v, hash.as_str()))
-        .eq(LEGACY_HISTORY.iter().copied())
 }
 
 pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
@@ -136,8 +169,8 @@ async fn apply_locked(
         .execute("SET search_path=public,pg_catalog")
         .await
         .map_err(map_sqlx_error)?;
-    let baseline = BASELINE
-        .as_deref()
+    let migration = MIGRATION
+        .as_ref()
         .ok_or(DatabaseError::SchemaObjectsMissing)?;
     let populated: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -151,7 +184,7 @@ async fn apply_locked(
     .await
     .map_err(map_sqlx_error)?;
 
-    if populated {
+    let pending = if populated {
         verify_schema_compatibility_on(connection).await?;
         let history: bool =
             sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
@@ -167,13 +200,15 @@ async fn apply_locked(
         .fetch_all(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
-        if !valid_history(&applied, baseline) {
+        let pending = migration.pending(&applied).inspect_err(|_| {
             tracing::error!(target: "histae", event_code = "migration_history_mismatch");
-            return Err(DatabaseError::SchemaObjectsMissing);
-        }
+        })?;
         // Repair concurrent builds only after validating the complete ledger.
         super::query_indexes::apply(connection).await?;
-    }
+        pending
+    } else {
+        Some(migration.install.as_str())
+    };
     let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
     if !populated {
         tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
@@ -186,13 +221,17 @@ async fn apply_locked(
                 .await
                 .map_err(map_sqlx_error)?;
         }
-        tx.execute(sqlx::raw_sql(baseline))
+    }
+    if let Some(sql) = pending {
+        tx.execute(sqlx::raw_sql(sql))
             .await
             .map_err(map_sqlx_error)?;
-        verify_baseline(&mut tx).await?;
+        if !populated {
+            verify_baseline(&mut tx).await?;
+        }
         sqlx::query("INSERT INTO public.histae_migration(version,checksum) VALUES($1,$2)")
-            .bind(BASELINE_VERSION)
-            .bind(super::crypto::sha256_hex(baseline.as_bytes()))
+            .bind(CURRENT_VERSION)
+            .bind(super::crypto::sha256_hex(sql.as_bytes()))
             .execute(&mut *tx)
             .await
             .map_err(map_sqlx_error)?;
@@ -211,19 +250,19 @@ async fn verify_baseline(connection: &mut sqlx::PgConnection) -> Result<(), Data
         ),
         (
             "constraints",
-            "2974816d044a72d86f5f2d763ac76fcd5463893b93f1e0804d44c78d545053c9",
+            "0c554aef0ddf0ccf4addc326c480404a6c8d46aebd2654a7e4509905ad91110e",
         ),
         (
             "functions",
-            "d50a0f6b8ad7d09baf8682124ac5ab86e92ebfac5de16800a553d1a132af30c0",
+            "c58e0a2ed8e5cf94396862b1871cf2893372465f875e3fc545dc104509993eb8",
         ),
         (
             "indexes",
-            "53417815183d4557da438666bff46e9f3599c63daf0955d843166f8159ab7a12",
+            "ffa516ab664b88a0f3a32a4830374093ef086f488c365640816a693315124b79",
         ),
         (
             "triggers",
-            "bb0cb1944a04785d41c17dfb42685bb04fcbc703f84fd5a506674ac820c1ae81",
+            "46c424261d3bf9a8ce26045466c25a1867712e5776e0a9e55c1f9f09eddc2777",
         ),
         (
             "views",
@@ -269,6 +308,30 @@ pub(super) async fn verify_current_schema(
 ) -> Result<(), DatabaseError> {
     let ready: bool = sqlx::query_scalar(
         "SELECT to_regclass('public.legal_publication') IS NOT NULL AND to_regclass('public.histae_migration') IS NOT NULL
+       AND NOT EXISTS (
+         SELECT FROM (VALUES
+           ('match_init','chk_match_initiator'),
+           ('content_moderation_case','chk_moderation_bio_owner'),
+           ('content_moderation_case','fk_moderation_photo_owner'),
+           ('content_moderation_case','fk_moderation_answer_owner'),
+           ('photo_upload_request','fk_upload_photo_owner'),
+           ('billing_store_subscription','fk_subscription_owner'),
+           ('user_presence','chk_presence_pair'), ('user_presence','chk_presence_fresh'),
+           ('user_presence','chk_presence_latitude'), ('user_presence','chk_presence_longitude')
+         ) required(tbl, name)
+         WHERE NOT EXISTS (SELECT FROM pg_constraint c
+           WHERE c.conrelid=to_regclass('public.' || required.tbl)
+             AND c.conname=required.name AND c.convalidated))
+       AND NOT EXISTS (
+         SELECT FROM (VALUES
+           ('match_init','trg_keep_match_pair','fct_keep_match_pair()'),
+           ('match_state','trg_live_match_state','fct_require_live_match()'),
+           ('chat_message','trg_live_message','fct_require_live_match()'),
+           ('continuation_reservation','trg_live_continuation_reservation','fct_require_live_match()')
+         ) required(tbl, name, func)
+         WHERE NOT EXISTS (SELECT FROM pg_trigger t
+           WHERE t.tgrelid=to_regclass('public.' || required.tbl) AND t.tgname=required.name
+             AND t.tgenabled='O' AND t.tgfoid=to_regprocedure('public.' || required.func)))
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.user_consent'::regclass
            AND attname='document_confirmed' AND attnotnull AND NOT attisdropped)
        AND EXISTS(SELECT FROM pg_attribute WHERE attrelid='public.legal_publication'::regclass
@@ -341,20 +404,37 @@ mod tests {
 
     #[test]
     fn only_complete_ledgers_are_accepted() {
-        let baseline = BASELINE.as_deref().expect("embedded SQL sections");
-        let valid_history = |rows: &[(i32, String)]| super::valid_history(rows, baseline);
-        let mut history: Vec<_> = LEGACY_HISTORY
+        let migration = MIGRATION.as_ref().expect("embedded SQL sections");
+        let install = super::super::crypto::sha256_hex(migration.install.as_bytes());
+        let upgrade = super::super::crypto::sha256_hex(migration.upgrade.as_bytes());
+        let legacy: Vec<_> = LEGACY_HISTORY
             .iter()
             .map(|&(v, h)| (v, h.to_owned()))
             .collect();
-        assert!(valid_history(&history));
-        assert!(!valid_history(&[]));
-        assert!(!valid_history(&history[..history.len() - 1]));
-        assert!(!valid_history(&history[history.len() - 1..]));
-        history[0].1.clear();
-        assert!(!valid_history(&history));
-        let digest = super::super::crypto::sha256_hex(baseline.as_bytes());
-        assert!(valid_history(&[(BASELINE_VERSION, digest.clone())]));
-        assert!(!valid_history(&[(BASELINE_VERSION + 1, digest)]));
+        assert!(migration.pending(&[]).is_err());
+        assert!(migration.pending(&legacy[..legacy.len() - 1]).is_err());
+        assert!(
+            migration
+                .pending(&[(17, install.clone())])
+                .unwrap()
+                .is_none()
+        );
+        assert!(migration.pending(&[(17, upgrade.clone())]).is_err());
+        for mut history in [legacy, vec![(16, CONSOLIDATED_016.to_owned())]] {
+            assert_eq!(
+                migration.pending(&history).unwrap(),
+                Some(migration.upgrade.as_str())
+            );
+            history.push((17, install.clone()));
+            assert!(migration.pending(&history).is_err());
+            history.pop();
+            history.push((17, upgrade.clone()));
+            assert!(migration.pending(&history).unwrap().is_none());
+            history.push((18, upgrade.clone()));
+            assert!(migration.pending(&history).is_err());
+            history.pop();
+            history[0].1.clear();
+            assert!(migration.pending(&history).is_err());
+        }
     }
 }

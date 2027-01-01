@@ -7,6 +7,24 @@ les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2
 et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
 
+## Intégrité PostgreSQL 017 — 1er janvier 2027
+
+- [x] **P1** — La [migration 017](db/017_integrity.sql) contrôle les participants des matchs
+  et les propriétaires des contenus, envois et abonnements boutique. Elle conserve les
+  historiques d’effacement et les deux formats du registre 016.
+- [x] **P2** — Coordonnées appariées et bornées, contrôle de fraîcheur et empreintes des
+  fonctions hors extensions. [Audit des index](docs/database/sql-performance.md#évaluer-les-index-candidats)
+  sur 10 000 comptes fictifs. L’index photo couvert par la clé unique est remplacé.
+- [x] **P3** — Prédicats simplifiés et [47 déclencheurs documentés](docs/database/triggers.md).
+- [x] Sur Debian 13, Rust 1.100.0, PostgreSQL 18.7 et PostGIS 3.7.0 isolés, création,
+  restauration native des deux formats 016 et de 017, second passage, rôles et
+  [tests d’intégrité](tests/postgres_integrity.sql) validés. Rejet transactionnel
+  d’une présence invalide et d’un expéditeur étranger au match. Les 331 tests unitaires
+  et de contrat et les 88 tests d’intégration PostgreSQL ciblés passent, ainsi que le
+  formatage, les deux compilations de contrôle et Clippy.
+- [ ] **Livraison** — [Contrôler la copie 016 et planifier les verrous](docs/database/adoption.md#préparer-la-migration-017).
+  Mesurer les quatre index candidats sur une charge représentative avant toute suppression.
+
 ## Consolidation PostgreSQL — 1er janvier 2027
 
 - [x] [Socle 016](docs/database/database.md) regroupé par type d’objet. Le [migrateur](src/infra/migrations.rs)
@@ -35,7 +53,7 @@ les permissions, les durées de conservation et les formats JSON restent inchang
 
 - [x] La [même migration](db/003_function_postgres.sql) écarte les marqueurs en cours
   de modification et vérifie leur échéance au moment de la suppression. La prolongation
-  de trois ans inscrite par [l’anonymisation](db/003_function_postgres.sql#L106) est conservée.
+  de trois ans inscrite par [l’anonymisation](db/003_function_postgres.sql#L152) est conservée.
 - [x] Les [tests de rétention](tests/store_billing_postgres.rs) couvrent les deux purges.
   Les témoins expirés disparaissent dès la première passe. Après validation, le droit
   Premium et le marqueur restent présents. Après annulation, la passe suivante supprime
@@ -88,8 +106,8 @@ les permissions, les durées de conservation et les formats JSON restent inchang
   La [restauration hors réseau](scripts/verify-migration-copy.sh) d’une archive fictive
   avec une image temporaire du migrateur confirme la stabilité des comptages de 69 tables,
   des déclencheurs et du registre au second passage.
-- [ ] **Livraison ultérieure.** Appliquer la [migration 016](docs/database/database.md#base-existante)
-  avant de redémarrer l’API et ses workers. La migration protège les prochaines purges
+- [ ] **Livraison ultérieure.** Appliquer les [migrations jusqu’à 017](docs/database/database.md#base-existante)
+  avant de redémarrer l’API et ses workers. La version 016 protège les prochaines purges
   sans reconstituer les lignes déjà supprimées. Aucun accès à la production ni aux boutiques réelles.
 
 ## Audit correctif STAT-34 à STAT-37 — 30 décembre 2026 (UTC)
@@ -259,7 +277,7 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 - [x] **PostgreSQL 18.7 et PostGIS 3.7.** 125 tests sur base neuve, dont les 170 routes et le budget de trois API. Sur le socle historique peuplé, 24 tests ciblés de découverte, maintenance, boutiques, outbox et photos. [Guide des tests](tests/README.md#postgresql-isolé).
 - [x] **Migration 015.** Création, mise à niveau, second passage, recréation de schéma et séparation des rôles. Restauration d’une sauvegarde fictive avec `verify-migration-copy.sh --fixture`, 69 tables contrôlées et registre stable.
 - [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. [Test Caddy](../histae-reverse-proxy/tests/monitoring.sh) sans réseau externe avec dashboard, autorisation et outils simulés.
-- [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 016](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
+- [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 017](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
 
 ## Audit correctif STAT-11 à STAT-20
 

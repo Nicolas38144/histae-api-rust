@@ -19,6 +19,52 @@ $$;
 
 -- @application
 
+-- A match keeps its original pair even after erasure removes a match_state.
+CREATE FUNCTION fct_keep_match_pair() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+    RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'match_pair_immutable';
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION fct_require_live_match() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE
+    member uuid;
+    participant record;
+    first_id uuid;
+    second_id uuid;
+BEGIN
+    IF TG_TABLE_NAME = 'chat_message' THEN
+        member := NEW.sender_id;
+    ELSE
+        member := NEW.user_id;
+    END IF;
+
+    -- Pin the match before taking the two account locks in UUID order.
+    SELECT user1_id, user2_id INTO first_id, second_id
+    FROM public.match_init WHERE id = NEW.match_id FOR KEY SHARE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION USING ERRCODE = '23503', MESSAGE = 'match_missing';
+    END IF;
+    IF member NOT IN (first_id, second_id) THEN
+        RAISE EXCEPTION USING ERRCODE = '23514', MESSAGE = 'match_participant_required';
+    END IF;
+    FOR participant IN
+        SELECT user_id, deleted_at FROM public.user_account
+        WHERE user_id IN (first_id, second_id) ORDER BY user_id FOR SHARE
+    LOOP
+        IF participant.deleted_at IS NOT NULL THEN
+            RAISE EXCEPTION USING ERRCODE = 'P0E01', MESSAGE = 'account_unavailable';
+        END IF;
+    END LOOP;
+    RETURN NEW;
+END;
+$$;
+
+-- @end-017
+
 CREATE FUNCTION effective_subscription_at(p_user_id uuid, p_at timestamptz)
 RETURNS TABLE (
     user_id uuid, plan text, provider text, provider_subscription_id text, provider_price_id text,
@@ -216,25 +262,6 @@ BEGIN
     ORDER BY user_id FOR SHARE
   LOOP
     IF account_row.deleted_at IS NOT NULL THEN
-      RAISE EXCEPTION USING ERRCODE = 'P0E01', MESSAGE = 'account_unavailable';
-    END IF;
-  END LOOP;
-  RETURN NEW;
-END;
-$$;
-
-CREATE FUNCTION fct_require_live_match() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path = pg_catalog, public, pg_temp
-    AS $$
-DECLARE participant RECORD;
-BEGIN
-  FOR participant IN
-    SELECT account.user_id, account.deleted_at FROM user_account account
-    JOIN match_init m ON account.user_id IN (m.user1_id, m.user2_id)
-    WHERE m.id = NEW.match_id ORDER BY account.user_id FOR SHARE OF account
-  LOOP
-    IF participant.deleted_at IS NOT NULL THEN
       RAISE EXCEPTION USING ERRCODE = 'P0E01', MESSAGE = 'account_unavailable';
     END IF;
   END LOOP;

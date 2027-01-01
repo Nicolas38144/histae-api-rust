@@ -126,7 +126,7 @@ FROM public.legal_current c JOIN public.legal_edition e
 SQL
 ```
 
-Attendre une comparaison silencieuse, la version 16 avec le migrateur actuel, le même nombre de preuves
+Attendre une comparaison silencieuse, la version 16 avec le migrateur de `40423d8`, le même nombre de preuves
 et six lignes avec `intact=t`. En cas d'écart, garder les écritures suspendues.
 
 ## 4. Relancer et contrôler

@@ -175,14 +175,14 @@ async fn assert_repeated_initialization_preserves_schema(
     );
     let mut connection = database.acquire().await?;
     let digest: String =
-        sqlx::query_scalar("SELECT checksum FROM histae_migration WHERE version=16")
+        sqlx::query_scalar("SELECT checksum FROM histae_migration WHERE version=17")
             .fetch_one(&mut *connection)
             .await?;
-    sqlx::query("UPDATE histae_migration SET checksum='invalid' WHERE version=16")
+    sqlx::query("UPDATE histae_migration SET checksum='invalid' WHERE version=17")
         .execute(&mut *connection)
         .await?;
     assert!(migrations::apply(config).await.is_err());
-    sqlx::query("UPDATE histae_migration SET checksum=$1 WHERE version=16")
+    sqlx::query("UPDATE histae_migration SET checksum=$1 WHERE version=17")
         .bind(digest)
         .execute(&mut *connection)
         .await?;

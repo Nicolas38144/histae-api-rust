@@ -8,10 +8,11 @@
 | --- | --- |
 | [000_bootstrap_postgres.sql](../../db/000_bootstrap_postgres.sql) | Rôles, extensions et permissions administratives |
 | [001_schema_postgres.sql](../../db/001_schema_postgres.sql) | Tables, contraintes, index, vues et droits sur les relations |
-| [002_trigger_postgres.sql](../../db/002_trigger_postgres.sql) | Déclencheurs sur les tables |
+| [002_trigger_postgres.sql](../../db/002_trigger_postgres.sql) | Déclencheurs sur les tables et [inventaire des effets](triggers.md) |
 | [003_function_postgres.sql](../../db/003_function_postgres.sql) | Fonctions SQL et PL/pgSQL, y compris les fonctions de trigger et leurs droits |
 | [004_insert_postgres.sql](../../db/004_insert_postgres.sql) | Données initiales et données de démonstration facultatives |
 | [005_legal_seed.json](../../db/005_legal_seed.json) | Six éditions juridiques en quatre langues intégrées à 004 par le migrateur |
+| [017_integrity.sql](../../db/017_integrity.sql) | Mise à niveau des bases 016 uniquement, complétée par les sections de 003 et 002 délimitées par `-- @end-017` |
 | [baseline_catalog.sql](../../db/baseline_catalog.sql) | Requête de contrôle des empreintes du schéma neuf avant validation de la transaction |
 | [migrations.rs](../../src/infra/migrations.rs) | Initialisation ou contrôle du schéma PostgreSQL |
 | [query_indexes.rs](../../src/infra/query_indexes.rs) | Réparation des index manquants ou invalides |
@@ -48,11 +49,19 @@ les compteurs et les index qui séparent les parcours OTP.
 `CONCURRENTLY`. Un verrou consultatif sérialise ses exécutions. Un redéploiement conserve les données
 et le catalogue de la base.
 
-Le registre `public.histae_migration` reste en 016. Le migrateur accepte soit les 15 lignes
-historiques (1 puis 3 à 16), soit la ligne unique 16 des installations neuves. Il contrôle
-les empreintes sans modifier le registre. Pour une base sans registre ou antérieure à 016,
-utiliser d’abord le [migrateur historique sur copie](adoption.md). Ne jamais exécuter les
-fichiers consolidés sur une base peuplée.
+La cible est la version **017**. Le migrateur conserve les 15 lignes historiques ou la
+ligne consolidée 016 et ajoute une ligne 017. Une base neuve reçoit directement une ligne 017.
+Pour une base sans registre ou antérieure à 016, utiliser d’abord le [migrateur historique
+sur copie](adoption.md). Ne jamais exécuter les fichiers consolidés sur une base peuplée.
+
+- La [migration 017](../../db/017_integrity.sql) fixe les deux participants du match et
+  contrôle l’initiateur, les états, les messages et les réservations. Les clés étrangères
+  composées vérifient le propriétaire des photos, réponses, envois et abonnements boutique.
+  La modération d’une bio doit viser le même compte. La suppression d’une photo conserve
+  la demande d’envoi en vidant uniquement sa référence. Un abonnement anonymisé conserve
+  sa référence au compte boutique. Les coordonnées sont absentes ensemble ou bornées
+  à ±90° et ±180°. Une position fraîche exige les deux coordonnées.
+  Prévoir une [fenêtre de maintenance et un contrôle préalable](adoption.md#préparer-la-migration-017).
 
 - La [migration 014](../../db/003_function_postgres.sql) ajoute `failed_count` aux statuts et
   remplace la fonction de planification sans argument par une fonction à deux booléens.

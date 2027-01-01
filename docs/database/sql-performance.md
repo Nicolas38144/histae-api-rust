@@ -72,7 +72,7 @@ charge et les variantes géographiques/pagination. Mesurer les percentiles sur l
 
 ## Index et mise à niveau
 
-Les 19 index ciblés sont définis dans [query_indexes.rs](../../src/infra/query_indexes.rs), avec leurs
+Les 21 index ciblés sont définis dans [query_indexes.rs](../../src/infra/query_indexes.rs), avec leurs
 équivalents dans le [schéma neuf](../../db/001_schema_postgres.sql). Ils couvrent notamment claim outbox,
 tri/filtre des comptes et références utilisées pour les jointures, audits ou suppressions.
 
@@ -80,6 +80,29 @@ Sur une base compatible, lancer le migrateur de l’image à jour. Il construit 
 `CONCURRENTLY`, répare ceux qui sont invalides et conserve ceux qui sont valides. Le `lock_timeout` de
 cette connexion est de cinq secondes ; son `statement_timeout` est désactivé pour permettre une construction
 longue. Prévoir le coût CPU, I/O et disque d’un build, même concurrent. Voir [Déploiement](../deployment/container-deployment.md#mise-a-jour).
+
+### Évaluer les index candidats
+
+Exécuter [audit-postgres-indexes.sql](../../scripts/audit-postgres-indexes.sql) avant et après
+un cycle représentatif incluant découverte, messagerie, envois, suppressions et maintenance.
+Comparer les variations de `idx_scan`, les écritures, les tailles et les plans
+`EXPLAIN (ANALYZE, BUFFERS)` sur copie. Vérifier la période de collecte et toute remise
+à zéro. Un compteur nul sur un seul scénario ne suffit pas pour supprimer un index.
+
+Le 1er janvier 2027, PostgreSQL 18.7 avec PostGIS 3.7.0 sur Debian 13 a traité 10 000 comptes
+fictifs, 9 999 matchs, 10 000 zones et 10 000 demandes dont 2 500 avec photo.
+
+| Index candidat | Taille en octets | Observation sur ce jeu |
+| --- | ---: | --- |
+| `idx_match_init_user1` | 376 832 | Recherche par participant et tri sur date et identifiant servis par les index composites |
+| `idx_match_init_user2` | 352 256 | Même résultat pour le second participant |
+| `idx_photo_upload_request_photo_id` | 106 496 | Choisi pour la recherche par photo, clé unique de 180 224 octets |
+| `idx_user_presence_location` | 319 488 | Recherche spatiale servie par le GiST de découverte et entretien par l’index temporel |
+
+Les quatre index restent en place en attendant des mesures représentatives. La clé unique
+`uq_photo_owner` remplace `idx_user_photo_user_id` sur les mêmes colonnes dans le même ordre.
+La découverte évalue la fraîcheur à partir de `updated_at`. Le drapeau `is_location_fresh`
+et son entretien restent disponibles pour le retour à l’ancienne politique d’une heure.
 
 ### Contrôles SQL en lecture
 

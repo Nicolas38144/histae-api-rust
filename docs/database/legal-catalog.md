@@ -20,7 +20,7 @@ preuves de consentement, utiliser une sauvegarde de la base.
 
 ## Base déjà migrée
 
-- En 016, utiliser le [migrateur consolidé](adoption.md) qui vérifie le registre existant.
+- En 016, [préparer la migration 017](adoption.md#préparer-la-migration-017). En 017, le migrateur vérifie le registre existant.
   Pour une version antérieure, atteindre 016 avec le migrateur de la révision `40423d8`.
   La [migration 013](../../db/003_function_postgres.sql)
   ajoute deux fonctions de lecture réservées au superadmin. Elle conserve publications,

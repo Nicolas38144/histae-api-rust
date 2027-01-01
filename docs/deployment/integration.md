@@ -51,8 +51,9 @@ Conserver la base, ses sauvegardes et les références des images précédentes.
 la [procédure dédiée](../database/legal-content-012.md) avant de reprendre le flux normal.
 Sur toute base antérieure à 016, utiliser le [migrateur historique](../database/adoption.md)
 pour atteindre 016 avant de déployer le socle consolidé. Suspendre la maintenance avant
-de franchir 014, qui change la signature de la fonction de planification. En 016, le migrateur
-conserve le registre et les publications.
+de franchir 014, qui change la signature de la fonction de planification. Pour passer de 016 à 017,
+[contrôler les données et prévoir une fenêtre de maintenance](../database/adoption.md#préparer-la-migration-017).
+Le migrateur ajoute une ligne au registre et conserve les publications.
 
 Sur une pile déjà raccordée, avec les dépôts à jour sous le même répertoire, exécuter chaque commande
 séparément depuis ce répertoire. S’arrêter à la première erreur. Pour livrer les six fiches,

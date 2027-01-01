@@ -19,7 +19,9 @@ WITH relations AS (
  UNION ALL SELECT 'indexes',concat_ws('|',i.indisvalid,pg_get_indexdef(i.indexrelid))
  FROM relations r JOIN pg_index i ON i.indrelid=r.oid
  UNION ALL SELECT 'functions',pg_get_functiondef(p.oid)
- FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.proname LIKE 'fct_%'
+ FROM pg_proc p WHERE p.pronamespace='public'::regnamespace AND p.prokind = 'f'
+   AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_proc'::regclass
+                   AND d.objid=p.oid AND d.deptype='e')
  UNION ALL SELECT 'triggers',concat_ws('|',t.tgenabled,pg_get_triggerdef(t.oid))
  FROM relations r JOIN pg_trigger t ON t.tgrelid=r.oid WHERE NOT t.tgisinternal
  UNION ALL SELECT 'views',pg_get_viewdef(oid) FROM relations WHERE relkind='v'

@@ -1,4 +1,4 @@
--- PostgreSQL 18, schéma 016. Installation par db-migrate sur une base vide.
+-- PostgreSQL 18, schéma 017. Installation par db-migrate sur une base vide.
 -- Les contraintes du catalogue utilisent les fonctions de validation de 003.
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -27,7 +27,7 @@ CREATE TABLE user_account (
     anonymized_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     admin_login_not_before timestamptz,
-    CONSTRAINT user_account_role_check CHECK ((role = ANY (ARRAY['user'::text, 'admin'::text, 'superadmin'::text]))),
+    CONSTRAINT user_account_role_check CHECK (role IN ('user', 'admin', 'superadmin')),
     CONSTRAINT user_account_review_role_check CHECK (NOT is_review_account OR role='user'),
     CONSTRAINT user_account_phone_number_hash_key UNIQUE (phone_number_hash),
     CONSTRAINT user_account_pkey PRIMARY KEY (user_id),
@@ -49,7 +49,7 @@ CREATE TABLE swipe_decision (
     CONSTRAINT swipe_decision_actor_id_fkey FOREIGN KEY (actor_id) REFERENCES user_account(user_id) ON DELETE CASCADE,
     CONSTRAINT swipe_decision_target_id_fkey FOREIGN KEY (target_id) REFERENCES user_account(user_id) ON DELETE CASCADE,
     CONSTRAINT swipe_decision_distinct_users_check CHECK (actor_id <> target_id),
-    CONSTRAINT swipe_decision_decision_check CHECK (decision = ANY (ARRAY['like'::text, 'pass'::text])),
+    CONSTRAINT swipe_decision_decision_check CHECK (decision IN ('like', 'pass')),
     CONSTRAINT swipe_decision_retention_30_days_check CHECK (expires_at = swiped_at + '30 days'::interval)
 );
 
@@ -130,7 +130,7 @@ CREATE TABLE otp_verification (
     provider_sent_at timestamp with time zone,
     failed_at timestamp with time zone,
     last_webhook_at timestamp with time zone,
-    CONSTRAINT chk_otp_delivery_status CHECK ((delivery_status = ANY (ARRAY['pending'::text, 'accepted'::text, 'sent'::text, 'failed'::text, 'unknown'::text]))),
+    CONSTRAINT chk_otp_delivery_status CHECK (delivery_status IN ('pending', 'accepted', 'sent', 'failed', 'unknown')),
     CONSTRAINT otp_verification_pkey PRIMARY KEY (id)
 );
 
@@ -158,7 +158,12 @@ CREATE TABLE refresh_token_family (
     revoked_at timestamp with time zone,
     revocation_reason text,
     review_cycle_hash text CHECK (review_cycle_hash ~ '^[0-9a-f]{64}$'),
-    CONSTRAINT chk_refresh_family_revocation CHECK ((((revoked_at IS NULL) AND (revocation_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (revocation_reason IS NOT NULL) AND (revocation_reason = ANY (ARRAY['replay'::text, 'logout'::text, 'logout_all'::text, 'user_revoked'::text, 'banned'::text, 'review_closed'::text]))))),
+    CONSTRAINT chk_refresh_family_revocation CHECK (
+        (revoked_at IS NULL AND revocation_reason IS NULL)
+        OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL AND revocation_reason IN (
+            'replay', 'logout', 'logout_all', 'user_revoked', 'banned', 'review_closed'
+        ))
+    ),
     CONSTRAINT refresh_token_family_id_user_id_key UNIQUE (id, user_id),
     CONSTRAINT refresh_token_family_pkey PRIMARY KEY (id),
     CONSTRAINT refresh_token_family_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
@@ -214,7 +219,7 @@ CREATE TABLE device_token (
     last_used_at timestamp with time zone,
     session_id uuid,
     CONSTRAINT device_token_app_version_check CHECK (((app_version IS NULL) OR ((octet_length(app_version) >= 1) AND (octet_length(app_version) <= 50)))),
-    CONSTRAINT device_token_platform_check CHECK ((platform = ANY (ARRAY['ios'::text, 'android'::text]))),
+    CONSTRAINT device_token_platform_check CHECK (platform IN ('ios', 'android')),
     CONSTRAINT device_token_pkey PRIMARY KEY (id),
     CONSTRAINT device_token_token_key UNIQUE (token),
     CONSTRAINT device_token_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE,
@@ -235,7 +240,7 @@ CREATE TABLE user_profile (
     bio text,
     sex_locked boolean NOT NULL DEFAULT false,
     identity_revision uuid NOT NULL DEFAULT gen_random_uuid(),
-    CONSTRAINT user_profile_sex_check CHECK ((sex = ANY (ARRAY['male'::text, 'female'::text, 'other'::text]))),
+    CONSTRAINT user_profile_sex_check CHECK (sex IN ('male', 'female', 'other')),
     CONSTRAINT user_profile_pkey PRIMARY KEY (user_id),
     CONSTRAINT user_profile_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
 );
@@ -252,7 +257,7 @@ CREATE TABLE user_preferences (
     looking_for text DEFAULT 'male'::text NOT NULL,
     CONSTRAINT chk_age_range CHECK (((min_age >= 18) AND (max_age >= min_age) AND (max_age <= 99))),
     CONSTRAINT chk_distance CHECK ((max_distance_km > 0)),
-    CONSTRAINT user_preferences_looking_for_check CHECK ((looking_for = ANY (ARRAY['male'::text, 'female'::text, 'both'::text, 'other'::text]))),
+    CONSTRAINT user_preferences_looking_for_check CHECK (looking_for IN ('male', 'female', 'both', 'other')),
     CONSTRAINT user_preferences_pkey PRIMARY KEY (user_id),
     CONSTRAINT user_preferences_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
 );
@@ -264,6 +269,10 @@ CREATE TABLE user_presence (
     is_location_fresh boolean DEFAULT false NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     location_changed_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT chk_presence_pair CHECK ((latitude IS NULL) = (longitude IS NULL)),
+    CONSTRAINT chk_presence_latitude CHECK (latitude BETWEEN -90 AND 90),
+    CONSTRAINT chk_presence_longitude CHECK (longitude BETWEEN -180 AND 180),
+    CONSTRAINT chk_presence_fresh CHECK (NOT is_location_fresh OR latitude IS NOT NULL),
     CONSTRAINT user_presence_pkey PRIMARY KEY (user_id),
     CONSTRAINT user_presence_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
 );
@@ -293,7 +302,10 @@ CREATE TABLE user_consent (
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     withdrawn_at timestamp with time zone,
     document_confirmed boolean NOT NULL DEFAULT false,
-    CONSTRAINT user_consent_consent_type_check CHECK ((consent_type = ANY (ARRAY['terms_of_service_acceptance'::text, 'privacy_notice_acknowledgement'::text, 'sensitive_data_consent'::text, 'location_consent'::text]))),
+    CONSTRAINT user_consent_consent_type_check CHECK (consent_type IN (
+            'terms_of_service_acceptance', 'privacy_notice_acknowledgement',
+            'sensitive_data_consent', 'location_consent'
+        )),
     CONSTRAINT user_consent_pkey PRIMARY KEY (id),
     CONSTRAINT user_consent_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
 );
@@ -331,7 +343,9 @@ CREATE TABLE profile_question (
     display_order integer DEFAULT 100 NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT chk_profile_question_category CHECK ((category = ANY (ARRAY['daily_life'::text, 'personality'::text, 'interests'::text, 'relationships'::text, 'conversation'::text]))),
+    CONSTRAINT chk_profile_question_category CHECK (category IN (
+            'daily_life', 'personality', 'interests', 'relationships', 'conversation'
+        )),
     CONSTRAINT chk_profile_question_code CHECK ((code ~ '^[a-z][a-z0-9_]{2,63}$'::text)),
     CONSTRAINT chk_profile_question_display_order CHECK (((display_order >= 0) AND (display_order <= 10000))),
     CONSTRAINT chk_profile_question_prompt CHECK (prompt = btrim(prompt) AND char_length(prompt) BETWEEN 3 AND 1000),
@@ -355,6 +369,7 @@ CREATE TABLE user_profile_answer (
     CONSTRAINT chk_user_profile_answer_text CHECK (answer = btrim(answer) AND char_length(answer) BETWEEN 10 AND 1000),
     CONSTRAINT uq_user_profile_answer_position UNIQUE (user_id, "position"),
     CONSTRAINT uq_user_profile_answer_question UNIQUE (user_id, question_id),
+    CONSTRAINT uq_answer_owner UNIQUE (user_id, id),
     CONSTRAINT user_profile_answer_pkey PRIMARY KEY (id),
     CONSTRAINT user_profile_answer_question_id_fkey FOREIGN KEY (question_id) REFERENCES profile_question(id) ON DELETE CASCADE,
     CONSTRAINT user_profile_answer_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_profile(user_id) ON DELETE CASCADE
@@ -384,8 +399,9 @@ CREATE TABLE user_photo (
     CONSTRAINT chk_user_photo_sha256 CHECK (((sha256 IS NULL) OR (octet_length(sha256) = 32))),
     CONSTRAINT chk_user_photo_size CHECK (((size_bytes IS NULL) OR ((size_bytes >= 1) AND (size_bytes <= 500000)))),
     CONSTRAINT chk_user_photo_width CHECK (((width IS NULL) OR ((width >= 1) AND (width <= 2048)))),
-    CONSTRAINT user_photo_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'processing'::text, 'ready'::text, 'deleting'::text]))),
+    CONSTRAINT user_photo_status_check CHECK (status IN ('pending', 'processing', 'ready', 'deleting')),
     CONSTRAINT user_photo_object_key_key UNIQUE (object_key),
+    CONSTRAINT uq_photo_owner UNIQUE (user_id, id),
     CONSTRAINT user_photo_pkey PRIMARY KEY (id),
     CONSTRAINT user_photo_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_profile(user_id) ON DELETE CASCADE
 );
@@ -396,11 +412,11 @@ COMMENT ON COLUMN user_photo.object_key IS 'Provider-neutral private S3 key; nev
 
 COMMENT ON COLUMN user_photo.sha256 IS 'SHA-256 digest of the normalized WebP bytes.';
 
-CREATE INDEX idx_user_photo_cleanup ON user_photo USING btree (status, updated_at, id) WHERE (status = ANY (ARRAY['pending'::text, 'processing'::text, 'deleting'::text]));
+CREATE INDEX idx_user_photo_cleanup ON user_photo USING btree (status, updated_at, id) WHERE status IN ('pending', 'processing', 'deleting');
 
-CREATE INDEX idx_user_photo_reconciliation ON user_photo USING btree (updated_at DESC, id DESC) WHERE (status = ANY (ARRAY['pending'::text, 'processing'::text, 'deleting'::text]));
+CREATE INDEX idx_user_photo_reconciliation ON user_photo USING btree (updated_at DESC, id DESC) WHERE status IN ('pending', 'processing', 'deleting');
 
-CREATE UNIQUE INDEX uq_user_photo_in_progress ON user_photo USING btree (user_id) WHERE (status = ANY (ARRAY['pending'::text, 'processing'::text]));
+CREATE UNIQUE INDEX uq_user_photo_in_progress ON user_photo USING btree (user_id) WHERE status IN ('pending', 'processing');
 
 CREATE UNIQUE INDEX uq_user_photo_ready ON user_photo USING btree (user_id) WHERE (status = 'ready'::text);
 
@@ -421,7 +437,8 @@ CREATE TABLE photo_upload_request (
     ),
     CONSTRAINT photo_upload_request_photo_id_key UNIQUE (photo_id),
     CONSTRAINT photo_upload_request_pkey PRIMARY KEY (user_id, idempotency_key),
-    CONSTRAINT photo_upload_request_photo_id_fkey FOREIGN KEY (photo_id) REFERENCES user_photo(id) ON DELETE SET NULL,
+    CONSTRAINT fk_upload_photo_owner FOREIGN KEY (user_id, photo_id)
+        REFERENCES user_photo(user_id, id) ON DELETE SET NULL (photo_id),
     CONSTRAINT photo_upload_request_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_profile(user_id) ON DELETE CASCADE
 );
 
@@ -450,14 +467,21 @@ CREATE TABLE content_moderation_case (
     CONSTRAINT chk_content_moderation_policy_version CHECK ((policy_version ~ '^[a-z0-9][a-z0-9_.-]{0,63}$'::text)),
     CONSTRAINT chk_content_moderation_reason_codes CHECK ((reason_codes <@ ARRAY['spam'::text, 'insult'::text, 'personal_contact'::text, 'sexual_content'::text])),
     CONSTRAINT chk_content_moderation_review_reason CHECK (review_reason IS NULL OR (review_reason = btrim(review_reason) AND char_length(review_reason) BETWEEN 3 AND 1000)),
-    CONSTRAINT chk_content_moderation_source CHECK ((((content_type = 'photo'::text) AND (photo_id IS NOT NULL) AND (bio_user_id IS NULL) AND (profile_answer_id IS NULL)) OR ((content_type = 'bio'::text) AND (photo_id IS NULL) AND (bio_user_id IS NOT NULL) AND (profile_answer_id IS NULL)) OR ((content_type = 'profile_answer'::text) AND (photo_id IS NULL) AND (bio_user_id IS NULL) AND (profile_answer_id IS NOT NULL)))),
-    CONSTRAINT content_moderation_case_content_type_check CHECK ((content_type = ANY (ARRAY['photo'::text, 'bio'::text, 'profile_answer'::text]))),
-    CONSTRAINT content_moderation_case_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text]))),
+    CONSTRAINT chk_content_moderation_source CHECK (
+        (content_type = 'photo' AND photo_id IS NOT NULL AND bio_user_id IS NULL AND profile_answer_id IS NULL)
+        OR (content_type = 'bio' AND photo_id IS NULL AND bio_user_id IS NOT NULL AND profile_answer_id IS NULL)
+        OR (content_type = 'profile_answer' AND photo_id IS NULL AND bio_user_id IS NULL AND profile_answer_id IS NOT NULL)
+    ),
+    CONSTRAINT content_moderation_case_content_type_check CHECK (content_type IN ('photo', 'bio', 'profile_answer')),
+    CONSTRAINT content_moderation_case_status_check CHECK (status IN ('pending', 'approved', 'rejected')),
     CONSTRAINT content_moderation_case_version_check CHECK ((version > 0)),
     CONSTRAINT content_moderation_case_pkey PRIMARY KEY (id),
+    CONSTRAINT chk_moderation_bio_owner CHECK (bio_user_id IS NULL OR bio_user_id = user_id),
     CONSTRAINT content_moderation_case_bio_user_id_fkey FOREIGN KEY (bio_user_id) REFERENCES user_profile(user_id) ON DELETE CASCADE,
-    CONSTRAINT content_moderation_case_photo_id_fkey FOREIGN KEY (photo_id) REFERENCES user_photo(id) ON DELETE CASCADE,
-    CONSTRAINT content_moderation_case_profile_answer_id_fkey FOREIGN KEY (profile_answer_id) REFERENCES user_profile_answer(id) ON DELETE CASCADE,
+    CONSTRAINT fk_moderation_photo_owner FOREIGN KEY (user_id, photo_id)
+        REFERENCES user_photo(user_id, id) ON DELETE CASCADE,
+    CONSTRAINT fk_moderation_answer_owner FOREIGN KEY (user_id, profile_answer_id)
+        REFERENCES user_profile_answer(user_id, id) ON DELETE CASCADE,
     CONSTRAINT content_moderation_case_reviewed_by_fkey FOREIGN KEY (reviewed_by) REFERENCES user_account(user_id) ON DELETE SET NULL,
     CONSTRAINT content_moderation_case_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
 );
@@ -535,6 +559,7 @@ CREATE INDEX IF NOT EXISTS idx_complimentary_premium_granted_by ON complimentary
 CREATE TABLE IF NOT EXISTS billing_store_account (
     id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id uuid UNIQUE REFERENCES user_account(user_id) ON DELETE SET NULL,
+    CONSTRAINT uq_store_account_owner UNIQUE (id, user_id),
     google_account_id text NOT NULL UNIQUE CHECK (google_account_id ~ '^[0-9a-f]{64}$'),
     created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -558,6 +583,9 @@ CREATE TABLE IF NOT EXISTS billing_store_subscription (
     superseded boolean NOT NULL DEFAULT false,
     verified_at timestamptz NOT NULL,
     next_check_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    -- Keep the simple account FK for subscriptions detached during erasure.
+    CONSTRAINT fk_subscription_owner FOREIGN KEY (account_id, user_id)
+        REFERENCES billing_store_account(id, user_id),
     UNIQUE(provider, environment, original_id)
 );
 CREATE INDEX IF NOT EXISTS idx_store_subscription_user ON billing_store_subscription(user_id, expires_at DESC);
@@ -621,8 +649,9 @@ CREATE TABLE match_init (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     last_message_at timestamp with time zone,
     photo_reveal_version bigint NOT NULL DEFAULT 0 CHECK (photo_reveal_version >= 0),
+    CONSTRAINT chk_match_initiator CHECK (continuation_initiator_id IN (user1_id, user2_id)),
     CONSTRAINT match_init_check CHECK ((user1_id < user2_id)),
-    CONSTRAINT match_init_status_check CHECK ((status = ANY (ARRAY['awaiting_continuation'::text, 'active'::text, 'confirmed'::text, 'expired'::text, 'ended'::text]))),
+    CONSTRAINT match_init_status_check CHECK (status IN ('awaiting_continuation', 'active', 'confirmed', 'expired', 'ended')),
     CONSTRAINT match_init_pkey PRIMARY KEY (id),
     CONSTRAINT match_init_user1_id_user2_id_key UNIQUE (user1_id, user2_id),
     CONSTRAINT match_init_continuation_initiator_id_fkey FOREIGN KEY (continuation_initiator_id) REFERENCES user_account(user_id) ON DELETE SET NULL,
@@ -632,9 +661,9 @@ CREATE TABLE match_init (
 
 CREATE INDEX idx_match_init_activity ON match_init USING btree (COALESCE(last_message_at, created_at) DESC, id DESC);
 
-CREATE INDEX idx_match_init_to_expire ON match_init USING btree (expires_at) WHERE (status = ANY (ARRAY['active'::text, 'awaiting_continuation'::text]));
+CREATE INDEX idx_match_init_to_expire ON match_init USING btree (expires_at) WHERE status IN ('active', 'awaiting_continuation');
 
-CREATE INDEX idx_match_init_to_purge ON match_init USING btree (purge_after) WHERE (status = ANY (ARRAY['expired'::text, 'ended'::text]));
+CREATE INDEX idx_match_init_to_purge ON match_init USING btree (purge_after) WHERE status IN ('expired', 'ended');
 
 CREATE INDEX idx_match_init_confirmed_expiry ON match_init (expires_at, id) WHERE status = 'confirmed';
 
@@ -780,8 +809,8 @@ CREATE TABLE user_report (
     public_response text CONSTRAINT user_report_public_response_check
         CHECK (public_response IS NULL OR char_length(public_response) BETWEEN 1 AND 2000),
     CONSTRAINT user_report_check CHECK ((reporter_id <> reported_id)),
-    CONSTRAINT user_report_reason_check CHECK ((reason = ANY (ARRAY['inappropriate_content'::text, 'fake_profile'::text, 'harassment'::text, 'spam'::text, 'other'::text]))),
-    CONSTRAINT user_report_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'reviewed'::text, 'dismissed'::text]))),
+    CONSTRAINT user_report_reason_check CHECK (reason IN ('inappropriate_content', 'fake_profile', 'harassment', 'spam', 'other')),
+    CONSTRAINT user_report_status_check CHECK (status IN ('pending', 'reviewed', 'dismissed')),
     CONSTRAINT user_report_pkey PRIMARY KEY (id),
     CONSTRAINT user_report_match_id_fkey FOREIGN KEY (match_id) REFERENCES match_init(id) ON DELETE SET NULL,
     CONSTRAINT user_report_reported_id_fkey FOREIGN KEY (reported_id) REFERENCES user_account(user_id) ON DELETE CASCADE,
@@ -798,7 +827,7 @@ CREATE INDEX idx_user_report_reported ON user_report USING btree (reported_id);
 
 CREATE INDEX idx_user_report_reporter_created ON user_report USING btree (reporter_id, created_at, id);
 
-CREATE INDEX idx_user_report_resolved ON user_report USING btree (resolved_at, id) WHERE (status = ANY (ARRAY['reviewed'::text, 'dismissed'::text]));
+CREATE INDEX idx_user_report_resolved ON user_report USING btree (resolved_at, id) WHERE status IN ('reviewed', 'dismissed');
 
 CREATE INDEX idx_user_report_status_created_desc ON user_report USING btree (status, created_at DESC, id DESC);
 
@@ -851,9 +880,18 @@ CREATE TABLE outbox_event (
     resolved_at timestamp with time zone,
     resolved_by uuid,
     resolution_reason text,
-    CONSTRAINT chk_outbox_event_completion CHECK ((((status = 'completed'::text) AND (processed_at IS NOT NULL)) OR ((status <> 'completed'::text) AND (processed_at IS NULL)))),
-    CONSTRAINT chk_outbox_event_dead_letter CHECK ((((status = ANY (ARRAY['dead_letter'::text, 'discarded'::text])) AND (dead_lettered_at IS NOT NULL)) OR ((status <> ALL (ARRAY['dead_letter'::text, 'discarded'::text])) AND (dead_lettered_at IS NULL)))),
-    CONSTRAINT chk_outbox_event_lock CHECK ((((status = 'processing'::text) AND (locked_at IS NOT NULL) AND (locked_by IS NOT NULL)) OR ((status <> 'processing'::text) AND (locked_at IS NULL) AND (locked_by IS NULL)))),
+    CONSTRAINT chk_outbox_event_completion CHECK (
+        (status = 'completed' AND processed_at IS NOT NULL)
+        OR (status <> 'completed' AND processed_at IS NULL)
+    ),
+    CONSTRAINT chk_outbox_event_dead_letter CHECK (
+        (status IN ('dead_letter', 'discarded') AND dead_lettered_at IS NOT NULL)
+        OR (status NOT IN ('dead_letter', 'discarded') AND dead_lettered_at IS NULL)
+    ),
+    CONSTRAINT chk_outbox_event_lock CHECK (
+        (status = 'processing' AND locked_at IS NOT NULL AND locked_by IS NOT NULL)
+        OR (status <> 'processing' AND locked_at IS NULL AND locked_by IS NULL)
+    ),
     CONSTRAINT chk_outbox_event_resolution CHECK ((status = 'discarded' AND resolved_at IS NOT NULL AND resolution_reason IS NOT NULL
       AND char_length(resolution_reason) BETWEEN 3 AND 1000)
       OR (status <> 'discarded' AND resolved_at IS NULL AND resolved_by IS NULL AND resolution_reason IS NULL)),
@@ -861,7 +899,7 @@ CREATE TABLE outbox_event (
     CONSTRAINT outbox_event_event_type_check CHECK ((event_type ~ '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$'::text)),
     CONSTRAINT outbox_event_last_error_code_check CHECK (((last_error_code IS NULL) OR (last_error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT outbox_event_payload_check CHECK ((jsonb_typeof(payload) = 'object'::text)),
-    CONSTRAINT outbox_event_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'processing'::text, 'completed'::text, 'dead_letter'::text, 'discarded'::text]))),
+    CONSTRAINT outbox_event_status_check CHECK (status IN ('pending', 'processing', 'completed', 'dead_letter', 'discarded')),
     CONSTRAINT outbox_event_event_type_aggregate_id_key UNIQUE (event_type, aggregate_id),
     CONSTRAINT outbox_event_pkey PRIMARY KEY (id),
     CONSTRAINT outbox_event_resolved_by_fkey FOREIGN KEY (resolved_by) REFERENCES user_account(user_id) ON DELETE SET NULL
@@ -906,8 +944,8 @@ CREATE TABLE outbox_operator_action (
     action text NOT NULL,
     reason text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT outbox_operator_action_action_check CHECK ((action = ANY (ARRAY['retry'::text, 'discard'::text]))),
-    CONSTRAINT outbox_operator_action_administrator_role_check CHECK ((administrator_role = ANY (ARRAY['admin'::text, 'superadmin'::text]))),
+    CONSTRAINT outbox_operator_action_action_check CHECK (action IN ('retry', 'discard')),
+    CONSTRAINT outbox_operator_action_administrator_role_check CHECK (administrator_role IN ('admin', 'superadmin')),
     CONSTRAINT outbox_operator_action_reason_check CHECK (char_length(reason) BETWEEN 3 AND 1000),
     CONSTRAINT outbox_operator_action_pkey PRIMARY KEY (id),
     CONSTRAINT outbox_operator_action_administrator_id_fkey FOREIGN KEY (administrator_id) REFERENCES user_account(user_id) ON DELETE SET NULL,
@@ -940,10 +978,10 @@ CREATE TABLE maintenance_job_status (
     CONSTRAINT chk_maintenance_job_finished CHECK ((((status = 'running'::text) AND (finished_at IS NULL) AND (duration_ms IS NULL)) OR ((status <> 'running'::text) AND (finished_at IS NOT NULL) AND (duration_ms IS NOT NULL)))),
     CONSTRAINT maintenance_job_status_duration_ms_check CHECK (((duration_ms IS NULL) OR ((duration_ms >= 0) AND (duration_ms <= 86400000)))),
     CONSTRAINT maintenance_job_status_batch_count_check CHECK ((batch_count >= 0)),
-    CONSTRAINT maintenance_job_status_job_name_check CHECK ((job_name = ANY (ARRAY['matches'::text, 'photos'::text, 'privacy'::text, 'outbox'::text]))),
+    CONSTRAINT maintenance_job_status_job_name_check CHECK (job_name IN ('matches', 'photos', 'privacy', 'outbox')),
     CONSTRAINT maintenance_job_status_last_error_code_check CHECK (((last_error_code IS NULL) OR (last_error_code ~ '^[a-z][a-z0-9_]{0,63}$'::text))),
     CONSTRAINT maintenance_job_status_processed_count_check CHECK ((processed_count >= 0)),
-    CONSTRAINT maintenance_job_status_status_check CHECK ((status = ANY (ARRAY['running'::text, 'succeeded'::text, 'failed'::text, 'skipped'::text]))),
+    CONSTRAINT maintenance_job_status_status_check CHECK (status IN ('running', 'succeeded', 'failed', 'skipped')),
     CONSTRAINT maintenance_job_status_pkey PRIMARY KEY (job_name)
 );
 
@@ -968,16 +1006,16 @@ CREATE TABLE data_subject_request (
     response text,
     CONSTRAINT data_subject_request_response_check CHECK (response IS NULL OR char_length(response) BETWEEN 1 AND 2000),
     CONSTRAINT data_subject_request_details_check CHECK (details IS NULL OR char_length(details) BETWEEN 1 AND 2000),
-    CONSTRAINT data_subject_request_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'in_progress'::text, 'completed'::text, 'rejected'::text]))),
-    CONSTRAINT data_subject_request_type_check CHECK ((type = ANY (ARRAY['access'::text, 'erasure'::text, 'portability'::text, 'rectification'::text]))),
+    CONSTRAINT data_subject_request_status_check CHECK (status IN ('pending', 'in_progress', 'completed', 'rejected')),
+    CONSTRAINT data_subject_request_type_check CHECK (type IN ('access', 'erasure', 'portability', 'rectification')),
     CONSTRAINT data_subject_request_pkey PRIMARY KEY (id),
     CONSTRAINT data_subject_request_handled_by_fkey FOREIGN KEY (handled_by) REFERENCES user_account(user_id) ON DELETE SET NULL,
     CONSTRAINT data_subject_request_user_id_fkey FOREIGN KEY (user_id) REFERENCES user_account(user_id) ON DELETE CASCADE
 );
 
-CREATE INDEX idx_dsr_completed ON data_subject_request USING btree (completed_at, id) WHERE ((status = ANY (ARRAY['completed'::text, 'rejected'::text])) AND (completed_at IS NOT NULL));
+CREATE INDEX idx_dsr_completed ON data_subject_request USING btree (completed_at, id) WHERE ((status IN ('completed', 'rejected')) AND (completed_at IS NOT NULL));
 
-CREATE UNIQUE INDEX idx_dsr_one_open_per_type ON data_subject_request USING btree (user_id, type) WHERE (status = ANY (ARRAY['pending'::text, 'in_progress'::text]));
+CREATE UNIQUE INDEX idx_dsr_one_open_per_type ON data_subject_request USING btree (user_id, type) WHERE status IN ('pending', 'in_progress');
 
 CREATE INDEX idx_dsr_requested ON data_subject_request USING btree (requested_at, id);
 
@@ -993,7 +1031,7 @@ CREATE TABLE account_erasure (
     updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
     completed_at timestamp with time zone,
     CONSTRAINT account_erasure_check CHECK (((step = 'completed'::text) = (completed_at IS NOT NULL))),
-    CONSTRAINT account_erasure_step_check CHECK ((step = ANY (ARRAY['photos'::text, 'swipes'::text, 'postgres'::text, 'completed'::text]))),
+    CONSTRAINT account_erasure_step_check CHECK (step IN ('photos', 'swipes', 'postgres', 'completed')),
     CONSTRAINT account_erasure_pkey PRIMARY KEY (request_id),
     CONSTRAINT account_erasure_user_id_key UNIQUE (user_id),
     CONSTRAINT account_erasure_request_id_fkey FOREIGN KEY (request_id) REFERENCES data_subject_request(id) ON DELETE CASCADE,
@@ -1023,7 +1061,16 @@ CREATE TABLE data_access_log (
     action text NOT NULL,
     reason text,
     accessed_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT data_access_log_action_check CHECK ((action = ANY (ARRAY['view_profile'::text, 'view_messages'::text, 'view_matches'::text, 'export_data'::text, 'admin_ban'::text, 'admin_unban'::text, 'admin_promote'::text, 'admin_demote'::text, 'admin_grant_premium'::text, 'admin_revoke_premium'::text, 'admin_correct_profile_identity'::text, 'admin_block_phone'::text, 'admin_allow_phone'::text, 'admin_reset_phone_policy'::text, 'admin_suspend_sms'::text, 'admin_resume_sms'::text, 'admin_import_store_finance'::text, 'admin_review_report'::text, 'admin_review_dsr'::text, 'view_dsr_thread'::text, 'view_dsr_export'::text, 'view_support_case'::text, 'admin_review_support'::text, 'admin_reconcile_photo'::text, 'view_moderation_content'::text, 'admin_review_content'::text, 'system_anonymize'::text, 'system_export_portability'::text]))),
+    CONSTRAINT data_access_log_action_check CHECK (action IN (
+            'view_profile', 'view_messages', 'view_matches', 'export_data', 'admin_ban',
+            'admin_unban', 'admin_promote', 'admin_demote', 'admin_grant_premium',
+            'admin_revoke_premium', 'admin_correct_profile_identity', 'admin_block_phone',
+            'admin_allow_phone', 'admin_reset_phone_policy', 'admin_suspend_sms',
+            'admin_resume_sms', 'admin_import_store_finance', 'admin_review_report',
+            'admin_review_dsr', 'view_dsr_thread', 'view_dsr_export', 'view_support_case',
+            'admin_review_support', 'admin_reconcile_photo', 'view_moderation_content',
+            'admin_review_content', 'system_anonymize', 'system_export_portability'
+        )),
     CONSTRAINT data_access_log_pkey PRIMARY KEY (id),
     CONSTRAINT data_access_log_accessor_id_fkey FOREIGN KEY (accessor_id) REFERENCES user_account(user_id) ON DELETE SET NULL
 );
@@ -1051,7 +1098,7 @@ CREATE TABLE admin_webauthn_credential (
     last_used_at timestamp with time zone,
     revoked_at timestamp with time zone,
     CONSTRAINT admin_webauthn_credential_counter_check CHECK (((counter >= 0) AND (counter <= '4294967295'::bigint))),
-    CONSTRAINT admin_webauthn_credential_device_type_check CHECK ((device_type = ANY (ARRAY['singleDevice'::text, 'multiDevice'::text]))),
+    CONSTRAINT admin_webauthn_credential_device_type_check CHECK (device_type IN ('singleDevice', 'multiDevice')),
     CONSTRAINT chk_admin_webauthn_credential_id CHECK (char_length(credential_id) BETWEEN 1 AND 2048 AND credential_id ~ '^[A-Za-z0-9_-]+$'),
     CONSTRAINT chk_admin_webauthn_name CHECK (((name = btrim(name)) AND ((char_length(name) >= 1) AND (char_length(name) <= 100)) AND (octet_length(name) <= 200))),
     CONSTRAINT chk_admin_webauthn_public_key CHECK (((octet_length(public_key) >= 1) AND (octet_length(public_key) <= 8192))),
@@ -1125,7 +1172,7 @@ CREATE TABLE admin_webauthn_challenge (
     initiating_session_id uuid REFERENCES admin_session(id) ON DELETE CASCADE,
     CONSTRAINT admin_webauthn_challenge_challenge_hash_check CHECK ((octet_length(challenge_hash) = 32)),
     CONSTRAINT admin_webauthn_challenge_check CHECK ((expires_at > created_at)),
-    CONSTRAINT admin_webauthn_challenge_purpose_check CHECK ((purpose = ANY (ARRAY['bootstrap_registration'::text, 'additional_registration'::text, 'authentication'::text]))),
+    CONSTRAINT admin_webauthn_challenge_purpose_check CHECK (purpose IN ('bootstrap_registration', 'additional_registration', 'authentication')),
     CONSTRAINT chk_admin_webauthn_challenge_state CHECK (ceremony_state IS NULL OR octet_length(ceremony_state) BETWEEN 1 AND 65536),
     CONSTRAINT chk_admin_webauthn_challenge_owner CHECK ((((purpose = 'authentication'::text) AND (user_id IS NULL) AND (bootstrap_id IS NULL)) OR ((purpose = 'additional_registration'::text) AND (user_id IS NOT NULL) AND (bootstrap_id IS NULL)) OR ((purpose = 'bootstrap_registration'::text) AND (user_id IS NOT NULL) AND (bootstrap_id IS NOT NULL)))),
     CONSTRAINT admin_webauthn_challenge_pkey PRIMARY KEY (id),
@@ -1147,7 +1194,11 @@ CREATE TABLE admin_auth_event (
     session_id uuid,
     event_type text NOT NULL,
     created_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
-    CONSTRAINT admin_auth_event_event_type_check CHECK ((event_type = ANY (ARRAY['bootstrap_issued'::text, 'bootstrap_registered'::text, 'login_succeeded'::text, 'credential_added'::text, 'credential_renamed'::text, 'credential_revoked'::text, 'session_revoked'::text, 'other_sessions_revoked'::text, 'logout'::text]))),
+    CONSTRAINT admin_auth_event_event_type_check CHECK (event_type IN (
+            'bootstrap_issued', 'bootstrap_registered', 'login_succeeded', 'credential_added',
+            'credential_renamed', 'credential_revoked', 'session_revoked', 'other_sessions_revoked',
+            'logout'
+        )),
     CONSTRAINT admin_auth_event_pkey PRIMARY KEY (id),
     CONSTRAINT admin_auth_event_credential_id_fkey FOREIGN KEY (credential_id) REFERENCES admin_webauthn_credential(id) ON DELETE SET NULL,
     CONSTRAINT admin_auth_event_session_id_fkey FOREIGN KEY (session_id) REFERENCES admin_session(id) ON DELETE SET NULL,
@@ -1165,8 +1216,6 @@ CREATE INDEX idx_user_account_role_created ON user_account (role, created_at DES
 CREATE INDEX idx_user_account_banned_by ON user_account (banned_by) WHERE banned_by IS NOT NULL;
 
 CREATE INDEX idx_user_trait_trait_id ON user_trait (trait_id, user_id);
-
-CREATE INDEX idx_user_photo_user_id ON user_photo (user_id, id);
 
 CREATE INDEX idx_photo_upload_request_photo_id ON photo_upload_request (photo_id) WHERE photo_id IS NOT NULL;
 
@@ -1193,8 +1242,6 @@ CREATE INDEX idx_admin_challenge_bootstrap ON admin_webauthn_challenge (bootstra
 CREATE INDEX idx_admin_auth_event_credential ON admin_auth_event (credential_id) WHERE credential_id IS NOT NULL;
 
 CREATE INDEX idx_admin_auth_event_session ON admin_auth_event (session_id) WHERE session_id IS NOT NULL;
-
--- Fonctions métier et guards transactionnels
 
 -- BEGIN localization
 CREATE TABLE IF NOT EXISTS trait_translation (

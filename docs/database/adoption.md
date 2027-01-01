@@ -7,11 +7,17 @@ Le registre `public.histae_migration` contient la version, le SHA-256 du SQL et 
 
 - Sur base vide, le migrateur installe le [socle consolidé](database.md) avec
   `histae.seed_fake_users=off`. Il vérifie les empreintes des colonnes, contraintes, index,
-  fonctions `fct_*`, triggers et vues, les extensions, les plans et les privilèges sensibles.
-  Il inscrit une ligne de version 16 avec l’empreinte du SQL assemblé dans la même transaction.
-- Sur base 016, il accepte cette ligne ou les 15 empreintes originales (1 puis 3 à 16).
-  Il ne rejoue aucun script et conserve les dates. Toute autre séquence, une empreinte modifiée
-  ou l’absence de registre sur une base peuplée bloquent la migration avant réparation des index.
+  fonctions de `public` hors extensions, triggers et vues, les extensions, les plans et les
+  privilèges sensibles. [baseline_catalog.sql](../../db/baseline_catalog.sql) inclut aussi
+  `effective_subscription_at`, `legal_content_valid` et `legal_content_version`. Le migrateur
+  inscrit une ligne 017 avec l’empreinte du SQL d’installation dans la même transaction.
+- Sur base 016, il accepte la ligne consolidée ou les 15 empreintes originales (1 puis 3 à 16).
+  Il conserve les dates et empreintes et ajoute la ligne 017 avec le SHA-256 du SQL de
+  mise à niveau, y compris les fonctions et triggers partagés avec l’installation.
+- En 017, le migrateur exige l’empreinte correspondant à la séquence complète, sans rejouer
+  la migration. Toute autre séquence, une empreinte modifiée ou l’absence de registre sur
+  une base peuplée bloquent la migration avant réparation des index. Le contrôle final
+  vérifie notamment les contraintes validées et les déclencheurs actifs.
 - Sur une ancienne installation, utiliser d’abord le migrateur et les guides de la révision
   `40423d8` sur une copie isolée pour atteindre 016. Conserver les clés, les rôles et, avant
   007, le [catalogue historique](legal-catalog.md#sauvegardes-antérieures-à-007).
@@ -22,10 +28,34 @@ Les index concurrents sont indépendants du rollback SQL. Une réparation peut s
 contrôle final échoue. Les empreintes du registre ne détectent pas toutes les modifications
 manuelles du schéma. Ne jamais forcer de ligne dans le registre.
 
+## Préparer la migration 017
+
+Sur une copie 016 isolée, avec la connexion `psql` du rôle de migration déjà configurée,
+lancer le [contrôle en lecture seule](../../scripts/check-postgres-integrity.sql).
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -f scripts/check-postgres-integrity.sql
+```
+
+Les huit compteurs doivent être à zéro. Cette requête lit notamment les messages et les
+matchs. Elle ne renvoie ni contenu ni identifiant. En cas d’écart, examiner la cause et
+valider la correction avec le responsable des données avant de reprendre.
+
+Répéter la migration sur la copie pour mesurer la durée et l’espace disque. Planifier
+l’arrêt des écritures de l’API et des workers. Les `ALTER TABLE` peuvent bloquer aussi les
+lectures jusqu’au commit. Le migrateur verrouille les tables filles du match pendant leur
+contrôle, construit trois index uniques et valide les contraintes dans la transaction.
+Un conflit de verrou de plus de cinq secondes peut interrompre l’opération.
+Une incohérence annule le lot 017, sans correction automatique. Après vérification
+de la sauvegarde, utiliser exclusivement `db-migrate`, puis contrôler le registre et
+répéter la commande avant de redémarrer les services.
+
+Pour une évolution ultérieure, préserver les octets déjà enregistrés, y compris les
+sections partagées de 002 et 003, et tester les trois parcours d’installation.
+
 ## Historique du socle 016
 
-Les noms ci-dessous désignent les fichiers de la révision `40423d8`. Pour toute évolution
-ultérieure, ajouter une migration distincte et tester les deux formes du registre.
+Les noms ci-dessous désignent les fichiers de la révision `40423d8`.
 Le bootstrap administratif et le script de suppression restent hors du socle.
 
 | Version | Effet |
@@ -50,7 +80,7 @@ Le bootstrap administratif et le script de suppression restent hors du socle.
 
 Utiliser une machine de test autorisée, avec Docker local sur disque chiffré.
 Prévoir la place pour la base décompressée, ses index et son journal WAL.
-Choisir une archive de confiance `pg_dump -Fc` complète en version 016, avec propriétaires,
+Choisir une archive de confiance `pg_dump -Fc` complète en version 016 ou 017, avec propriétaires,
 droits et registre. Conserver cette archive hors du dépôt et du
 contexte de build. Ne pas copier le fichier `.env` de production.
 Si `phone_blocklist_control` contient déjà une empreinte, disposer de la
@@ -82,6 +112,7 @@ un accord historique. Le second lit l’archive indiquée, sans la modifier.
 
 La restauration transactionnelle conserve les propriétaires et ACL. Le script
 contrôle le niveau du registre, vérifie le propriétaire de `user_account`,
+exécute le contrôle d’intégrité avant toute mise à niveau de 016,
 compare les comptages des tables historiques avant et après chacun des deux
 passages, puis contrôle versions, empreintes, dates du registre, triggers et
 absence de preuve explicite fabriquée. Si le contrôle des numéros ne comportait
@@ -91,7 +122,7 @@ valeur métier. Le test ne valide ni le stockage objet ni les accès TLS réels.
 Le script compare l’empreinte de tous les événements de consentement dans l’ordre,
 y compris les retraits. Il vérifie les anciennes lignes du registre, les publications et le
 nombre de révisions. Pour tester une archive issue de l’ancien migrateur 016, fournir en
-dernier l’identifiant local de l’image construite à partir de `40423d8`.
+dernier l’identifiant local de l’image construite à partir de `40423d8` (historique) ou `581cf33` (consolidée).
 
 ```bash
 sudo bash scripts/verify-migration-copy.sh --fixture-v16 "$PG" "$API" "$API_016"
