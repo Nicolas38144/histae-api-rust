@@ -22,6 +22,9 @@ Aucun déploiement ni test sur des services de production.
   d’une présence invalide et d’un expéditeur étranger au match. Les 331 tests unitaires
   et de contrat et les 88 tests d’intégration PostgreSQL ciblés passent, ainsi que le
   formatage, les deux compilations de contrôle et Clippy.
+- [x] Le 1er janvier 2027 sur Debian 13, [script de production 017](scripts/migrate-production-017.sh)
+  vérifié sur 20 scénarios simulés. Configuration avec et sans supervision validée avec
+  Docker Compose 5.8.1 et des valeurs fictives. Aucun déploiement réel.
 - [ ] **Livraison** — [Contrôler la copie 016 et planifier les verrous](docs/database/adoption.md#préparer-la-migration-017).
   Mesurer les quatre index candidats sur une charge représentative avant toute suppression.
 

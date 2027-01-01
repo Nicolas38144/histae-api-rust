@@ -243,6 +243,14 @@ toutes les cibles, puis analyse tout le fichier `Cargo.lock` sans exclure d’av
 
 <a id="mode-pause"></a>
 
+### Simuler la migration de production 017
+
+`bash tests/migrate-production-017.sh` exécute le script avec des doublures Docker et
+systemd dans un répertoire temporaire, sans accès à la production. Il vérifie l’ordre
+des opérations, les deux registres 016, le contrôle seul, le second passage et les
+arrêts sur erreur avant et après la coupure. La CI lance ce test dans `preflight`.
+Pour vérifier le SQL réel, utiliser aussi la [répétition isolée](../docs/database/adoption.md#répétition-locale-sur-une-sauvegarde-existante).
+
 ### Reproduire les scénarios de la migration 009
 
 Utiliser le [lanceur PostgreSQL isolé](../scripts/verify-continuation-postgres.py) avec un migrateur à jour. Les premières suites utilisent le rôle applicatif. La suite outbox travaille dans sa propre base jetable, où elle simule notamment un échec d’écriture d’événement. Elle ne doit jamais viser un service réel.

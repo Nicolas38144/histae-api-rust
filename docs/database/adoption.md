@@ -30,6 +30,59 @@ manuelles du schéma. Ne jamais forcer de ligne dans le registre.
 
 ## Préparer la migration 017
 
+### Script de production
+
+Le [script 017](../../scripts/migrate-production-017.sh) cible la pile Compose locale
+`histae-api-production` avec un seul conteneur actif par service PostgreSQL, API et
+outbox. Il utilise le dépôt déjà livré. Récupérer la révision validée avant de le lancer.
+Prévoir un terminal interactif, Docker Compose, systemd, Bash, jq, flock et OpenSSL.
+Suspendre les autres déploiements et les écritures externes à cette pile.
+
+Depuis la racine du dépôt, le contrôle seul est facultatif. Il constitue aussi la première
+étape du mode `--apply`. Sans option, le script effectue uniquement ce contrôle.
+
+```bash
+sudo bash scripts/migrate-production-017.sh --check-only
+```
+
+Pour effectuer la bascule, choisir une fenêtre de maintenance. Utiliser un disque
+chiffré disposant de la place pour deux archives, une restauration Docker et la compilation.
+Les archives restent dans un répertoire privé sous `$HOME/histae-backups` du compte
+d’exécution. Pour un autre emplacement, ajouter `env HISTAE_BACKUP_DIR=/chemin/prive`
+entre `sudo` et `bash`. Avec la pile sans supervision intégrée, ajouter
+`--without-observability` aux commandes.
+
+```bash
+sudo bash scripts/migrate-production-017.sh --apply
+```
+
+1. Le script exige un registre 016 reconnu et huit compteurs nuls. En 017, il vérifie
+   les données, les 13 contraintes et les quatre déclencheurs, puis quitte sans déployer.
+2. Il construit l’image et lance la [répétition sur une copie](#répétition-locale-sur-une-sauvegarde-existante).
+   Si une empreinte téléphonique existe, saisir la `PHONE_HASH_KEY` d’origine uniquement
+   à l’invite masquée. Les services restent actifs pendant cette étape.
+3. Il prend le verrou partagé avec les scripts Histae, suspend les timers actifs de
+   maintenance et de synchronisation téléphonique, puis arrête l’API et le worker.
+   Il sauvegarde `before-017.dump`, vérifie l’archive et répète le contrôle d’intégrité.
+4. Il exécute deux fois le migrateur testé, contrôle le registre, les contraintes,
+   les déclencheurs et les données. Il conserve les anciennes images sous des tags locaux
+   de reprise et associe l’image vérifiée au tag local configuré par `HISTAE_API_IMAGE`.
+   Utiliser un tag de livraison, les références verrouillées par digest sont refusées.
+   Aucun changement du fichier `.env` ni envoi au registre distant.
+5. Il lance l’API et le worker, contrôle leur image, la disponibilité interne de l’API et
+   les quatre documents juridiques, puis relance les seuls timers précédemment actifs.
+   Conserver une copie chiffrée hors hôte de la sauvegarde et des clés associées.
+
+**En cas d’échec**, le script quitte avec un code non nul. Avant le premier appel au
+migrateur de production, il tente de relancer les anciens conteneurs et timers qu’il
+a arrêtés. Dès le premier appel, il ne restaure aucune donnée et ne relance pas les
+timers en cas d’erreur. Vérifier le registre, les conteneurs et les fichiers du dossier
+affiché, notamment `timers`, `api.id` et les références `*.old-image`. Un échec HTTP peut
+survenir après le redémarrage. Suivre la [procédure de reprise](#recette-puis-livraison)
+avant de rouvrir le trafic. Relancer le script en 017 ne termine pas un déploiement interrompu.
+
+### Contrôle SQL manuel
+
 Sur une copie 016 isolée, avec la connexion `psql` du rôle de migration déjà configurée,
 lancer le [contrôle en lecture seule](../../scripts/check-postgres-integrity.sql).
 
