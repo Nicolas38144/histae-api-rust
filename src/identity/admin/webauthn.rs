@@ -475,7 +475,6 @@ fn decode_credential_id(
     validate_encoded(value, 2_048)?;
     URL_SAFE_NO_PAD
         .decode(value)
-        .map(Into::into)
         .map_err(|_| WebauthnError::InvalidPayload)
 }
 
