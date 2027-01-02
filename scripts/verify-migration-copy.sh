@@ -116,7 +116,7 @@ sql < scripts/check-postgres-integrity.sql | awk -F'|' '
 snapshot() {
   sql <<'SQL'
 SELECT format('SELECT %L, count(*) FROM %I.%I;', tablename, schemaname, tablename)
-FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('histae_migration','legal_publication','legal_publication_history','legal_review_reference_history','legal_mode_history','realtime_loss','legal_translation','legal_document','legal_edition','legal_draft')
+FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('legal_publication','legal_publication_history','legal_review_reference_history','legal_mode_history','realtime_loss','legal_translation','legal_document','legal_edition','legal_draft')
 ORDER BY tablename
 \gexec
 SQL
@@ -193,7 +193,6 @@ verify() {
   [[ $(corrections) == "$before_corrections" ]] || die 'Historique des corrections juridiques modifié'
   snapshot >"$work/apres"
   cmp -s "$work/avant" "$work/apres" || die 'Le nombre de lignes ou les tables historiques ont changé'
-  [[ $(sql -c "SELECT to_regclass('public.histae_migration') IS NULL") == t ]] || die 'Ancien registre encore présent'
   [[ $(sql -c "SELECT count(*) FROM pg_trigger WHERE tgfoid='public.fct_invalidate_conversations()'::regprocedure AND tgenabled='O'") == 5 ]] || die 'Triggers absents ou désactivés'
   [[ $(sql -c "SELECT count(*) FILTER (WHERE tgfoid='public.fct_invalidate_subscription()'::regprocedure)=3
           AND count(*) FILTER (WHERE tgfoid='public.fct_mark_realtime_loss()'::regprocedure)=1

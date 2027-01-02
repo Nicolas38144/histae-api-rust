@@ -8,14 +8,7 @@ use super::postgres::{
 
 const MIGRATION_LOCK: i64 = 86_302_003;
 
-mod legacy;
-
-struct Schema {
-    install: String,
-    upgrade: String,
-}
-
-static SCHEMA: std::sync::LazyLock<Option<Schema>> = std::sync::LazyLock::new(|| {
+static INSTALL: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
     // CHECK constraints need the immutable validators. SQL functions need the
     // tables, and two views and all triggers need the application functions.
     let (validators, functions) =
@@ -27,22 +20,10 @@ static SCHEMA: std::sync::LazyLock<Option<Schema>> = std::sync::LazyLock::new(||
         "__LEGAL_SEED__",
         include_str!("../../db/005_legal_seed.json"),
     );
-    let (guards, _) = functions.split_once("-- @end-017")?;
-    let (bindings, _) = triggers.split_once("-- @end-017")?;
-    Some(Schema {
-        install: [validators, tables, functions, views, triggers, &seed].join("\n"),
-        upgrade: [legacy::UPGRADE, guards, bindings].join("\n"),
-    })
+    Some([validators, tables, functions, views, triggers, &seed].join("\n"))
 });
 
 pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
-    apply_with_catalog(config, None).await
-}
-
-pub async fn apply_with_catalog(
-    config: &PostgresConfig,
-    catalog: Option<&str>,
-) -> Result<u32, DatabaseError> {
     let pool = connect_pool(config, 1, "histae-migrate").await?;
     let mut connection = pool.acquire().await.map_err(map_sqlx_error)?;
     sqlx::query("SELECT pg_advisory_lock($1)")
@@ -50,7 +31,7 @@ pub async fn apply_with_catalog(
         .execute(&mut *connection)
         .await
         .map_err(map_sqlx_error)?;
-    let result = apply_locked(&mut connection, catalog).await;
+    let result = apply_locked(&mut connection).await;
     let unlock = sqlx::query("SELECT pg_advisory_unlock($1)")
         .bind(MIGRATION_LOCK)
         .execute(&mut *connection)
@@ -64,10 +45,7 @@ pub async fn apply_with_catalog(
     }
 }
 
-async fn apply_locked(
-    connection: &mut sqlx::PgConnection,
-    catalog: Option<&str>,
-) -> Result<u32, DatabaseError> {
+async fn apply_locked(connection: &mut sqlx::PgConnection) -> Result<u32, DatabaseError> {
     connection
         .execute("SET search_path=public,pg_catalog")
         .await
@@ -84,50 +62,29 @@ async fn apply_locked(
     .await
     .map_err(map_sqlx_error)?;
 
-    let schema = SCHEMA.as_ref().ok_or(DatabaseError::SchemaObjectsMissing)?;
-    let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
-    let history = if populated {
-        verify_schema_compatibility_on(&mut tx).await?;
-        legacy::lock_history(&mut tx).await?
-    } else {
-        None
-    };
-    let upgrade = history == Some(legacy::Version::V16);
-    if !populated {
-        tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
-            .await
-            .map_err(map_sqlx_error)?;
-        if let Some(data) = catalog {
-            sqlx::query("SELECT set_config('histae.legal_import', $1, true)")
-                .bind(data)
-                .execute(&mut *tx)
-                .await
-                .map_err(map_sqlx_error)?;
-        }
-        tx.execute(sqlx::raw_sql(schema.install.as_str()))
-            .await
-            .map_err(map_sqlx_error)?;
-        verify_baseline(&mut tx).await?;
-    } else if upgrade {
-        tx.execute(sqlx::raw_sql(schema.upgrade.as_str()))
-            .await
-            .map_err(map_sqlx_error)?;
-    }
-    if !populated || upgrade {
-        verify_schema_compatibility_on(&mut tx).await?;
-    }
-    verify_current_schema(&mut tx).await?;
-    if history.is_some() {
-        tx.execute("DROP TABLE public.histae_migration")
-            .await
-            .map_err(map_sqlx_error)?;
-    }
-    tx.commit().await.map_err(map_sqlx_error)?;
     if populated {
-        // CONCURRENTLY requires autocommit. The session lock still protects us.
+        // Refuse an incomplete schema before any concurrent index repair.
+        verify_schema_compatibility_on(connection).await?;
+        verify_current_schema(connection).await?;
         super::query_indexes::apply(connection).await?;
+        return Ok(0);
     }
-    Ok(u32::from(!populated || upgrade))
+
+    let sql = INSTALL
+        .as_deref()
+        .ok_or(DatabaseError::SchemaObjectsMissing)?;
+    let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
+    tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
+        .await
+        .map_err(map_sqlx_error)?;
+    tx.execute(sqlx::raw_sql(sql))
+        .await
+        .map_err(map_sqlx_error)?;
+    verify_baseline(&mut tx).await?;
+    verify_schema_compatibility_on(&mut tx).await?;
+    verify_current_schema(&mut tx).await?;
+    tx.commit().await.map_err(map_sqlx_error)?;
+    Ok(1)
 }
 
 async fn verify_baseline(connection: &mut sqlx::PgConnection) -> Result<(), DatabaseError> {

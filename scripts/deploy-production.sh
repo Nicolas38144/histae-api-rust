@@ -31,37 +31,6 @@ catalog() {
   histae_production_sql "${prod[@]}" < db/baseline_catalog.sql
 }
 
-verify_schema() {
-  local result
-  result=$(histae_production_sql "${prod[@]}" <<'SQL'
-SELECT count(*) FROM pg_constraint
-WHERE connamespace='public'::regnamespace AND convalidated
-AND (conrelid, conname) IN (
-  ('public.match_init'::regclass,'chk_match_initiator'),
-  ('public.content_moderation_case'::regclass,'chk_moderation_bio_owner'),
-  ('public.content_moderation_case'::regclass,'fk_moderation_photo_owner'),
-  ('public.content_moderation_case'::regclass,'fk_moderation_answer_owner'),
-  ('public.photo_upload_request'::regclass,'fk_upload_photo_owner'),
-  ('public.billing_store_subscription'::regclass,'fk_subscription_owner'),
-  ('public.user_presence'::regclass,'chk_presence_pair'),
-  ('public.user_presence'::regclass,'chk_presence_fresh'),
-  ('public.user_presence'::regclass,'chk_presence_latitude'),
-  ('public.user_presence'::regclass,'chk_presence_longitude'),
-  ('public.user_photo'::regclass,'uq_photo_owner'),
-  ('public.user_profile_answer'::regclass,'uq_answer_owner'),
-  ('public.billing_store_account'::regclass,'uq_store_account_owner'));
-SELECT count(*) FROM pg_trigger WHERE tgenabled='O' AND NOT tgisinternal
-AND (tgrelid,tgname,tgfoid) IN (
-  ('public.match_init'::regclass,'trg_keep_match_pair','public.fct_keep_match_pair()'::regprocedure),
-  ('public.chat_message'::regclass,'trg_live_message','public.fct_require_live_match()'::regprocedure),
-  ('public.match_state'::regclass,'trg_live_match_state','public.fct_require_live_match()'::regprocedure),
-  ('public.continuation_reservation'::regclass,'trg_live_continuation_reservation','public.fct_require_live_match()'::regprocedure));
-SQL
-)
-  [[ $result == $'13\n4' ]] || die 'Contraintes ou déclencheurs absents ou désactivés'
-  echo '13 contraintes validées et 4 déclencheurs actifs.'
-}
-
 running_container() {
   local id
   id=$("${prod[@]}" ps --status running -q "$1")
@@ -72,12 +41,7 @@ running_container() {
 echo 'Contrôle du schéma PostgreSQL de production'
 "${prod[@]}" config --quiet
 histae_check_integrity "$PWD" "${prod[@]}"
-history=$(histae_postgres_history "$PWD" "${prod[@]}")
-if [[ $history == 16 ]]; then
-  echo 'Historique 016 reconnu. Les contraintes 017 seront contrôlées après la mise à niveau.'
-else
-  verify_schema
-fi
+histae_verify_schema "${prod[@]}"
 before=$(catalog)
 [[ -n $before ]] || die 'Catalogue PostgreSQL vide'
 if [[ $mode != --apply ]]; then
@@ -179,8 +143,6 @@ stopped=true
 "${prod[@]}" stop api outbox-worker
 histae_postgres_backup "$safe/before-deploy.dump" "${prod[@]}"
 histae_check_integrity "$PWD" "${prod[@]}"
-history_now=$(histae_postgres_history "$PWD" "${prod[@]}")
-[[ $history_now == "$history" ]] || die 'Historique PostgreSQL modifié'
 current=$(catalog)
 [[ $current == "$before" ]] || die 'Le schéma de production a changé'
 printf '%s\n' "$before" > "$safe/schema-before"
@@ -194,7 +156,7 @@ migrate() {
 
 echo 'Initialisation et vérification du second passage'
 migrate
-verify_schema
+histae_verify_schema "${prod[@]}"
 histae_check_integrity "$PWD" "${prod[@]}"
 after=$(catalog)
 [[ -n $after ]] || die 'Catalogue PostgreSQL vide après initialisation'

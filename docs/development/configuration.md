@@ -100,11 +100,10 @@ LOCATION_CONSENT_URL=https://www.histae.com/fr/legal/location-consent/
 ```
 
 Les URL traduites restent facultatives, voir [Internationalisation](../api/internationalization.md#documents-et-consentements).
-Depuis 007, PostgreSQL est la seule source des versions, dates et références
-de validation. Depuis [012](../database/legal-content-012.md), les textes sont
-également en base. Les adresses de base servent encore aux versions historiques
+PostgreSQL contient les textes du [catalogue](../database/legal-catalog.md), leurs versions,
+leurs dates et leurs références de validation. Les adresses de base servent encore aux versions historiques
 sans empreinte. Les éditions archivées possèdent une URL immuable par langue.
-Les fiches de l’interface d’administration et les historiques utilisent les lectures SQL de la migration 013.
+Les fiches de l’interface d’administration et les historiques utilisent les [fonctions SQL](../../db/003_function_postgres.sql).
 Aucune variable de version, de date ou d’empreinte n’est à ajouter. Voir la
 [configuration des clients](../deployment/integration.md#repères-par-client).
 

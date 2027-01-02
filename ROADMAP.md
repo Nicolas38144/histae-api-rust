@@ -5,18 +5,25 @@ Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `5
 Le second lot est intégré dans `dbacdff`, la simplification de la supervision dans `b4e5223`,
 les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2347`
 et STAT-34 à STAT-37 dans `26085f5`.
-Aucun déploiement ni test sur des services de production.
+Les contrôles locaux utilisent des services isolés.
 
-## Reprise des installations 016 — 2 janvier 2027
+## Schéma PostgreSQL après déploiement — 2 janvier 2027
 
-- [x] [Mise à niveau transactionnelle](docs/database/adoption.md#installations-antérieures)
-  des deux historiques 016 reconnus, contrôle du schéma puis retrait du registre.
-  La reprise Compose contrôle les huit compteurs et vérifie une archive privée avant migration.
-- [x] Debian 13, PostgreSQL 18.7 et PostGIS 3.7.0 isolés. Reproduction du refus initial,
-  rejeu des 15 migrations historiques, reprise de la 016 consolidée, restauration d’une
-  archive fictive, second passage stable et tests d’intégrité sous le rôle applicatif.
-  Un historique altéré, des coordonnées incomplètes ou un déclencheur d’état désactivé
-  bloquent la reprise sans suppression du registre. Déploiements simulés localement.
+- [x] Passage de 016 à 017 confirmé par le journal de production fourni par l’exploitant.
+  Les huit compteurs étaient nuls. La sauvegarde, le migrateur et les contrôles de la pile ont réussi.
+- [x] Retrait des chemins de mise à niveau, du traitement du registre et de l’import des
+  anciens instantanés juridiques. L’installation neuve conserve les six empreintes du
+  [schéma consolidé](docs/database/database.md). Pour une sauvegarde antérieure, consulter
+  les [conditions de restauration](docs/database/adoption.md#installations-antérieures).
+- [x] Le redémarrage d’une pile existante vérifie l’intégrité et le schéma avant de recréer
+  les services. Le [déploiement complet](scripts/deploy-production.sh) conserve la répétition
+  sur copie et les deux sauvegardes.
+- [x] Debian 13, Rust 1.100.0, PostgreSQL 18.7 et PostGIS 3.7.0 isolés. Installation, second
+  passage, réparation d’index, stabilité de la localisation et séparation des rôles vérifiés.
+  La restauration hors réseau d’une archive fictive confirme la stabilité des comptages
+  sur 69 tables après deux passages. Les suites `outbox_postgres` et `postgres_compatibility`,
+  les 316 tests unitaires et de contrat et les 30 scénarios de déploiement simulé passent.
+  Le nettoyage n’a pas été déployé en production.
 
 ## Déploiement et vérification des services — 2 janvier 2027
 
@@ -49,8 +56,8 @@ Aucun déploiement ni test sur des services de production.
 ## Déploiement autonome de l’API — 1er janvier 2027
 
 - [x] Le [socle PostgreSQL](docs/database/database.md) tient dans huit fichiers. Une installation
-  neuve crée 77 tables applicatives. Sur un schéma 017 valide, le premier passage retire
-  l’ancien registre reconnu. Pour une base 016, suivre la [procédure de reprise](docs/database/adoption.md#installations-antérieures).
+  neuve crée 77 tables applicatives. La première version du socle retirait le registre des
+  installations compatibles.
 - [x] Le [script de production](scripts/deploy-production.sh) interrompt le déploiement
   si les contrôles d’intégrité échouent. Les outils de charge et de purge ont été retirés.
   La CI vérifie les contrats, les langues et les identifiants juridiques dans ce dépôt.
@@ -80,8 +87,7 @@ Aucun déploiement ni test sur des services de production.
 - [x] Le 1er janvier 2027 sur Debian 13, script de production 017 historique
   vérifié sur 20 scénarios simulés. Configuration avec et sans supervision validée avec
   Docker Compose 5.8.1 et des valeurs fictives. Aucun déploiement réel.
-- [ ] **Livraison** — [Contrôler la copie et planifier le déploiement](docs/database/adoption.md).
-  Mesurer les quatre index candidats sur une charge représentative avant toute suppression.
+- [ ] Mesurer les quatre index candidats sur une charge représentative avant toute suppression.
 
 ## Consolidation PostgreSQL — 1er janvier 2027
 
@@ -101,7 +107,7 @@ les permissions, les durées de conservation et les formats JSON restent inchang
 
 ### STAT-38 — Conserver un abonnement renouvelé pendant la purge
 
-- [x] La [migration 016](db/003_function_postgres.sql) verrouille les abonnements
+- [x] La [fonction de purge](db/003_function_postgres.sql) verrouille les abonnements
   éligibles dans l’ordre du lot avec `FOR UPDATE SKIP LOCKED`. La suppression vérifie
   à nouveau les deux conditions, expiration depuis au moins 400 jours et prochaine
   vérification échue. La purge ne supprime plus un renouvellement validé entre la
@@ -164,9 +170,8 @@ les permissions, les durées de conservation et les formats JSON restent inchang
   La [restauration hors réseau](scripts/verify-migration-copy.sh) d’une archive fictive
   avec une image temporaire du migrateur confirme la stabilité des comptages de 69 tables,
   des déclencheurs et du registre au second passage.
-- [ ] **Livraison ultérieure.** Appliquer les [migrations jusqu’à 017](docs/database/database.md#base-existante)
-  avant de redémarrer l’API et ses workers. La version 016 protège les prochaines purges
-  sans reconstituer les lignes déjà supprimées. Aucun accès à la production ni aux boutiques réelles.
+- [x] **Livraison.** Le schéma déployé protège les prochaines purges sans reconstituer
+  les lignes déjà supprimées.
 
 ## Audit correctif STAT-34 à STAT-37 — 30 décembre 2026 (UTC)
 
@@ -335,7 +340,7 @@ Retenir uniquement les défauts démontrés dont la correction préserve les usa
 - [x] **PostgreSQL 18.7 et PostGIS 3.7.** 125 tests sur base neuve, dont les 170 routes et le budget de trois API. Sur le socle historique peuplé, 24 tests ciblés de découverte, maintenance, boutiques, outbox et photos. [Guide des tests](tests/README.md#postgresql-isolé).
 - [x] **Migration 015.** Création, mise à niveau, second passage, recréation de schéma et séparation des rôles. Restauration d’une sauvegarde fictive avec `verify-migration-copy.sh --fixture`, 69 tables contrôlées et registre stable.
 - [x] **Services locaux.** Quatre tests Valkey et un test S3 sur RustFS. Cinq configurations Compose, quatre configurations Prometheus, 29 règles et 17 expressions Grafana. Test Caddy sans réseau externe avec interface, autorisation et outils simulés.
-- [ ] **Livraison ultérieure.** Suivre la [mise à niveau jusqu’à 017](docs/database/database.md#base-existante) avant les nouveaux binaires API et workers. Livrer le proxy pour STAT-30. Aucun déploiement, appel à un fournisseur réel ou test en production.
+- [ ] **Livraison ultérieure.** Livrer le proxy pour STAT-30.
 
 ## Audit correctif STAT-11 à STAT-20
 

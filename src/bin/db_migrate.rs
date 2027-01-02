@@ -1,4 +1,4 @@
-use std::{io::Read, process::ExitCode};
+use std::process::ExitCode;
 
 use histae_api_rust::config::MigrationConfig;
 use histae_api_rust::infra::migrations;
@@ -21,28 +21,11 @@ async fn start() -> ExitCode {
     };
     // The DDL pool closes before the sequential key binding phase.
     config.postgres.max_connections = 1;
-    let catalog = match std::env::args_os().skip(1).collect::<Vec<_>>().as_slice() {
-        [] => None,
-        [flag] if flag == "--legal-import" => {
-            let mut input = String::new();
-            if std::io::stdin()
-                .take(16385)
-                .read_to_string(&mut input)
-                .is_err()
-                || input.len() > 16384
-                || input.trim().is_empty()
-            {
-                histae_api_rust::app::diagnostic("Missing or invalid legal snapshot");
-                return ExitCode::FAILURE;
-            }
-            Some(input)
-        }
-        _ => {
-            histae_api_rust::app::diagnostic("Usage: db-migrate [--legal-import < catalog.json]");
-            return ExitCode::FAILURE;
-        }
-    };
-    match migrations::apply_with_catalog(&config.postgres, catalog.as_deref()).await {
+    if std::env::args_os().nth(1).is_some() {
+        histae_api_rust::app::diagnostic("Usage: db-migrate");
+        return ExitCode::FAILURE;
+    }
+    match migrations::apply(&config.postgres).await {
         Ok(count) => {
             let database =
                 match histae_api_rust::infra::postgres::Database::connect(&config.postgres).await {

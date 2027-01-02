@@ -15,21 +15,21 @@ Le fichier `db/005_legal_seed.json` reste la source des six éditions initiales.
 intact pour les installations et les contrôles d’intégrité. Pour restaurer les publications, les brouillons et les
 preuves de consentement, utiliser une sauvegarde de la base.
 
-## Base déjà migrée
+## Base existante
 
-- Vérifier [la compatibilité de la base](adoption.md#installations-antérieures).
-  Le champ `overview` contient
-  les six fiches sans les textes privés. Un brouillon peut être absent (`none`), enregistré
-  (`saved`), en relecture (`review`) ou basé sur une version remplacée (`stale`).
-  Seules les éditions complètes et inutilisées apparaissent dans `publishable_versions`.
-  La publication vérifie à nouveau la version et la disponibilité de l’édition. Conserver les
-  [quatre URL configurées](../development/configuration.md#documents-juridiques)
-  pour les identifiants historiques comme `v1`. Une version historique sans
-  empreinte reste sans empreinte. Ne pas lui attribuer le contenu d’une édition
-  plus récente.
-- En 011, suivre [la procédure de reprise et de contrôle des preuves](legal-content-012.md).
-- Pour une sauvegarde plus ancienne, voir la [répétition sur copie](adoption.md).
-  Les sauvegardes antérieures à 007 exigent aussi le catalogue historique.
+Le champ `overview` contient les six fiches sans les textes privés. Un brouillon peut
+être absent (`none`), enregistré (`saved`), en relecture (`review`) ou basé sur une version
+remplacée (`stale`). Seules les éditions complètes et inutilisées apparaissent dans
+`publishable_versions`. La publication vérifie à nouveau la version et la disponibilité
+de l’édition.
+
+Conserver les [quatre URL configurées](../development/configuration.md#documents-juridiques)
+pour les identifiants historiques comme `v1`. Une version historique sans empreinte
+reste sans empreinte. Ne pas lui attribuer le contenu d’une édition plus récente.
+
+Pour restaurer le catalogue, suivre la [répétition sur copie](adoption.md#répétition-locale-sur-une-sauvegarde-existante)
+avec une sauvegarde complète. Conserver les preuves, les textes archivés et les clés
+associées. Ne jamais déduire les versions ou les dates du dernier consentement d’un utilisateur.
 
 ## Installation vierge et publications suivantes
 
@@ -58,23 +58,3 @@ peut exiger de renouveler l’accord. Pour une simple correction de référence,
 utiliser [Modifier la référence](adoption.md#correction-dune-référence-de-validation).
 Le [changement de mode](../api/admin-permissions.md) est une opération distincte.
 Une restauration ne doit déclencher aucune nouvelle publication.
-
-## Sauvegardes antérieures à 007
-
-Pour `archive.dump`, conserver le fichier privé `archive.dump.legal.json` qui
-contient le catalogue effectif au moment de la sauvegarde. Utiliser le migrateur de
-la révision `40423d8` avec `--legal-import` pour atteindre la version 016. Le migrateur
-consolidé ne lit cet instantané que pour initialiser un catalogue vide.
-
-Si une ancienne installation 005 ou 006 doit encore être exportée, récupérer
-les instructions et l’outil de capture correspondant à cette génération
-depuis l’historique Git du dépôt API avant d’arrêter cette ancienne API.
-
-```bash
-git show 0e9006bb6052905eb4b369df96f48172a0e2e9cb:docs/database/legal-catalog.md
-git show 0e9006bb6052905eb4b369df96f48172a0e2e9cb:scripts/export-legal-snapshot.cjs
-```
-
-En l’absence d’un instantané fiable et de l’ancienne API, suspendre la reprise.
-Ne jamais reconstituer les versions ou les dates depuis le dernier consentement
-d’un utilisateur.

@@ -54,7 +54,7 @@ INSERT INTO trait (name) VALUES
   ('Gourmand')
 ON CONFLICT (name) DO NOTHING;
 
--- Initial catalogue moved from the former migration 005.
+-- Initial profile questions.
 INSERT INTO profile_question(id, code, prompt, category, display_order) VALUES
   ('51000000-0000-4000-8000-000000000001', 'ideal_sunday', 'À quoi ressemble ton dimanche idéal ?', 'daily_life', 10),
   ('51000000-0000-4000-8000-000000000002', 'talk_for_hours', 'De quoi pourrais-tu parler pendant des heures ?', 'conversation', 20),
@@ -430,7 +430,7 @@ $$;
 
 -- BEGIN catalog translations
 -- Initialize known canonical labels only; never attach stock translations to a customized question.
--- Subsequent migrations skip this section to preserve edits and deliberate removals.
+-- Only seed an empty database to preserve edits and deliberate removals.
 INSERT INTO trait_translation(trait_id,language,name) SELECT id,'en','Curious' FROM trait WHERE name='Curieux' ON CONFLICT DO NOTHING;
 INSERT INTO trait_translation(trait_id,language,name) SELECT id,'es','Curioso' FROM trait WHERE name='Curieux' ON CONFLICT DO NOTHING;
 INSERT INTO trait_translation(trait_id,language,name) SELECT id,'it','Curioso' FROM trait WHERE name='Curieux' ON CONFLICT DO NOTHING;
@@ -565,42 +565,8 @@ INSERT INTO subscription_plan_feature_translation(plan_code,feature_code,languag
 INSERT INTO subscription_plan_feature_translation(plan_code,feature_code,language,display_name,description) SELECT plan_code,feature_code,'it','Senza pubblicità','Premium non richiede video con ricompensa.' FROM subscription_plan_feature WHERE plan_code='premium' AND feature_code='no_ads' ON CONFLICT DO NOTHING;
 -- END catalog translations
 
--- Optional import into an empty catalogue. Pre-009 snapshots used compatibility mode.
-DO $$
-DECLARE
-  snapshot jsonb := nullif(current_setting('histae.legal_import', true), '')::jsonb;
-  item record;
-BEGIN
-  IF snapshot IS NOT NULL THEN
-    IF jsonb_typeof(snapshot->'documents') IS DISTINCT FROM 'array' OR EXISTS (
-        SELECT FROM jsonb_array_elements(snapshot->'documents') d
-        WHERE NOT d ? 'document_date' OR jsonb_typeof(d->'required_document_version') IS DISTINCT FROM 'string'
-          OR jsonb_typeof(d->'document_date') NOT IN ('null','string')) THEN
-      RAISE EXCEPTION 'Invalid legal document metadata';
-    END IF;
-    FOR item IN SELECT * FROM jsonb_to_recordset(snapshot->'documents')
-        AS d(consent_type text,required_document_version text,document_date text)
-    LOOP
-      IF item.required_document_version IS NULL
-         OR item.required_document_version COLLATE "C" !~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
-         OR (item.document_date IS NOT NULL AND (item.document_date !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-             OR item.document_date::date::text <> item.document_date)) THEN
-        RAISE EXCEPTION 'Invalid legal snapshot';
-      END IF;
-      INSERT INTO public.legal_publication(consent_type,document_version,document_date,review_reference,require_explicit)
-      VALUES (item.consent_type,item.required_document_version,item.document_date::date,
-              nullif(btrim(snapshot->>'review_reference'),''),false);
-    END LOOP;
-    IF (SELECT count(*) FROM public.legal_publication) <> 4 THEN
-      RAISE EXCEPTION 'Incomplete legal snapshot';
-    END IF;
-  END IF;
-END
-$$;
-
 INSERT INTO public.legal_publication_history(consent_type,document_version)
 SELECT consent_type,document_version FROM public.user_consent
-UNION SELECT consent_type,document_version FROM public.legal_publication
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.legal_translation VALUES
@@ -651,9 +617,8 @@ BEGIN
     LEFT JOIN public.legal_edition e ON e.slug=d.slug AND e.version=t.document_version
     WHERE e.slug IS NULL OR t.document_sha256 IS DISTINCT FROM
       encode(sha256(convert_to(e.translations->>t.document_language,'UTF8')),'hex')
-  ) OR (SELECT count(*) FROM public.legal_translation)<>16 OR EXISTS (
-    SELECT FROM public.legal_publication p JOIN public.legal_document d USING(consent_type)
-    WHERE left(p.document_version,3)='ed-' AND p.document_version<>d.initial_version
-  ) THEN RAISE EXCEPTION 'Missing or mismatched historical legal content'; END IF;
+  ) OR (SELECT count(*) FROM public.legal_translation)<>16 THEN
+    RAISE EXCEPTION 'Missing or mismatched initial legal content';
+  END IF;
 END
 $import$;

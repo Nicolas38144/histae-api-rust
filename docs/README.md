@@ -12,7 +12,7 @@ Utiliser une cible isolée pour les essais qui écrivent des données.
 | Premier démarrage local | [Développement](development/development.md) et [configuration](development/configuration.md) |
 | Première installation de production | [Docker et réseaux](deployment/container-deployment.md), [secrets et certificats](deployment/production-secrets.md), [rôles PostgreSQL](database/postgres-roles.md) |
 | Ouvrir les inscriptions | [Premier superadmin](features/administration.md), [catalogue et premières publications](database/legal-catalog.md) |
-| Mettre à jour une base existante | [Choisir la procédure](database/adoption.md), [cas particulier de la base 011](database/legal-content-012.md) |
+| Mettre à jour une base existante | [Vérifier la compatibilité et déployer](database/adoption.md) |
 | Restaurer ou comprendre les données | [Schéma et sauvegardes](database/database.md), [tables](database/database-usage.md), [performance SQL](database/sql-performance.md) |
 | Assurer le suivi après livraison | [Maintenance et outbox](operations/operations.md), [supervision et alertes](operations/observability.md) |
 

@@ -288,7 +288,7 @@ garde son URL. Voir le [parcours de lecture mobile](mobile-transition.md#lire-le
 | GET | `/api/users/me/consents` | `200 { consents, onboarding_complete, required_actions }`. |
 | PUT | `/api/users/me/consents` | `{ consents: [{ consent_type, granted, document_version?, document_language? }] }` → état enrichi (200), ou 204 sans corps si le lot contient uniquement des retraits validés et que la relecture est indisponible. |
 
-Types : `terms_of_service_acceptance`, `privacy_notice_acknowledgement`, `sensitive_data_consent`, `location_consent`. Aucun choix marketing. Chaque type apparaît au plus une fois. Chaque choix retourné indique sa version acceptée éventuelle, `required_document_version`, `document_url` et `document_date` de la version courante requise ; le mobile doit présenter ce texte. Aucune preuve technique IP/user-agent n’est exposée. Pour un lot versionné, fournir les deux champs documentaires sur chaque accord positif. Le serveur compare la version et la langue présentées avec son catalogue. L’accord explicite exige aussi une édition publiée en base. Seul `document_confirmed: true` identifie une preuve explicite. Le format historique reste admis uniquement pour les éditions en mode compatible. La première publication est stricte par défaut depuis 009. Un conflit renvoie 409 `legal_document_version_conflict` sans écriture partielle. Un retrait facultatif isolé ne requiert aucune preuve. [Compatibilité, retraits et exemples](mobile-transition.md).
+Types : `terms_of_service_acceptance`, `privacy_notice_acknowledgement`, `sensitive_data_consent`, `location_consent`. Aucun choix marketing. Chaque type apparaît au plus une fois. Chaque choix retourné indique sa version acceptée éventuelle, `required_document_version`, `document_url` et `document_date` de la version courante requise ; le mobile doit présenter ce texte. Aucune preuve technique IP/user-agent n’est exposée. Pour un lot versionné, fournir les deux champs documentaires sur chaque accord positif. Le serveur compare la version et la langue présentées avec son catalogue. L’accord explicite exige aussi une édition publiée en base. Seul `document_confirmed: true` identifie une preuve explicite. Le format historique reste admis uniquement pour les éditions en mode compatible. La première publication est stricte par défaut. Un conflit renvoie 409 `legal_document_version_conflict` sans écriture partielle. Un retrait facultatif isolé ne requiert aucune preuve. [Compatibilité, retraits et exemples](mobile-transition.md).
 
 Les CGU et la notice ne peuvent pas être retirées via cette route : on peut refuser l’onboarding ou supprimer son compte. Retirer le consentement sensible efface sexe/préférences ; retirer la localisation efface la présence. Un rejeu identique est idempotent.
 
@@ -773,7 +773,7 @@ Une édition absente renvoie 404. La liste de consentement reste disponible via
 `GET /api/legal/documents` et conserve les identifiants historiques.
 
 Pour le superadmin, `GET /api/admin/legal/documents` fournit `documents` pour les quatre
-règles de consentement et `overview` pour les six fiches de la [migration 013](../../db/003_function_postgres.sql).
+règles de consentement et `overview` pour les six fiches du [catalogue](../database/legal-catalog.md).
 
 | Champ de la fiche | Interprétation |
 | --- | --- |
@@ -795,7 +795,7 @@ le même `slug`, `expected_version` (valeur de `active_version`) et `draft_revis
 `discard` pour abandonner le brouillon et `publish` avec `review_reference` et
 `document_date` facultative. Une publication utilise exclusivement le brouillon
 validé en base et crée les quatre traductions de façon atomique. Relire après
-204 ou en cas de conflit 409. [Migration 012](../database/legal-content-012.md).
+204 ou en cas de conflit 409. Voir la [procédure de publication](../database/legal-catalog.md#installation-vierge-et-publications-suivantes).
 
 ### Publication des documents légaux
 

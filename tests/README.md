@@ -152,14 +152,14 @@ Le test PostgreSQL de `media_integration` simule les erreurs de stockage avant e
 un stockage local séparé. Pour reproduire les [cas de concurrence STAT-21 à STAT-28](../docs/development/audit-stat-21-30.md),
 sélectionner `--test outbox_postgres --test discovery_postgres --test media_integration --test store_billing_postgres --test maintenance_outbox_postgres` avec le lanceur isolé.
 
-`outbox_postgres` vérifie l’annulation de la reprise 016 sur coordonnées incohérentes,
-la stabilité du schéma après mise à niveau et réexécution, les identifiants des événements
+`outbox_postgres` vérifie l’annulation d’une installation en échec, le refus d’un déclencheur
+désactivé, la stabilité du schéma après réexécution, les identifiants des événements
 et la réparation d’un index invalide. Cette cible inclut aussi le passage en échec
 définitif de trois invalidations, la reprise SSE et la publication concurrente
-des éditions. Les erreurs de registre et de publication simulées sont attendues.
+des éditions. Les erreurs de publication simulées sont attendues.
 Le lanceur ne publie l’édition de localisation fictive que pour la suite
 `localization_postgres`. Suivre [la répétition sur archive](../docs/database/adoption.md)
-avec `--fixture` ou une archive 017 sur une instance isolée.
+avec `--fixture` ou une sauvegarde du schéma courant sur une instance isolée.
 
 Pour les privilèges des rôles, suivre [Rôles PostgreSQL](../docs/database/postgres-roles.md#verifier-la-separation).
 
@@ -236,7 +236,7 @@ la recréation ciblée avec ou sans supervision et les pannes de stockage, de Gr
 de l’API et du worker. La CI lance ce test dans `preflight`.
 Pour vérifier le SQL réel, utiliser aussi la [répétition isolée](../docs/database/adoption.md#répétition-locale-sur-une-sauvegarde-existante).
 
-### Reproduire les scénarios de la migration 009
+### Vérifier les droits et l’intégrité du schéma
 
 Utiliser le [lanceur PostgreSQL isolé](../scripts/verify-continuation-postgres.py) avec un migrateur à jour. Les premières suites utilisent le rôle applicatif. La suite outbox travaille dans sa propre base jetable, où elle simule notamment un échec d’écriture d’événement. Elle ne doit jamais viser un service réel.
 

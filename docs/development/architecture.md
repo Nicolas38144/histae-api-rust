@@ -132,8 +132,7 @@ Le [catalogue](../database/legal-catalog.md) relie trois usages de la même base
   la référence privée et le mode de chacun des quatre documents concernés. Un identifiant
   historique peut différer de la version de contenu. `user_consent` conserve la preuve liée
   à la décision. Les deux politiques informatives ont leur propre version courante.
-- **Administrer** — `legal_draft` conserve les brouillons privés. Les fonctions de la
-  [migration 013](../../db/003_function_postgres.sql) renvoient la synthèse des fiches et
+- **Administrer** — `legal_draft` conserve les brouillons privés. Les [fonctions SQL](../../db/003_function_postgres.sql) renvoient la synthèse des fiches et
   l’historique filtré par document. Elles vérifient le rôle du superadmin.
 
 Le catalogue public ne lit aucune preuve. Le GET authentifié rapproche les dernières décisions
@@ -143,7 +142,7 @@ indépendantes des candidats évitent une lecture du catalogue par profil.
 
 Le superadmin est vérifié à l’entrée HTTP et dans la fonction SQL qui verrouille
 le compte, la clé puis la session. Le verrou de publication sérialise les
-éditeurs avec la validation 005 et les commandes dépendantes. La fraîcheur
+éditeurs avec la validation des consentements et les commandes dépendantes. La fraîcheur
 est évaluée à l’horloge de la base après attente. La comparaison de version,
 l’historique et le changement de référence partagent une transaction.
 Les lecteurs déjà engagés peuvent terminer sur leur instantané antérieur.

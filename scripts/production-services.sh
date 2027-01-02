@@ -26,27 +26,38 @@ histae_production_sql() {
     'exec psql -X -qAt -v ON_ERROR_STOP=1 -U histae_migrate -d "$POSTGRES_DB"'
 }
 
-# Share the exact list of recognized histories with db-migrate. The migrator
-# repeats this check under an exclusive lock before changing the schema.
-histae_postgres_history() {
-  local root=$1 version query
-  shift
-  query=$(cat "$root/src/infra/migrations/history.sql") || return 1
-  version=$(histae_production_sql "$@" <<SQL
-BEGIN READ ONLY;
-SELECT to_regclass('public.histae_migration') IS NOT NULL AS registry \gset
-\if :registry
-$query
-\else
-\echo none
-\endif
-COMMIT;
+histae_verify_schema() {
+  local result
+  result=$(histae_production_sql "$@" <<'SQL'
+SELECT count(*) FROM pg_constraint
+WHERE connamespace='public'::regnamespace AND convalidated
+AND (conrelid, conname) IN (
+  ('public.match_init'::regclass,'chk_match_initiator'),
+  ('public.content_moderation_case'::regclass,'chk_moderation_bio_owner'),
+  ('public.content_moderation_case'::regclass,'fk_moderation_photo_owner'),
+  ('public.content_moderation_case'::regclass,'fk_moderation_answer_owner'),
+  ('public.photo_upload_request'::regclass,'fk_upload_photo_owner'),
+  ('public.billing_store_subscription'::regclass,'fk_subscription_owner'),
+  ('public.user_presence'::regclass,'chk_presence_pair'),
+  ('public.user_presence'::regclass,'chk_presence_fresh'),
+  ('public.user_presence'::regclass,'chk_presence_latitude'),
+  ('public.user_presence'::regclass,'chk_presence_longitude'),
+  ('public.user_photo'::regclass,'uq_photo_owner'),
+  ('public.user_profile_answer'::regclass,'uq_answer_owner'),
+  ('public.billing_store_account'::regclass,'uq_store_account_owner'));
+SELECT count(*) FROM pg_trigger WHERE tgenabled='O' AND NOT tgisinternal
+AND (tgrelid,tgname,tgfoid) IN (
+  ('public.match_init'::regclass,'trg_keep_match_pair','public.fct_keep_match_pair()'::regprocedure),
+  ('public.chat_message'::regclass,'trg_live_message','public.fct_require_live_match()'::regprocedure),
+  ('public.match_state'::regclass,'trg_live_match_state','public.fct_require_live_match()'::regprocedure),
+  ('public.continuation_reservation'::regclass,'trg_live_continuation_reservation','public.fct_require_live_match()'::regprocedure));
 SQL
   ) || return 1
-  case $version in
-    none|16|17) printf '%s\n' "$version" ;;
-    *) echo 'Historique PostgreSQL non reconnu. Registre à conserver pour diagnostic.' >&2; return 1 ;;
-  esac
+  if [[ $result != $'13\n4' ]]; then
+    echo 'Contraintes ou déclencheurs absents ou désactivés' >&2
+    return 1
+  fi
+  echo '13 contraintes validées et 4 déclencheurs actifs.'
 }
 
 # Une sortie vide, tronquée, répétée ou non numérique doit également bloquer.
@@ -75,30 +86,30 @@ histae_postgres_backup() {
 }
 
 # For Compose restarts, including recovery when api and outbox-worker are down.
-histae_prepare_legacy_upgrade() (
-  local root=$1 running version base safe
+histae_check_existing_database() {
+  local root=$1 running populated
   shift
-  umask 077
   running=$("$@" ps --status running -q postgres) || return 1
   if [[ -z $running ]]; then
     # A stopped or removed container can still have a populated volume.
     "$@" up -d --no-deps --no-build --no-recreate --wait --wait-timeout 180 postgres || return 1
   fi
-  version=$(histae_postgres_history "$root" "$@") || return 1
-  [[ $version != none ]] || return 0
-  echo "Registre PostgreSQL 0$version reconnu. Vérification avant reprise."
-  histae_check_integrity "$root" "$@" || return 1
-  base=$(realpath -m "${HISTAE_BACKUP_DIR:-$HOME/histae-backups}") || return 1
-  root=$(realpath "$root") || return 1
-  if [[ $base == "$root" || $base == "$root/"* ]]; then
-    echo 'Stocker les sauvegardes hors du dépôt API.' >&2
-    return 1
-  fi
-  mkdir -p "$base" || return 1
-  safe=$(mktemp -d "$base/upgrade-XXXXXXXX") || return 1
-  echo "Dossier privé à conserver — $safe"
-  histae_postgres_backup "$safe/before-deploy.dump" "$@"
-)
+  # A fresh volume contains extensions but no application relations.
+  populated=$(histae_production_sql "$@" <<'SQL'
+SELECT EXISTS (
+  SELECT FROM pg_class c
+  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','S','f')
+    AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid='pg_class'::regclass
+                    AND d.objid=c.oid AND d.deptype='e')
+);
+SQL
+  ) || return 1
+  case $populated in
+    f) return 0 ;;
+    t) histae_check_integrity "$root" "$@" && histae_verify_schema "$@" ;;
+    *) echo 'État du schéma PostgreSQL indéterminé.' >&2; return 1 ;;
+  esac
+}
 
 histae_recreate_services() {
   local observe=$1

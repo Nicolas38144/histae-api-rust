@@ -65,8 +65,7 @@ un doublon ou le retrait des CGU ou de la notice sont refusés en 400.
 Pour retirer uniquement une autorisation facultative, envoyer le type et
 `granted: false`, même si l’édition affichée a changé.
 
-Depuis 005, l’accord versionné exige une édition déjà publiée. Depuis 006,
-la publication par le superadmin est immédiatement commune à toutes les
+L’accord versionné exige une édition déjà publiée. La publication par le superadmin est immédiatement commune à toutes les
 instances. Le catalogue et les décisions du GET authentifié sont lus dans
 le même état de la base. Une édition remplacée conserve sa décision et sa
 preuve initiales. `granted: true` et `document_confirmed: true` peuvent donc
@@ -95,7 +94,7 @@ ne dégrade pas la preuve explicite en place.
 
 **Retrait sans corps de réponse.** Sur `PUT /api/users/me/consents`, traiter 204 avant tout décodage JSON. Le retrait seul est enregistré et les effacements sont effectués. Invalider les champs locaux concernés, puis relire `GET /api/users/me/consents` au retour du catalogue. Ne pas rejouer le lot pour obtenir un 200. Un 200 conserve la réponse complète. Le retrait utilise l’édition de la preuve active, sans créer de preuve si elle manque. La réacceptation ne recrée aucune donnée effacée.
 
-Les premières publications sont strictes depuis 009. Pour chaque nouvel accord, fournir `document_version` et `document_language` du texte présenté. Les modes et accords existants restent valides à édition inchangée. Un profil en retard sur au moins un document obligatoire sort de la découverte. Dans un match conservé, accepter un sexe nul si le consentement sensible manque ou devient obsolète.
+Les premières publications sont strictes par défaut. Pour chaque nouvel accord, fournir `document_version` et `document_language` du texte présenté. Les modes et accords existants restent valides à édition inchangée. Un profil en retard sur au moins un document obligatoire sort de la découverte. Dans un match conservé, accepter un sexe nul si le consentement sensible manque ou devient obsolète.
 
 Avant d’activer `require_explicit`, publier les quatre éditions, valider la
 présentation et le renouvellement des choix sur iOS et Android, garantir

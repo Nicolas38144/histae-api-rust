@@ -44,16 +44,14 @@ les compteurs et les index qui séparent les parcours OTP.
 
 ### Base existante
 
-`db-migrate` vérifie le schéma de référence et répare les index manquants ou invalides avec
-`CONCURRENTLY`. Un verrou consultatif sérialise ses exécutions. Un redéploiement conserve les données
-et le catalogue de la base.
+`db-migrate` vérifie les objets PostgreSQL et les droits du schéma courant avant
+de réparer les index suivis manquants ou invalides avec `CONCURRENTLY`. Un verrou
+consultatif sérialise ses exécutions. Un redéploiement conserve les données et le
+catalogue de la base. Aucun registre de migration n’est créé ou modifié.
 
-Le schéma est contrôlé à partir des objets PostgreSQL. Une installation neuve ne crée
-aucune table de suivi. Pour une base issue des anciennes versions, vérifier les
-[conditions de reprise](adoption.md#installations-antérieures) avant le déploiement.
-Le premier passage sur une 016 reconnue installe la 017. Pour les deux versions,
-le migrateur retire le registre reconnu après validation, dans la même transaction.
-Conserver une sauvegarde et ne jamais exécuter directement les fichiers consolidés sur une base peuplée.
+Une base incompatible bloque le démarrage. Consulter les [conditions de reprise](adoption.md#installations-antérieures)
+avant de restaurer une ancienne sauvegarde. Ne jamais exécuter les fichiers consolidés
+sur une base peuplée.
 
 Les deux participants d’un match sont immuables. Les états, messages et réservations
 doivent leur appartenir. Les clés composées vérifient les propriétaires des contenus,
@@ -89,9 +87,9 @@ sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml run --rm
 
 Ajouter `-f compose.proxy.yaml` si utilisé. En production, sélectionner `.env` et
 `compose.production.yaml`. Le conteneur utilise le SQL **embarqué dans son image** : reconstruire ou
-charger l’image de livraison avant la migration. Voir la [procédure de mise à jour](../deployment/container-deployment.md#mise-a-jour).
-Le log `postgres_migration_completed` indique `processed_count=1` à l’initialisation ou lors
-du passage de 016 à 017, puis `processed_count=0` sur une base à jour.
+charger l’image de livraison avant le démarrage. Voir la [procédure de mise à jour](../deployment/container-deployment.md#mise-à-jour-et-reprise).
+Le log `postgres_migration_completed` indique `processed_count=1` à la création du schéma
+et `processed_count=0` lors du contrôle d’une base existante, même après réparation d’un index.
 
 ## Connexions et droits
 

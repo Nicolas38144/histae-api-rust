@@ -6,8 +6,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/repo"
 cd "$work/repo"
-mkdir -p db scripts bin docker/storage-gateway src/infra/migrations
-cp "$root/src/infra/migrations/history.sql" src/infra/migrations/
+mkdir -p db scripts bin docker/storage-gateway
 touch .env
 cp "$root/db/baseline_catalog.sql" db/
 cp "$root/scripts/"{deploy-production.sh,production-services.sh,check-postgres-integrity.sql} scripts/
@@ -48,11 +47,11 @@ case "$*" in
     sql=$(cat)
     if [[ $sql == *'WITH relations AS'* ]]; then
       if [[ $CASE == changed && -f repeated ]]; then echo changed; else echo schema; fi
-    elif [[ $sql == *'WITH history AS'* ]]; then
+    elif [[ $sql == *'FROM pg_class c'* ]]; then
       case $CASE in
-        upgrade|cold|backup_error) echo 16 ;;
-        unknown) echo 0 ;;
-        *) echo none ;;
+        empty) echo f ;;
+        unreadable) exit 1 ;;
+        *) echo t ;;
       esac
     elif [[ $sql == *'FROM pg_constraint'* ]]; then
       echo schema >>events
@@ -160,13 +159,13 @@ ln -s ../../private.key docker/storage-gateway/common.caddy
 scenario linked_config error 'check schema'
 [[ $(stat -c %a private.key) == 600 ]]
 mv -f common.saved docker/storage-gateway/common.caddy
-scenario unknown error check
 scenario old error 'check schema'
 for failure in bad1 sql_failure missing duplicate; do scenario "$failure" error check; done
 scenario invalid_caddy error 'check schema validate'
 before='check schema validate build dump rehearsal'
 pause="$before stop histae-maintenance.timer"
 resume='start histae-maintenance.timer'
+scenario backup_error error "check schema validate build dump"
 scenario rehearsal_failure error "$before"
 scenario busy error "$pause $resume"
 scenario failed_backup error "$pause stop dump resume_old $resume"
@@ -183,19 +182,23 @@ scenario storage_failure error "$deploy deploy storage"
 scenario grafana_failure error "$deploy deploy storage grafana"
 scenario http_failure error "$deploy deploy storage grafana health"
 scenario worker_failure error "$deploy deploy storage grafana health services"
-scenario upgrade ok "${deploy/check schema/check} deploy storage grafana health services $resume"
 scenario success ok "$deploy deploy storage grafana health services $resume"
 scenario no_timer ok "$before stop dump check migrate schema check migrate preserve preserve tag recreate-storage deploy storage health services" '--apply --without-observability'
 
 # The restart command also works with no running API or worker.
 source scripts/production-services.sh
 prod=(docker --host unix:///var/run/docker.sock compose -p histae-api-production --env-file .env)
-export CASE=cold HISTAE_BACKUP_DIR="$work/legacy"
-: >events
-histae_prepare_legacy_upgrade "$PWD" "${prod[@]}"
-[[ $(paste -sd' ' events) == 'postgres check dump' ]]
-[[ $(stat -c %a "$work"/legacy/upgrade-*/before-deploy.dump) == 600 ]]
-export CASE=backup_error
-if histae_prepare_legacy_upgrade "$PWD" "${prod[@]}"; then exit 1; fi
-[[ $(find "$work/legacy" -name '*.dump' | wc -l) == 1 ]]
-echo 'OK cold backup_error'
+for CASE in cold empty unreadable old bad1; do
+  export CASE
+  : >events
+  status=ok
+  histae_check_existing_database "$PWD" "${prod[@]}" >log 2>&1 || status=error
+  case $CASE in
+    cold) [[ $status == ok && $(paste -sd' ' events) == 'postgres check schema' ]] ;;
+    empty) [[ $status == ok && ! -s events ]] ;;
+    unreadable) [[ $status == error && ! -s events ]] ;;
+    old) [[ $status == error && $(paste -sd' ' events) == 'check schema' ]] ;;
+    bad1) [[ $status == error && $(paste -sd' ' events) == check ]] ;;
+  esac
+  echo "OK restart $CASE"
+done

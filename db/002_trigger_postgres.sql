@@ -7,8 +7,6 @@ EXECUTE FUNCTION fct_keep_match_pair();
 CREATE TRIGGER trg_live_message BEFORE INSERT OR UPDATE OF match_id, sender_id ON chat_message
 FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
 
--- @end-017
-
 CREATE TRIGGER trg_enforce_user_age BEFORE INSERT OR UPDATE ON user_profile FOR EACH ROW EXECUTE FUNCTION fct_check_user_age();
 
 CREATE TRIGGER trg_erase_mobile_sessions AFTER UPDATE OF deleted_at ON user_account FOR EACH ROW WHEN ((new.deleted_at IS NOT NULL)) EXECUTE FUNCTION fct_erase_mobile_sessions();

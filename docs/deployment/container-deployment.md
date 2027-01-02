@@ -120,7 +120,7 @@ avant d’ouvrir les envois OTP, puis configurer [les jobs périodiques](../oper
 ## Mise à jour et reprise
 
 Pour une pile mono-hôte existante, utiliser le [script de production](../database/adoption.md#script-de-production)
-après avoir vérifié [la version de départ](../database/adoption.md#installations-antérieures).
+après avoir vérifié [la compatibilité de la base](../database/adoption.md#installations-antérieures).
 Pour une mise à jour manuelle, suivre les étapes ci-dessous.
 
 1. Identifier la version, vérifier la [compatibilité du schéma](../database/database.md#base-existante)
@@ -158,10 +158,9 @@ En recette, vérifier un export avec photo sur un compte fictif, puis les donné
 
 ## Documents juridiques
 
-Pour une base existante, [vérifier la version de départ](../database/legal-catalog.md)
-avant le déploiement. À partir de 012, les éditions et leurs traductions se gèrent
+Vérifier le [schéma existant](../database/database.md#base-existante) avant toute publication.
+Les éditions du [catalogue](../database/legal-catalog.md) et leurs traductions se gèrent
 via les routes administratives.
-Terminer la [mise à niveau du schéma](../database/database.md#base-existante) avant toute publication.
 Un redéploiement ne nécessite aucune republication.
 
 ## Renommer le service Compose en Valkey
