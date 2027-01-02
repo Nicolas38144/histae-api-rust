@@ -1,11 +1,29 @@
 # Feuille de route — API Rust
 
-Point du 1er janvier 2027. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
+Point du 2 janvier 2027. L’audit initial portait sur `0cd5e1e4cea1c3cf18ab90dadb691c981ab0e6d1`.
 Le premier lot STAT est intégré dans `215b456` et le budget PostgreSQL dans `564de0a`.
 Le second lot est intégré dans `dbacdff`, la simplification de la supervision dans `b4e5223`,
 les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2347`
 et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
+
+## Vérification Docker — 2 janvier 2027
+
+- [x] Sur Debian 13, Docker Engine 29.10.2 et Compose 5.8.1, construction des images et
+  démarrage des 11 services de développement. Démarrage puis second passage des 14 services
+  des manifests de production avec supervision, réseaux internes et certificats temporaires.
+  Les tâches ponctuelles se terminent avec le code zéro. Les huit compteurs d’intégrité
+  sont nuls. Séparation des rôles et restauration PostgreSQL vérifiées sur données fictives.
+- [x] Disponibilité de l’API, quatre documents de test en quatre langues, demande d’inscription
+  et traitement outbox sans SMS, conversion de quatre formats de photo et maintenance.
+  Configuration de la synchronisation téléphonique vérifiée sans import des flux publics.
+- [x] [Passerelle interne](docker/storage-gateway/internal.Caddyfile) corrigée pour la lecture
+  signée des photos lors des exports. Lecture interne et téléchargement présigné validés,
+  accès anonyme et écriture depuis la passerelle publique refusés.
+- [x] [Grafana](docs/operations/observability.md) démarre sans erreur de configuration en mode
+  intégré et autonome. Chargement des 16 panneaux, connexion à Prometheus et collecte de l’API vérifiés.
+- [ ] En recette externe, vérifier les certificats réels, le proxy d’entrée et les fournisseurs
+  de SMS et de paiements.
 
 ## Déploiement autonome de l’API — 1er janvier 2027
 
@@ -21,7 +39,7 @@ Aucun déploiement ni test sur des services de production.
   simulé et les six tests du vérificateur de paiements sous Node.js 22.22.1 passent.
 - [x] Sous Rust 1.100.0 sur Debian 13, formatage, compilation toutes cibles avec et sans
   fonctionnalités par défaut, Clippy strict, 353 tests unitaires et de contrat et trois suites
-  PostgreSQL ciblées réussis. La pile Docker complète reste à vérifier en recette.
+  PostgreSQL ciblées réussis.
 
 ## Historique de l’intégrité PostgreSQL 017 — 1er janvier 2027
 

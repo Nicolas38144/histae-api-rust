@@ -49,6 +49,13 @@ l’API et Prometheus. Un secret fichier modifié doit être rechargé par les d
 Les interfaces de cette pile restent privées. Pour les ouvrir sur loopback sans proxy,
 utiliser la topologie autonome ci-dessous.
 
+Grafana partage la même définition des tableaux de bord entre les piles. Les montages
+`dashboards` et `datasources` sont séparés pour conserver les autres répertoires fournis
+par l’image. La préinstallation automatique de plugins est désactivée, y compris pour
+la pile autonome. La source Prometheus utilise le préfixe `/monitoring/prometheus` dans les
+piles intégrées. Après une mise à jour, vérifier les journaux de démarrage de Grafana et
+la connexion à Prometheus, en complément du contrôle de santé HTTP.
+
 <a id="supervision-integree-a-la-production"></a>
 
 ## Supervision intégrée à la production

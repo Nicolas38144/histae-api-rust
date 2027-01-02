@@ -90,7 +90,8 @@ Le nom DNS `HISTAE_STORAGE_HOST` doit être le même dans les URLs signées et l
 Dans Compose, il résout vers `storage-internal` pour l’API et les workers. Côté client,
 l’ingress doit transmettre ce domaine et la requête signée vers `storage-gateway:443` sur
 edge, avec validation du certificat pour ce nom. La passerelle publique accepte les
-`GET` et `HEAD` présignés d’objets. Les écritures passent par la passerelle interne.
+`GET` et `HEAD` présignés d’objets. La passerelle interne traite les écritures et les
+lectures de photos signées par l’API pour les exports.
 Les deux joignent RustFS via le réseau backend S3 interne. Le service RustFS et son administration
 restent sur ce réseau privé. Voir [certificats et initialisation du bucket](production-secrets.md).
 
@@ -136,6 +137,23 @@ Pour une mise à jour manuelle, suivre les étapes ci-dessous.
 Conserver les volumes pour une mise à jour normale. Les déploiements livrés ici sont mono-hôte.
 Tester la [restauration](../database/database.md#sauvegarde-et-restauration) et le comportement de la
 livraison réelle avant de s’appuyer sur les données ou fournisseurs de production.
+
+### Actualiser les passerelles et la supervision
+
+Le script de déploiement de l’API ne recrée ni les passerelles S3 ni Grafana.
+Après modification de la configuration de Caddy ou des montages Grafana, recréer les services
+concernés pendant la fenêtre de maintenance. Utiliser le projet et les fichiers Compose de la
+pile existante. Pour la passerelle interne, attendre son retour en service avant de lancer un export.
+
+```bash
+PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
+"${PROD[@]}" up -d --no-deps --force-recreate --wait storage-internal
+# Seulement si la supervision intégrée est active
+"${PROD[@]}" -f compose.production-observability.yaml up -d --no-deps --force-recreate --wait grafana
+```
+
+En recette, vérifier un export avec photo sur un compte fictif, puis les données de
+[supervision](../operations/observability.md#supervision-integree-a-la-production).
 
 ## Documents juridiques
 

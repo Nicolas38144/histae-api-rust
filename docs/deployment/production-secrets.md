@@ -97,6 +97,10 @@ Conserver les URL signées hors des journaux de diagnostic.
 Les deux passerelles Caddy joignent RustFS sur le réseau interne `storage-backend`.
 La passerelle publique accepte les lectures présignées de `profile-photos/`. La passerelle
 interne transmet les opérations `HEAD`, `PUT` et `DELETE` du bucket configuré.
+Pour les exports avec photo, elle transmet aussi les requêtes `GET` sous
+`profile-photos/` avec un en-tête `Authorization` de type AWS SigV4.
+RustFS vérifie la signature et les droits. Les lectures anonymes et le listage du bucket
+restent interdits sur cette passerelle.
 
 ## Initialiser le bucket privé
 

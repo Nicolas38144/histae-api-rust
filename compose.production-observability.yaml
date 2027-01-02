@@ -33,7 +33,6 @@ services:
     environment:
       GF_SERVER_ROOT_URL: ${ADMIN_WEBAUTHN_ORIGIN:?Define ADMIN_WEBAUTHN_ORIGIN}/monitoring/grafana/
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
-      GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_LOG_LEVEL: error
       GF_SERVER_ROUTER_LOGGING: "false"
       GF_AUTH_PROXY_ENABLED: "true"
@@ -49,7 +48,7 @@ services:
       GF_SECURITY_COOKIE_SAMESITE: strict
     volumes:
       # Reuse the existing provisioning for the /monitoring/prometheus subpath.
-      - ./observability/grafana/provisioning-dev:/etc/grafana/provisioning:ro
+      - ./observability/grafana/provisioning-dev/datasources:/etc/grafana/provisioning/datasources:ro
     healthcheck:
       test: [CMD, wget, --spider, --quiet, http://127.0.0.1:3000/monitoring/grafana/api/health]
     networks:

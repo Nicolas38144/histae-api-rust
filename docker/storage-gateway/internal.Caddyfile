@@ -2,6 +2,16 @@ import common.caddy
 
 https://:443 {
 	import storage_https
+	# Data exports read the stored photo with a signed request. RustFS verifies SigV4.
+	@export_photo {
+		method GET
+		path /{$OBJECT_STORAGE_BUCKET:histae-photos}/profile-photos/*
+	}
+	handle @export_photo {
+		@unsigned_read not header Authorization "AWS4-HMAC-SHA256 *"
+		respond @unsigned_read 403
+		import s3_backend
+	}
 	@s3_operation {
 		method HEAD PUT DELETE
 		path /{$OBJECT_STORAGE_BUCKET:histae-photos} /{$OBJECT_STORAGE_BUCKET:histae-photos}/*

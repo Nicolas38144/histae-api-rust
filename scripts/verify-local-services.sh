@@ -19,14 +19,16 @@ prometheus_image=$(awk '/image: prom\/prometheus:/ {print $2; exit}' docker-comp
 work=$(mktemp -d)
 valkey=
 storage=
+gateway=
 network=
 replicas=()
 cleanup() {
   if (( ${#replicas[@]} )); then docker stop -t 1 "${replicas[@]}" >/dev/null || true; fi
-  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
+  if [[ -n "$gateway" ]]; then docker stop -t 1 "$gateway" >/dev/null || true; fi
   if [[ -n "$valkey" ]]; then docker stop "$valkey" >/dev/null || true; fi
   if [[ -n "$storage" ]]; then docker stop "$storage" >/dev/null || true; fi
-  rm -f "$work/dashboard.yml" "$work/compose.env" "$work/metrics"
+  if [[ -n "$network" ]]; then docker network rm "$network" >/dev/null || true; fi
+  rm -f "$work/dashboard.yml" "$work/compose.env" "$work/metrics" "$work/server.crt" "$work/server.key"
   rmdir "$work"
 }
 trap cleanup EXIT
@@ -50,6 +52,9 @@ for mode in dev production; do
   if [[ $mode == production ]]; then files+=(-f compose.production-observability.yaml); fi
   docker compose --env-file "$HISTAE_ENV_FILE" "${files[@]}" --profile jobs config --format json |
     jq -e '.services |
+      select(.grafana.environment.GF_PLUGINS_PREINSTALL_DISABLED == "true") |
+      select([.grafana.volumes[].target | select(startswith("/etc/grafana/provisioning"))] | sort ==
+             ["/etc/grafana/provisioning/dashboards", "/etc/grafana/provisioning/datasources"]) |
       select(.maintenance.environment.POSTGRES_USER == "histae_maintenance" and
              (.maintenance.environment.POSTGRES_PASSWORD | length) > 0 and
              .maintenance.environment.POSTGRES_PASSWORD == .postgres.environment.HISTAE_BOOTSTRAP_MAINTENANCE_PASSWORD and
@@ -106,3 +111,30 @@ printf 'user = "%s:%s"\n' "$OBJECT_STORAGE_ACCESS_KEY" "$OBJECT_STORAGE_SECRET_K
   curl -K - --aws-sigv4 aws:amz:us-east-1:s3 -fsS -X PUT --output /dev/null "$OBJECT_STORAGE_ENDPOINT/$OBJECT_STORAGE_BUCKET"
 cargo test --locked --features redis-integration --test redis_integration -- --test-threads=1 --nocapture
 cargo test --locked --features postgres-integration --test media_integration s3_put_presign_and_idempotent_delete_work_against_local_storage
+
+# Exercise the same internal TLS gateway used by photo exports.
+gateway_image=$(awk '$1 == "image:" && $2 ~ /^caddy:/ {print $2; exit}' compose.production.yaml)
+docker network connect --alias rustfs "$network" "$storage"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=storage.test \
+  -addext subjectAltName=DNS:storage.test -keyout "$work/server.key" -out "$work/server.crt" 2>/dev/null
+gateway=$(docker run --rm -d --network "$network" --network-alias storage.test \
+  --user "$(id -u):$(id -g)" -e OBJECT_STORAGE_BUCKET -e XDG_CONFIG_HOME=/tmp -e XDG_DATA_HOME=/tmp \
+  -v "$PWD/docker/storage-gateway/common.caddy:/etc/caddy/common.caddy:ro" \
+  -v "$PWD/docker/storage-gateway/internal.Caddyfile:/etc/caddy/Caddyfile:ro" \
+  -v "$work/server.key:/etc/caddy/tls/server.key:ro" -v "$work/server.crt:/etc/caddy/tls/server.crt:ro" \
+  --entrypoint caddy "$gateway_image" run --config /etc/caddy/Caddyfile --adapter caddyfile)
+docker run --rm -i --network "$network" -e OBJECT_STORAGE_BUCKET -e OBJECT_STORAGE_ACCESS_KEY \
+  -e OBJECT_STORAGE_SECRET_KEY -v "$work/server.crt:/tmp/ca.crt:ro" --entrypoint sh "$storage_image" -eu <<'SH'
+signed() {
+  printf 'user = "%s:%s"\n' "$OBJECT_STORAGE_ACCESS_KEY" "$OBJECT_STORAGE_SECRET_KEY" |
+    curl -K - --aws-sigv4 aws:amz:us-east-1:s3 -fsS --cacert /tmp/ca.crt --max-time 10 "$@"
+}
+bucket="https://storage.test/$OBJECT_STORAGE_BUCKET"
+photo="$bucket/profile-photos/test/photo.webp"
+signed --retry 5 --retry-connrefused -X PUT --data-binary 'test-photo' "$photo"
+test "$(signed "$photo")" = test-photo
+test "$(curl -sS --cacert /tmp/ca.crt -o /dev/null -w '%{http_code}' "$photo")" = 403
+test "$(curl -sS --cacert /tmp/ca.crt -o /dev/null -w '%{http_code}' "$bucket/")" = 405
+signed -X DELETE "$photo"
+SH
+echo 'Internal gateway accepted the signed photo read and rejected anonymous reads and bucket listing.'

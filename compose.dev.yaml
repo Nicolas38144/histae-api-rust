@@ -222,11 +222,10 @@ services:
     environment:
       GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/monitoring/grafana/"
       GF_SERVER_SERVE_FROM_SUB_PATH: "true"
-      GF_PLUGINS_PREINSTALL_DISABLED: "true"
       GF_LOG_LEVEL: error
       GF_SERVER_ROUTER_LOGGING: "false"
     volumes:
-      - ./observability/grafana/provisioning-dev:/etc/grafana/provisioning:ro
+      - ./observability/grafana/provisioning-dev/datasources:/etc/grafana/provisioning/datasources:ro
     healthcheck:
       test: [CMD, wget, --spider, --quiet, http://127.0.0.1:3000/monitoring/grafana/api/health]
     networks: [observability]

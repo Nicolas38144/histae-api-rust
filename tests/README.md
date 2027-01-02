@@ -179,7 +179,9 @@ Trois conteneurs temporaires partagent le même alias DNS sur un réseau interne
 la découverte de trois cibles distinctes. Le lanceur vérifie les expressions Grafana et
 [les règles d’alerte](../docs/operations/observability.md#test-controle-des-alertes). Il crée ensuite
 Valkey et RustFS sur des ports éphémères de bouclage, teste le quota, les
-abonnements et les URL privées, puis arrête ses propres conteneurs. Il positionne
+abonnements et les URL privées. Il démarre aussi la passerelle Caddy interne avec un
+certificat temporaire et vérifie la lecture signée des photos, le refus des lectures
+anonymes et le refus du listage du bucket. Il arrête ses propres conteneurs et positionne
 `HISTAE_TEST_VALKEY_ISOLATED=true` uniquement pour cette cible jetable.
 La suite SQL de `media_integration` est exécutée par le lanceur PostgreSQL.
 Ne pas lancer globalement `cargo test --all-features` contre un `.env` local.
