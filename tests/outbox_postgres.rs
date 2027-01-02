@@ -98,6 +98,7 @@ async fn claims_are_exclusive_stale_and_owned() -> Result<(), Box<dyn std::error
         let database = Database::connect(&config).await?;
         let result = AssertUnwindSafe(async {
             assert_repeated_initialization_preserves_schema(&config, &database).await?;
+            assert_upgrade_from_016(&config, &database).await?;
             assert_event_identifiers(&config, &database).await?;
             assert_index_repair(&config, &database).await?;
             assert_claim_protocol(&database).await?;
@@ -207,6 +208,62 @@ async fn assert_repeated_initialization_preserves_schema(
         assert_eq!(migrations::apply(config).await?, 0);
         assert_eq!(schema_snapshot(database).await?, initial);
     }
+    Ok(())
+}
+
+async fn assert_upgrade_from_016(
+    config: &PostgresConfig,
+    database: &Database,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let current = schema_snapshot(database).await?;
+    let mut connection = database.acquire().await?;
+    // Reconstruct just the 016 objects touched by the upgrade on this private database.
+    sqlx::raw_sql(
+        "DROP TRIGGER trg_keep_match_pair ON match_init;
+         DROP FUNCTION fct_keep_match_pair();
+         DROP TRIGGER trg_live_message ON chat_message;
+         CREATE TRIGGER trg_live_message BEFORE INSERT ON chat_message
+            FOR EACH ROW EXECUTE FUNCTION fct_require_live_match();
+         ALTER TABLE match_init DROP CONSTRAINT chk_match_initiator;
+         ALTER TABLE user_presence DROP CONSTRAINT chk_presence_pair,
+            DROP CONSTRAINT chk_presence_fresh, DROP CONSTRAINT chk_presence_latitude,
+            DROP CONSTRAINT chk_presence_longitude;
+         ALTER TABLE billing_store_subscription DROP CONSTRAINT fk_subscription_owner;
+         ALTER TABLE billing_store_account DROP CONSTRAINT uq_store_account_owner;
+         ALTER TABLE photo_upload_request DROP CONSTRAINT fk_upload_photo_owner,
+            ADD FOREIGN KEY (photo_id) REFERENCES user_photo(id) ON DELETE SET NULL;
+         ALTER TABLE content_moderation_case DROP CONSTRAINT chk_moderation_bio_owner,
+            DROP CONSTRAINT fk_moderation_photo_owner, DROP CONSTRAINT fk_moderation_answer_owner,
+            ADD FOREIGN KEY (photo_id) REFERENCES user_photo(id) ON DELETE CASCADE,
+            ADD FOREIGN KEY (profile_answer_id) REFERENCES user_profile_answer(id) ON DELETE CASCADE;
+         ALTER TABLE user_photo DROP CONSTRAINT uq_photo_owner;
+         CREATE INDEX idx_user_photo_user_id ON user_photo(user_id,id);
+         ALTER TABLE user_profile_answer DROP CONSTRAINT uq_answer_owner;
+         CREATE TABLE histae_migration(version integer PRIMARY KEY, checksum text NOT NULL,
+            applied_at timestamptz NOT NULL DEFAULT clock_timestamp());
+         INSERT INTO histae_migration(version,checksum) VALUES
+            (16,'c8f1a6969423bd3f68445cc5d3f04d44382e5d93f71fd0bfe76ccdd85f28364d');
+         WITH fixture AS (
+            INSERT INTO user_account(phone_number_hash, phone_number_encrypted)
+            VALUES ('fixture-016','') RETURNING user_id
+         ) INSERT INTO user_presence(user_id,latitude) SELECT user_id,12 FROM fixture;",
+    )
+    .execute(&mut *connection)
+    .await?;
+    let old = schema_snapshot(database).await?;
+    assert!(migrations::apply(config).await.is_err());
+    assert_eq!(schema_snapshot(database).await?, old);
+    let repaired =
+        sqlx::query("UPDATE user_presence SET longitude=1 WHERE latitude=12 AND longitude IS NULL")
+            .execute(&mut *connection)
+            .await?;
+    assert_eq!(repaired.rows_affected(), 1);
+    assert_eq!(migrations::apply(config).await?, 1);
+    assert_eq!(migrations::apply(config).await?, 0);
+    assert_eq!(schema_snapshot(database).await?, current);
+    sqlx::query("DELETE FROM user_account WHERE phone_number_hash='fixture-016'")
+        .execute(&mut *connection)
+        .await?;
     Ok(())
 }
 

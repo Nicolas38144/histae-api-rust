@@ -6,7 +6,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/repo"
 cd "$work/repo"
-mkdir -p db scripts bin docker/storage-gateway
+mkdir -p db scripts bin docker/storage-gateway src/infra/migrations
+cp "$root/src/infra/migrations/history.sql" src/infra/migrations/
 touch .env
 cp "$root/db/baseline_catalog.sql" db/
 cp "$root/scripts/"{deploy-production.sh,production-services.sh,check-postgres-integrity.sql} scripts/
@@ -47,6 +48,12 @@ case "$*" in
     sql=$(cat)
     if [[ $sql == *'WITH relations AS'* ]]; then
       if [[ $CASE == changed && -f repeated ]]; then echo changed; else echo schema; fi
+    elif [[ $sql == *'WITH history AS'* ]]; then
+      case $CASE in
+        upgrade|cold|backup_error) echo 16 ;;
+        unknown) echo 0 ;;
+        *) echo none ;;
+      esac
     elif [[ $sql == *'FROM pg_constraint'* ]]; then
       echo schema >>events
       if [[ $CASE == old || ( $CASE == missing_trigger && -f migrated ) ]]; then
@@ -68,7 +75,8 @@ case "$*" in
         echo "$t|0"
       done
     fi ;;
-  'ps --status running -q '*) echo abcdef123456 ;;
+  'ps --status running -q '*) if [[ $CASE != cold ]]; then echo abcdef123456; fi ;;
+  'up -d --no-deps --no-build --no-recreate --wait --wait-timeout 180 postgres') echo postgres >>events ;;
   'ps --status running --format '*)
     echo services >>events
     for service in postgres valkey rustfs storage-gateway storage-internal photo-codec store-verifier api; do
@@ -87,7 +95,7 @@ case "$*" in
     echo dump >>events
     if [[ -f stopped && $CASE == failed_backup ]]; then exit 1; fi
     echo PGDMP ;;
-  'exec -T postgres pg_restore --list') grep -q PGDMP ;;
+  'exec -T postgres pg_restore --file=/dev/null') grep -q PGDMP && [[ $CASE != backup_error ]] ;;
   'stop api outbox-worker') echo stop >>events; touch stopped ;;
   'start '*) echo resume_old >>events ;;
   'run --rm --no-deps --pull never -T migrate')
@@ -152,6 +160,7 @@ ln -s ../../private.key docker/storage-gateway/common.caddy
 scenario linked_config error 'check schema'
 [[ $(stat -c %a private.key) == 600 ]]
 mv -f common.saved docker/storage-gateway/common.caddy
+scenario unknown error check
 scenario old error 'check schema'
 for failure in bad1 sql_failure missing duplicate; do scenario "$failure" error check; done
 scenario invalid_caddy error 'check schema validate'
@@ -174,5 +183,19 @@ scenario storage_failure error "$deploy deploy storage"
 scenario grafana_failure error "$deploy deploy storage grafana"
 scenario http_failure error "$deploy deploy storage grafana health"
 scenario worker_failure error "$deploy deploy storage grafana health services"
+scenario upgrade ok "${deploy/check schema/check} deploy storage grafana health services $resume"
 scenario success ok "$deploy deploy storage grafana health services $resume"
 scenario no_timer ok "$before stop dump check migrate schema check migrate preserve preserve tag recreate-storage deploy storage health services" '--apply --without-observability'
+
+# The restart command also works with no running API or worker.
+source scripts/production-services.sh
+prod=(docker --host unix:///var/run/docker.sock compose -p histae-api-production --env-file .env)
+export CASE=cold HISTAE_BACKUP_DIR="$work/legacy"
+: >events
+histae_prepare_legacy_upgrade "$PWD" "${prod[@]}"
+[[ $(paste -sd' ' events) == 'postgres check dump' ]]
+[[ $(stat -c %a "$work"/legacy/upgrade-*/before-deploy.dump) == 600 ]]
+export CASE=backup_error
+if histae_prepare_legacy_upgrade "$PWD" "${prod[@]}"; then exit 1; fi
+[[ $(find "$work/legacy" -name '*.dump' | wc -l) == 1 ]]
+echo 'OK cold backup_error'

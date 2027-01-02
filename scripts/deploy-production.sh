@@ -27,29 +27,13 @@ if $observe; then prod+=(-f compose.production-observability.yaml); fi
 
 source scripts/production-services.sh
 
-histae_sql() {
-  "${prod[@]}" exec -T postgres sh -ec \
-    'exec psql -X -qAt -v ON_ERROR_STOP=1 -U histae_migrate -d "$POSTGRES_DB"'
-}
-
-# Une sortie vide, tronquée, répétée ou non numérique doit également bloquer.
-check_integrity() {
-  local results expected
-  results=$(histae_sql < scripts/check-postgres-integrity.sql)
-  printf '%s\n' "$results"
-  expected=$(printf '%s|0\n' billing_store_subscription chat_message content_moderation_case \
-    continuation_reservation match_init match_state photo_upload_request user_presence)
-  [[ $(LC_ALL=C sort <<<"$results") == "$expected" ]] ||
-    die 'Intégrité en échec. Huit tables avec zéro anomalie sont attendues.'
-}
-
 catalog() {
-  histae_sql < db/baseline_catalog.sql
+  histae_production_sql "${prod[@]}" < db/baseline_catalog.sql
 }
 
 verify_schema() {
   local result
-  result=$(histae_sql <<'SQL'
+  result=$(histae_production_sql "${prod[@]}" <<'SQL'
 SELECT count(*) FROM pg_constraint
 WHERE connamespace='public'::regnamespace AND convalidated
 AND (conrelid, conname) IN (
@@ -78,16 +62,6 @@ SQL
   echo '13 contraintes validées et 4 déclencheurs actifs.'
 }
 
-backup() {
-  local archive="$safe/$1.dump"
-  "${prod[@]}" exec -T postgres sh -ec \
-    'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$archive.partial"
-  "${prod[@]}" exec -T postgres pg_restore --list < "$archive.partial" >/dev/null
-  mv "$archive.partial" "$archive"
-  sha256sum "$archive" > "$archive.sha256"
-  sha256sum -c "$archive.sha256"
-}
-
 running_container() {
   local id
   id=$("${prod[@]}" ps --status running -q "$1")
@@ -97,8 +71,13 @@ running_container() {
 
 echo 'Contrôle du schéma PostgreSQL de production'
 "${prod[@]}" config --quiet
-check_integrity
-verify_schema
+histae_check_integrity "$PWD" "${prod[@]}"
+history=$(histae_postgres_history "$PWD" "${prod[@]}")
+if [[ $history == 16 ]]; then
+  echo 'Historique 016 reconnu. Les contraintes 017 seront contrôlées après la mise à niveau.'
+else
+  verify_schema
+fi
 before=$(catalog)
 [[ -n $before ]] || die 'Catalogue PostgreSQL vide'
 if [[ $mode != --apply ]]; then
@@ -142,7 +121,7 @@ candidate="histae-api:${safe##*/}"
 "${docker_local[@]}" build -t "$candidate" .
 api=$("${docker_local[@]}" image inspect -f '{{.Id}}' "$candidate")
 printf '%s\n' "$api" > "$safe/api.id"
-backup rehearsal
+histae_postgres_backup "$safe/rehearsal.dump" "${prod[@]}"
 bash scripts/verify-migration-copy.sh "$safe/rehearsal.dump" "$pg" "$api"
 
 # Le verrou est partagé avec les scripts de déploiement et les jobs Histae.
@@ -198,8 +177,10 @@ jobs=$(systemctl list-units --type=service --state=active,activating,deactivatin
 [[ -z $jobs ]] || die 'Un job est encore en cours. Attendre sa fin.'
 stopped=true
 "${prod[@]}" stop api outbox-worker
-backup before-deploy
-check_integrity
+histae_postgres_backup "$safe/before-deploy.dump" "${prod[@]}"
+histae_check_integrity "$PWD" "${prod[@]}"
+history_now=$(histae_postgres_history "$PWD" "${prod[@]}")
+[[ $history_now == "$history" ]] || die 'Historique PostgreSQL modifié'
 current=$(catalog)
 [[ $current == "$before" ]] || die 'Le schéma de production a changé'
 printf '%s\n' "$before" > "$safe/schema-before"
@@ -214,7 +195,7 @@ migrate() {
 echo 'Initialisation et vérification du second passage'
 migrate
 verify_schema
-check_integrity
+histae_check_integrity "$PWD" "${prod[@]}"
 after=$(catalog)
 [[ -n $after ]] || die 'Catalogue PostgreSQL vide après initialisation'
 printf '%s\n' "$after" > "$safe/schema-after"

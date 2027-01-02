@@ -8,7 +8,14 @@ use super::postgres::{
 
 const MIGRATION_LOCK: i64 = 86_302_003;
 
-static INSTALL: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| {
+mod legacy;
+
+struct Schema {
+    install: String,
+    upgrade: String,
+}
+
+static SCHEMA: std::sync::LazyLock<Option<Schema>> = std::sync::LazyLock::new(|| {
     // CHECK constraints need the immutable validators. SQL functions need the
     // tables, and two views and all triggers need the application functions.
     let (validators, functions) =
@@ -20,7 +27,12 @@ static INSTALL: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|
         "__LEGAL_SEED__",
         include_str!("../../db/005_legal_seed.json"),
     );
-    Some([validators, tables, functions, views, triggers, &seed].join("\n"))
+    let (guards, _) = functions.split_once("-- @end-017")?;
+    let (bindings, _) = triggers.split_once("-- @end-017")?;
+    Some(Schema {
+        install: [validators, tables, functions, views, triggers, &seed].join("\n"),
+        upgrade: [legacy::UPGRADE, guards, bindings].join("\n"),
+    })
 });
 
 pub async fn apply(config: &PostgresConfig) -> Result<u32, DatabaseError> {
@@ -72,13 +84,15 @@ async fn apply_locked(
     .await
     .map_err(map_sqlx_error)?;
 
-    if populated {
-        // Never repair indexes on an unknown or incomplete schema.
-        verify_schema_compatibility_on(connection).await?;
-        verify_current_schema(connection).await?;
-        super::query_indexes::apply(connection).await?;
-    }
+    let schema = SCHEMA.as_ref().ok_or(DatabaseError::SchemaObjectsMissing)?;
     let mut tx = connection.begin().await.map_err(map_sqlx_error)?;
+    let history = if populated {
+        verify_schema_compatibility_on(&mut tx).await?;
+        legacy::lock_history(&mut tx).await?
+    } else {
+        None
+    };
+    let upgrade = history == Some(legacy::Version::V16);
     if !populated {
         tx.execute("SET LOCAL histae.seed_fake_users = 'off'")
             .await
@@ -90,61 +104,30 @@ async fn apply_locked(
                 .await
                 .map_err(map_sqlx_error)?;
         }
-        let sql = INSTALL
-            .as_deref()
-            .ok_or(DatabaseError::SchemaObjectsMissing)?;
-        tx.execute(sqlx::raw_sql(sql))
+        tx.execute(sqlx::raw_sql(schema.install.as_str()))
             .await
             .map_err(map_sqlx_error)?;
         verify_baseline(&mut tx).await?;
-    } else {
-        retire_legacy_history(&mut tx).await?;
-    }
-    verify_schema_compatibility_on(&mut tx).await?;
-    verify_current_schema(&mut tx).await?;
-    tx.commit().await.map_err(map_sqlx_error)?;
-    Ok(u32::from(!populated))
-}
-
-// A database initialized by the previous release can have three distinct
-// histories. Only retire that exact metadata after verifying the live schema.
-async fn retire_legacy_history(connection: &mut sqlx::PgConnection) -> Result<(), DatabaseError> {
-    let present: bool =
-        sqlx::query_scalar("SELECT to_regclass('public.histae_migration') IS NOT NULL")
-            .fetch_one(&mut *connection)
+    } else if upgrade {
+        tx.execute(sqlx::raw_sql(schema.upgrade.as_str()))
             .await
             .map_err(map_sqlx_error)?;
-    if !present {
-        return Ok(());
     }
-    connection
-        .execute("LOCK TABLE public.histae_migration IN ACCESS EXCLUSIVE MODE")
-        .await
-        .map_err(map_sqlx_error)?;
-    // SHA-256 of ordered version:checksum pairs, for a fresh 017, consolidated
-    // 016 + 017 and historical 001..016 + 017 respectively. Dates vary by install.
-    let known: bool = sqlx::query_scalar(
-        "SELECT (SELECT array_agg(attname::text ORDER BY attnum) FROM pg_attribute
-                   WHERE attrelid='public.histae_migration'::regclass
-                     AND attnum>0 AND NOT attisdropped) = ARRAY['version','checksum','applied_at']
-           AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent='public.histae_migration'::regclass)
-           AND count(*)=count(checksum) AND count(*)=count(version)
-           AND bool_and(checksum ~ '^[0-9a-f]{64}$')
-           AND COALESCE(encode(sha256(convert_to(string_agg(version::text || ':' || checksum,
-                         ',' ORDER BY version),'UTF8')),'hex') IN (
-             '91ac18100f9edc918ea2c4ac65211a4eb2c9644eb0e4e7ebabbb5b70be656356',
-             '8d0a958cd8a34e6b9571e5d6b256caf224be744f92b962a17c4a16b74bd9d570',
-             '3e6b42d9f292a7ff28c8a72386e7932997e655684787c9a842fe4ea9663bbbb5'
-           ),false) FROM public.histae_migration",
-    ).fetch_one(&mut *connection).await.map_err(map_sqlx_error)?;
-    if !known {
-        return Err(DatabaseError::SchemaObjectsMissing);
+    if !populated || upgrade {
+        verify_schema_compatibility_on(&mut tx).await?;
     }
-    connection
-        .execute("DROP TABLE public.histae_migration")
-        .await
-        .map_err(map_sqlx_error)?;
-    Ok(())
+    verify_current_schema(&mut tx).await?;
+    if history.is_some() {
+        tx.execute("DROP TABLE public.histae_migration")
+            .await
+            .map_err(map_sqlx_error)?;
+    }
+    tx.commit().await.map_err(map_sqlx_error)?;
+    if populated {
+        // CONCURRENTLY requires autocommit. The session lock still protects us.
+        super::query_indexes::apply(connection).await?;
+    }
+    Ok(u32::from(!populated || upgrade))
 }
 
 async fn verify_baseline(connection: &mut sqlx::PgConnection) -> Result<(), DatabaseError> {
@@ -216,6 +199,8 @@ pub(super) async fn verify_current_schema(
        AND NOT EXISTS (
          SELECT FROM (VALUES
            ('match_init','chk_match_initiator'),
+           ('user_photo','uq_photo_owner'), ('user_profile_answer','uq_answer_owner'),
+           ('billing_store_account','uq_store_account_owner'),
            ('content_moderation_case','chk_moderation_bio_owner'),
            ('content_moderation_case','fk_moderation_photo_owner'),
            ('content_moderation_case','fk_moderation_answer_owner'),

@@ -21,6 +21,85 @@ histae_gateway_permissions() {
   done
 }
 
+histae_production_sql() {
+  "$@" exec -T postgres sh -ec \
+    'exec psql -X -qAt -v ON_ERROR_STOP=1 -U histae_migrate -d "$POSTGRES_DB"'
+}
+
+# Share the exact list of recognized histories with db-migrate. The migrator
+# repeats this check under an exclusive lock before changing the schema.
+histae_postgres_history() {
+  local root=$1 version query
+  shift
+  query=$(cat "$root/src/infra/migrations/history.sql") || return 1
+  version=$(histae_production_sql "$@" <<SQL
+BEGIN READ ONLY;
+SELECT to_regclass('public.histae_migration') IS NOT NULL AS registry \gset
+\if :registry
+$query
+\else
+\echo none
+\endif
+COMMIT;
+SQL
+  ) || return 1
+  case $version in
+    none|16|17) printf '%s\n' "$version" ;;
+    *) echo 'Historique PostgreSQL non reconnu. Registre à conserver pour diagnostic.' >&2; return 1 ;;
+  esac
+}
+
+# Une sortie vide, tronquée, répétée ou non numérique doit également bloquer.
+histae_check_integrity() {
+  local root=$1 results expected
+  shift
+  results=$(histae_production_sql "$@" < "$root/scripts/check-postgres-integrity.sql") || return 1
+  printf '%s\n' "$results"
+  expected=$(printf '%s|0\n' billing_store_subscription chat_message content_moderation_case \
+    continuation_reservation match_init match_state photo_upload_request user_presence)
+  if [[ $(LC_ALL=C sort <<<"$results") != "$expected" ]]; then
+    echo 'Intégrité en échec. Huit tables avec zéro anomalie sont attendues.' >&2
+    return 1
+  fi
+}
+
+histae_postgres_backup() {
+  local archive=$1
+  shift
+  "$@" exec -T postgres sh -ec \
+    'exec pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$archive.partial" || return 1
+  "$@" exec -T postgres pg_restore --file=/dev/null < "$archive.partial" || return 1
+  mv "$archive.partial" "$archive" || return 1
+  sha256sum "$archive" > "$archive.sha256" || return 1
+  sha256sum -c "$archive.sha256"
+}
+
+# For Compose restarts, including recovery when api and outbox-worker are down.
+histae_prepare_legacy_upgrade() (
+  local root=$1 running version base safe
+  shift
+  umask 077
+  running=$("$@" ps --status running -q postgres) || return 1
+  if [[ -z $running ]]; then
+    # A stopped or removed container can still have a populated volume.
+    "$@" up -d --no-deps --no-build --no-recreate --wait --wait-timeout 180 postgres || return 1
+  fi
+  version=$(histae_postgres_history "$root" "$@") || return 1
+  [[ $version != none ]] || return 0
+  echo "Registre PostgreSQL 0$version reconnu. Vérification avant reprise."
+  histae_check_integrity "$root" "$@" || return 1
+  base=$(realpath -m "${HISTAE_BACKUP_DIR:-$HOME/histae-backups}") || return 1
+  root=$(realpath "$root") || return 1
+  if [[ $base == "$root" || $base == "$root/"* ]]; then
+    echo 'Stocker les sauvegardes hors du dépôt API.' >&2
+    return 1
+  fi
+  mkdir -p "$base" || return 1
+  safe=$(mktemp -d "$base/upgrade-XXXXXXXX") || return 1
+  echo "Dossier privé à conserver — $safe"
+  histae_postgres_backup "$safe/before-deploy.dump" "$@"
+)
+
 histae_recreate_services() {
   local observe=$1
   shift

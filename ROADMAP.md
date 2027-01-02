@@ -7,6 +7,17 @@ les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2
 et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
 
+## Reprise des installations 016 — 2 janvier 2027
+
+- [x] [Mise à niveau transactionnelle](docs/database/adoption.md#installations-antérieures)
+  des deux historiques 016 reconnus, contrôle du schéma puis retrait du registre.
+  La reprise Compose contrôle les huit compteurs et vérifie une archive privée avant migration.
+- [x] Debian 13, PostgreSQL 18.7 et PostGIS 3.7.0 isolés. Reproduction du refus initial,
+  rejeu des 15 migrations historiques, reprise de la 016 consolidée, restauration d’une
+  archive fictive, second passage stable et tests d’intégrité sous le rôle applicatif.
+  Un historique altéré, des coordonnées incomplètes ou un déclencheur d’état désactivé
+  bloquent la reprise sans suppression du registre. Déploiements simulés localement.
+
 ## Déploiement et vérification des services — 2 janvier 2027
 
 - [x] [Déploiement](docs/database/adoption.md#script-de-production) avec validation de Caddy,
@@ -39,7 +50,7 @@ Aucun déploiement ni test sur des services de production.
 
 - [x] Le [socle PostgreSQL](docs/database/database.md) tient dans huit fichiers. Une installation
   neuve crée 77 tables applicatives. Sur un schéma 017 valide, le premier passage retire
-  l’ancien registre reconnu. Pour une base 016, suivre la [procédure préalable](docs/database/adoption.md#installations-antérieures).
+  l’ancien registre reconnu. Pour une base 016, suivre la [procédure de reprise](docs/database/adoption.md#installations-antérieures).
 - [x] Le [script de production](scripts/deploy-production.sh) interrompt le déploiement
   si les contrôles d’intégrité échouent. Les outils de charge et de purge ont été retirés.
   La CI vérifie les contrats, les langues et les identifiants juridiques dans ce dépôt.

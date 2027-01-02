@@ -9,20 +9,30 @@ dans [db](database.md) contient directement les règles de la dernière version.
 - Sur une base vide, l’installation assemble les objets dans l’ordre des dépendances,
   charge les données initiales sans comptes fictifs, puis compare les six empreintes de
   [baseline_catalog.sql](../../db/baseline_catalog.sql) dans la même transaction.
-- Sur une base existante, elle vérifie directement les objets, les permissions et les
-  déclencheurs attendus avant de réparer les index manquants ou invalides.
-  Les réparations concurrentes d’index peuvent subsister en cas d’échec ultérieur.
-- Sur une ancienne installation 017, elle retire automatiquement l’ancienne table
-  de suivi si ses colonnes et l’empreinte de son historique correspondent à l’un des
-  trois formats livrés. Cette suppression est transactionnelle et sans cascade.
-  La sauvegarde antérieure reste la source des dates et empreintes de cette installation.
-  Un historique inconnu ou un schéma incomplet bloque l’opération.
+- Sur une base 016 reconnue, il applique les règles de la 017 dans une transaction.
+  Les contraintes PostgreSQL valident les lignes existantes. Le contrôle des participants
+  s’effectue sous verrou avant la pose des déclencheurs. Aucune ligne métier n’est corrigée.
+- Sur une base 016 ou 017, il retire l’ancien registre dans la même transaction, après
+  vérification du schéma, des permissions, des 13 contraintes et des quatre déclencheurs.
+  Une erreur avant validation de la transaction conserve le registre et le schéma initial.
+- Sur une base existante, la réparation concurrente des index vient ensuite, toujours sous
+  verrou consultatif. Si elle échoue, la transaction précédente reste validée.
+  Relancer le migrateur après diagnostic pour terminer la réparation.
 
 ### Installations antérieures
 
-Pour une base 016, terminer d’abord le passage à 017 avec le script et les sources de
-la révision `9aa82e9` sur une copie isolée puis pendant une fenêtre de maintenance.
-Le nouveau déploiement vérifie les contraintes déjà installées. Il ne rejoue pas le SQL de 017.
+Le [contrôle de l’historique](../../src/infra/migrations/history.sql) reconnaît deux formats
+016 (15 lignes historiques ou une ligne consolidée) et trois formats 017. Le migrateur
+répète ce contrôle sous verrou avant toute modification. Un registre inconnu, tronqué ou
+altéré bloque la reprise. Un schéma sans registre doit déjà être à jour.
+
+Pour reprendre après un échec en 016, mettre à jour le code et reconstruire l’image.
+Prévoir une fenêtre sans écritures. Les [fonctions de déploiement](../../scripts/production-services.sh)
+permettent de contrôler les huit compteurs et de sauvegarder une base avec registre même
+si l’API et le worker sont arrêtés. La sauvegarde privée contient les dates et les empreintes
+qui disparaîtront du registre. Vérifier la place disponible sur un disque chiffré.
+Conserver l’archive et son fichier SHA-256 hors du dépôt.
+
 Pour une base plus ancienne, utiliser d’abord la révision `40423d8` pour atteindre 016
 et suivre les précautions du [catalogue](legal-catalog.md#sauvegardes-antérieures-à-007).
 Ne jamais forcer ni supprimer manuellement un historique pour contourner un refus.
@@ -33,7 +43,9 @@ Ne jamais forcer ni supprimer manuellement un historique pour contourner un refu
 `histae-api-production` avec un conteneur PostgreSQL, une API et un worker outbox actifs.
 Prévoir Docker Compose, Bash, systemd, jq, flock, OpenSSL et un terminal interactif.
 Depuis le dépôt livré, effectuer un contrôle en lecture seule ou lancer le déploiement.
-Le mode par défaut vérifie uniquement les huit compteurs, les 13 contraintes et les quatre déclencheurs.
+Le mode par défaut contrôle les huit compteurs et l’historique. Il vérifie aussi les
+13 contraintes et les quatre déclencheurs, sauf sur une 016 reconnue où ce contrôle
+est différé jusqu’à la mise à niveau. Le mode de contrôle seul ne migre aucune donnée.
 
 ```bash
 sudo bash scripts/deploy-production.sh --check-only

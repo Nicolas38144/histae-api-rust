@@ -152,7 +152,8 @@ Le test PostgreSQL de `media_integration` simule les erreurs de stockage avant e
 un stockage local séparé. Pour reproduire les [cas de concurrence STAT-21 à STAT-28](../docs/development/audit-stat-21-30.md),
 sélectionner `--test outbox_postgres --test discovery_postgres --test media_integration --test store_billing_postgres --test maintenance_outbox_postgres` avec le lanceur isolé.
 
-`outbox_postgres` vérifie la stabilité du schéma après deux réexécutions, les identifiants des événements
+`outbox_postgres` vérifie l’annulation de la reprise 016 sur coordonnées incohérentes,
+la stabilité du schéma après mise à niveau et réexécution, les identifiants des événements
 et la réparation d’un index invalide. Cette cible inclut aussi le passage en échec
 définitif de trois invalidations, la reprise SSE et la publication concurrente
 des éditions. Les erreurs de registre et de publication simulées sont attendues.

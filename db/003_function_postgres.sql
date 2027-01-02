@@ -27,7 +27,7 @@ BEGIN
 END;
 $$;
 
-CREATE FUNCTION fct_require_live_match() RETURNS trigger
+CREATE OR REPLACE FUNCTION fct_require_live_match() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER
 SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
@@ -62,6 +62,8 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+-- @end-017
 
 CREATE FUNCTION effective_subscription_at(p_user_id uuid, p_at timestamptz)
 RETURNS TABLE (

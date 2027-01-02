@@ -51,7 +51,8 @@ et le catalogue de la base.
 Le schéma est contrôlé à partir des objets PostgreSQL. Une installation neuve ne crée
 aucune table de suivi. Pour une base issue des anciennes versions, vérifier les
 [conditions de reprise](adoption.md#installations-antérieures) avant le déploiement.
-Le premier passage sur une base 017 reconnue supprime son ancien registre.
+Le premier passage sur une 016 reconnue installe la 017. Pour les deux versions,
+le migrateur retire le registre reconnu après validation, dans la même transaction.
 Conserver une sauvegarde et ne jamais exécuter directement les fichiers consolidés sur une base peuplée.
 
 Les deux participants d’un match sont immuables. Les états, messages et réservations
@@ -89,8 +90,8 @@ sudo docker compose --env-file .env -f compose.yaml -f compose.dev.yaml run --rm
 Ajouter `-f compose.proxy.yaml` si utilisé. En production, sélectionner `.env` et
 `compose.production.yaml`. Le conteneur utilise le SQL **embarqué dans son image** : reconstruire ou
 charger l’image de livraison avant la migration. Voir la [procédure de mise à jour](../deployment/container-deployment.md#mise-a-jour).
-Le log `postgres_migration_completed` indique `processed_count=1` à l’initialisation et
-`processed_count=0` après le contrôle d’une base peuplée.
+Le log `postgres_migration_completed` indique `processed_count=1` à l’initialisation ou lors
+du passage de 016 à 017, puis `processed_count=0` sur une base à jour.
 
 ## Connexions et droits
 
