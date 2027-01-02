@@ -140,17 +140,18 @@ livraison réelle avant de s’appuyer sur les données ou fournisseurs de produ
 
 ### Actualiser les passerelles et la supervision
 
-Le script de déploiement de l’API ne recrée ni les passerelles S3 ni Grafana.
-Après modification de la configuration de Caddy ou des montages Grafana, recréer les services
-concernés pendant la fenêtre de maintenance. Utiliser le projet et les fichiers Compose de la
-pile existante. Pour la passerelle interne, attendre son retour en service avant de lancer un export.
+Le [déploiement automatisé](../database/adoption.md#script-de-production) recrée
+`storage-internal` et, si la supervision intégrée est activée, `grafana`.
+Il attend leur disponibilité avant de démarrer la nouvelle image de l’API.
+Les volumes sont conservés. Une rotation du certificat partagé nécessite aussi
+de [recharger la passerelle publique](production-secrets.md#tls-et-identité-s3).
 
-```bash
-PROD=(sudo docker compose --env-file .env -f compose.yaml -f compose.production.yaml)
-"${PROD[@]}" up -d --no-deps --force-recreate --wait storage-internal
-# Seulement si la supervision intégrée est active
-"${PROD[@]}" -f compose.production-observability.yaml up -d --no-deps --force-recreate --wait grafana
-```
+Si Caddy signale `open /etc/caddy/Caddyfile: permission denied`, vérifier le fichier
+correspondant dans `docker/storage-gateway/`. La passerelle interne monte
+`internal.Caddyfile` et la passerelle publique monte `Caddyfile` au même emplacement.
+Le déploiement rétablit si nécessaire le droit de lecture des trois fichiers de
+configuration publics pour l’utilisateur du conteneur. Il refuse les liens et ne
+modifie jamais les droits des certificats ou des clés privées.
 
 En recette, vérifier un export avec photo sur un compte fictif, puis les données de
 [supervision](../operations/observability.md#supervision-integree-a-la-production).

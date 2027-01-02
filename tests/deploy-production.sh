@@ -6,10 +6,11 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/repo"
 cd "$work/repo"
-mkdir db scripts bin
+mkdir -p db scripts bin docker/storage-gateway
 touch .env
 cp "$root/db/baseline_catalog.sql" db/
-cp "$root/scripts/"{deploy-production.sh,check-postgres-integrity.sql} scripts/
+cp "$root/scripts/"{deploy-production.sh,production-services.sh,check-postgres-integrity.sql} scripts/
+cp "$root/docker/storage-gateway/"{Caddyfile,internal.Caddyfile,common.caddy} docker/storage-gateway/
 export PATH="$PWD/bin:$PATH" SHELL=/bin/bash
 cat > scripts/verify-migration-copy.sh <<'COPY'
 echo rehearsal >> events
@@ -31,7 +32,11 @@ shift 2
 if [[ $1 == compose ]]; then
   [[ $2 == -p && $3 == histae-api-production ]]
   shift 5
-  while [[ $1 == -f ]]; do shift 2; done
+  observe=false
+  while [[ $1 == -f ]]; do
+    if [[ $2 == compose.production-observability.yaml ]]; then observe=true; fi
+    shift 2
+  done
 fi
 case "$*" in
   'config --quiet') ;;
@@ -64,9 +69,20 @@ case "$*" in
       done
     fi ;;
   'ps --status running -q '*) echo abcdef123456 ;;
+  'ps --status running --format '*)
+    echo services >>events
+    for service in postgres valkey rustfs storage-gateway storage-internal photo-codec store-verifier api; do
+      echo "$service healthy"
+    done
+    if [[ $CASE != worker_failure ]]; then echo 'outbox-worker '; fi
+    if "$observe"; then echo 'grafana healthy'; echo 'prometheus healthy'; fi ;;
   'ps api outbox-worker') ;;
   'inspect '*|'image inspect '*) printf 'sha256:%064d\n' 17 ;;
   'build '*) echo build >>events ;;
+  'run --rm --no-deps -T storage-internal validate '*)
+    [[ $(stat -c %a docker/storage-gateway/internal.Caddyfile) == 644 ]]
+    echo validate >>events
+    [[ $CASE != invalid_caddy ]] ;;
   'exec -T postgres sh -ec exec pg_dump '*)
     echo dump >>events
     if [[ -f stopped && $CASE == failed_backup ]]; then exit 1; fi
@@ -82,9 +98,27 @@ case "$*" in
     touch migrated ;;
   'image tag '*-previous-*) echo preserve >>events ;;
   'image tag '*api:test) echo tag >>events ;;
-  'up -d '*) echo deploy >>events ;;
-  'exec -T api node '*)
-    [[ $* == *'/health/ready'* && $* == *'/api/legal/documents'* ]]
+  'up -d --no-build --no-deps --force-recreate --wait --wait-timeout 180 storage-internal'*)
+    [[ -f repeated ]]
+    if "$observe"; then
+      [[ ${!#} == grafana ]]
+      echo recreate-both >>events
+    else
+      [[ ${!#} == storage-internal ]]
+      echo recreate-storage >>events
+    fi
+    [[ $CASE != recreate_failure ]] ;;
+  'up -d --no-build --no-deps --pull never --wait --wait-timeout 180 api outbox-worker') echo deploy >>events ;;
+  'exec -T api /app/bin/storage-init') echo storage >>events; [[ $CASE != storage_failure ]] ;;
+  'exec -T grafana wget '*)
+    "$observe"
+    echo grafana >>events
+    if [[ $CASE == grafana_failure ]]; then echo '{"database":"failed"}'; else echo '{"database":"ok"}'; fi ;;
+  'exec -T api node - '*)
+    [[ ${!#} == "$observe" ]]
+    code=$(cat)
+    [[ $code == *'/health/ready'* && $code == *'/api/legal/documents'* && $code == *'/api/v1/targets'* &&
+       $code == *'denied.status !== 403'* ]]
     echo health >>events
     [[ $CASE != http_failure ]] ;;
   *) echo "Commande Docker inattendue — $*" >&2; exit 2 ;;
@@ -95,8 +129,12 @@ scenario() {
   export CASE=$1 HISTAE_BACKUP_DIR="$work/backups"
   local expect=$2 events=$3 flag=${4---apply} result=ok
   rm -f migrated repeated stopped
+  chmod 600 docker/storage-gateway/internal.Caddyfile
   : >events
   script -qefc "bash scripts/deploy-production.sh $flag" /dev/null </dev/null >log || result=error
+  if [[ $flag != *--apply* ]]; then
+    [[ $(stat -c %a docker/storage-gateway/internal.Caddyfile) == 600 ]]
+  fi
   if [[ $expect != "$result" || $(paste -sd' ' events) != "$events" ]]; then
     cat log events >&2
     echo "Échec du scénario $CASE" >&2
@@ -106,9 +144,18 @@ scenario() {
 }
 scenario readonly ok 'check schema' --check-only
 scenario default ok 'check schema' ''
+# Refuser toute redirection vers une clé même si le déploiement tourne sous sudo.
+touch private.key
+chmod 600 private.key
+mv docker/storage-gateway/common.caddy common.saved
+ln -s ../../private.key docker/storage-gateway/common.caddy
+scenario linked_config error 'check schema'
+[[ $(stat -c %a private.key) == 600 ]]
+mv -f common.saved docker/storage-gateway/common.caddy
 scenario old error 'check schema'
 for failure in bad1 sql_failure missing duplicate; do scenario "$failure" error check; done
-before='check schema build dump rehearsal'
+scenario invalid_caddy error 'check schema validate'
+before='check schema validate build dump rehearsal'
 pause="$before stop histae-maintenance.timer"
 resume='start histae-maintenance.timer'
 scenario rehearsal_failure error "$before"
@@ -121,7 +168,11 @@ scenario missing_trigger error "$first schema"
 scenario bad3 error "$first schema check"
 second="$first schema check migrate"
 scenario changed error "$second"
-deploy="preserve preserve tag deploy health"
-scenario http_failure error "$second $deploy"
-scenario success ok "$second $deploy $resume"
-scenario no_timer ok "$before stop dump check migrate schema check migrate $deploy" '--apply --without-observability'
+deploy="$second preserve preserve tag recreate-both"
+scenario recreate_failure error "$deploy"
+scenario storage_failure error "$deploy deploy storage"
+scenario grafana_failure error "$deploy deploy storage grafana"
+scenario http_failure error "$deploy deploy storage grafana health"
+scenario worker_failure error "$deploy deploy storage grafana health services"
+scenario success ok "$deploy deploy storage grafana health services $resume"
+scenario no_timer ok "$before stop dump check migrate schema check migrate preserve preserve tag recreate-storage deploy storage health services" '--apply --without-observability'

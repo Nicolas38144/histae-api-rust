@@ -230,7 +230,9 @@ toutes les cibles, puis analyse tout le fichier `Cargo.lock` sans exclure d’av
 `bash tests/deploy-production.sh` exécute le script avec des doublures Docker et
 systemd dans un répertoire temporaire, sans accès à la production. Il vérifie l’ordre
 des opérations, le refus des schémas incomplets, le contrôle seul, le second passage et les
-arrêts sur erreur avant et après la coupure. La CI lance ce test dans `preflight`.
+arrêts sur erreur avant et après la coupure. Il couvre aussi la validation de Caddy,
+la recréation ciblée avec ou sans supervision et les pannes de stockage, de Grafana,
+de l’API et du worker. La CI lance ce test dans `preflight`.
 Pour vérifier le SQL réel, utiliser aussi la [répétition isolée](../docs/database/adoption.md#répétition-locale-sur-une-sauvegarde-existante).
 
 ### Reproduire les scénarios de la migration 009

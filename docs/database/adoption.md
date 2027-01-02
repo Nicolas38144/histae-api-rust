@@ -49,15 +49,22 @@ entre `sudo` et `bash`.
 
 1. Le [contrôle d’intégrité](../../scripts/check-postgres-integrity.sql) doit renvoyer huit
    compteurs nuls. Une erreur SQL ou un résultat incomplet bloque l’opération.
-2. Le script construit l’image et répète l’installation sur une copie isolée.
+2. Le script prépare les permissions des fichiers publics de Caddy et valide la passerelle
+   interne et son certificat avant la coupure. Il construit l’image et répète l’installation sur une copie isolée.
    Saisir la `PHONE_HASH_KEY` d’origine uniquement à l’invite masquée si elle est demandée.
 3. Sous le verrou de maintenance, il suspend les timers actifs et arrête l’API et le worker.
    Il crée `before-deploy.dump`, vérifie l’archive et répète le contrôle d’intégrité.
 4. Il exécute deux fois le migrateur testé et compare les empreintes des objets entre les passages.
    Il conserve les anciennes images sous des tags locaux et associe la nouvelle image au tag
    de livraison configuré par `HISTAE_API_IMAGE`. Le script refuse les références par digest.
-5. Il lance l’API et le worker, contrôle leurs images, la disponibilité interne de l’API et
-   les quatre documents juridiques, puis relance les timers précédemment actifs.
+5. Il recrée `storage-internal` et, sauf avec `--without-observability`, `grafana`.
+   Il attend leur disponibilité sans recréer leurs dépendances, puis relance l’API et le worker
+   et contrôle leurs images.
+6. Les [contrôles de production](../../scripts/production-services.sh) vérifient l’accès au bucket,
+   le refus des lectures anonymes de photos, les routes de santé et les quatre publications juridiques.
+   Avec supervision, ils vérifient la base de Grafana et attendent une nouvelle collecte
+   réussie de l’API par Prometheus. Les services permanents doivent être sains et le worker actif.
+   Le script relance les timers précédemment actifs seulement après ces vérifications.
    Conserver une copie chiffrée hors hôte de la sauvegarde et des clés associées.
 
 ## Répétition locale sur une sauvegarde existante

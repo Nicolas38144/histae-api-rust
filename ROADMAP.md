@@ -7,6 +7,16 @@ les corrections STAT-21 à STAT-30 dans `7390612`, STAT-31 à STAT-33 dans `7bb2
 et STAT-34 à STAT-37 dans `26085f5`.
 Aucun déploiement ni test sur des services de production.
 
+## Déploiement et vérification des services — 2 janvier 2027
+
+- [x] [Déploiement](docs/database/adoption.md#script-de-production) avec validation de Caddy,
+  recréation ciblée de `storage-internal` et de Grafana si activé, puis contrôle des services.
+- [x] Sur Debian 13, Docker Engine 29.10.2 et Compose 5.8.1 en réseau isolé, reproduction
+  du refus de lecture de `internal.Caddyfile` en mode `0600` et validation sous l’UID 101
+  après correction. Les deux conteneurs ont été remplacés et PostgreSQL a conservé son identité.
+  Vérification de l’échec avec le worker arrêté, puis du succès après reprise, avec une nouvelle
+  collecte Prometheus. Image de recette issue du cache de la révision `83162b3`.
+
 ## Vérification Docker — 2 janvier 2027
 
 - [x] Sur Debian 13, Docker Engine 29.10.2 et Compose 5.8.1, construction des images et

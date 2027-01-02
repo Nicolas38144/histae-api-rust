@@ -25,6 +25,8 @@ prod=("${docker_local[@]}" compose -p histae-api-production --env-file .env
       -f compose.yaml -f compose.production.yaml)
 if $observe; then prod+=(-f compose.production-observability.yaml); fi
 
+source scripts/production-services.sh
+
 histae_sql() {
   "${prod[@]}" exec -T postgres sh -ec \
     'exec psql -X -qAt -v ON_ERROR_STOP=1 -U histae_migrate -d "$POSTGRES_DB"'
@@ -131,6 +133,10 @@ pg=$("${docker_local[@]}" inspect -f '{{.Image}}' "$pg_container")
 running_container api > "$safe/api.container"
 running_container outbox-worker > "$safe/outbox-worker.container"
 
+echo 'Validation de la configuration et du certificat de la passerelle interne'
+histae_gateway_permissions "$PWD" false
+"${prod[@]}" run --rm --no-deps -T storage-internal validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
 echo 'Construction et répétition sur une copie isolée'
 candidate="histae-api:${safe##*/}"
 "${docker_local[@]}" build -t "$candidate" .
@@ -222,31 +228,14 @@ for service in api outbox-worker; do
   "${docker_local[@]}" image tag "$(cat "$safe/$service.old-image")" "$candidate-previous-$service"
 done
 "${docker_local[@]}" image tag "$api" "$target"
+histae_recreate_services "$observe" "${prod[@]}"
 "${prod[@]}" up -d --no-build --no-deps --pull never --wait --wait-timeout 180 api outbox-worker
 for service in api outbox-worker; do
   id=$(running_container "$service")
   [[ $("${docker_local[@]}" inspect -f '{{.Image}}' "$id") == "$api" ]] ||
     die "Image inattendue pour $service"
 done
-"${prod[@]}" exec -T api node -e '
-async function check() {
-  const read = async path => {
-    const response = await fetch("http://127.0.0.1:8080" + path, {signal: AbortSignal.timeout(10000)});
-    if (!response.ok) throw new Error();
-    return response.json();
-  };
-  if ((await read("/health/ready")).status !== "ready") throw new Error();
-  const {documents} = await read("/api/legal/documents");
-  if (!Array.isArray(documents) || documents.length !== 4) throw new Error();
-}
-(async () => {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try { await check(); return; } catch {}
-    await new Promise(resolve => setTimeout(resolve, 2000));
-  }
-  console.error("Échec du contrôle HTTP de production");
-  process.exitCode = 1;
-})();'
+histae_verify_production "$observe" "${prod[@]}"
 resume_timers
 "${prod[@]}" ps api outbox-worker
 echo "Déploiement vérifié. Sauvegardes conservées dans $safe"
